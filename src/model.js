@@ -8,7 +8,7 @@ export function evaluate(t,r,state={},now=Date.now(),isNew=true){const a=t.alert
  if(!a.enabled)return {state:{count:0,active:false,lastSent:0},event:null};
  if(p===null||!fresh(r,now))return {state:{...s,count:0},event:null};
  const hit=a.direction==='over'?p>=a.threshold:p<=a.threshold;
- const clear=a.direction==='over'?p<a.threshold-a.hysteresis||p===0&&a.threshold===0:p>a.threshold+a.hysteresis||p===100&&a.threshold===100;
+ const clear=a.direction==='over'?(!hit&&p<=Math.max(0,a.threshold-a.hysteresis)):(!hit&&p>=Math.min(100,a.threshold+a.hysteresis));
  if(s.active&&clear){s={count:0,active:false,lastSent:0};return {state:s,event:null};}
  if(!s.active&&isNew)s.count=hit?s.count+1:0;
  if(!s.active&&s.count>=a.confirm){s.active=true;s.lastSent=now;return {state:s,event:'initial',percent:p};}
