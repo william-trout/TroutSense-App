@@ -15,9 +15,9 @@ function sample(d){
  for(const s of specs){
   // Triangle wave: keep beyond threshold long enough for initial and repeat alerts,
   // then reverse and clear; each cycle starts moving in the requested direction.
-  const span=100,offset=s.direction==='under'?100-s.initial:s.initial;
-  const phase=(offset+d.step*s.step)%(2*span);
-  const rising=phase<=span?phase:2*span-phase;
+  const span=100,hold=s.step*8,offset=s.direction==='under'?100-s.initial:s.initial;
+  const phase=(offset+d.step*s.step)%(2*(span+hold));
+  const rising=phase<=span?phase:phase<=span+hold?span:phase<=2*span+hold?2*span+hold-phase:0;
   const percent=s.direction==='under'?100-rising:rising;
   const t=d.tanks.find(t=>t.id===s.id);
   const r={distanceMm:t.emptyMm-(t.emptyMm-t.fullMm)*percent/100,packetId:d.step%256,
