@@ -1,5 +1,6 @@
 import './style.css';
 import * as ble from './ble.js';
+import {createDemo,advanceDemo,DEMO_INTERVAL,DEMO_MINUTES_PER_STEP} from './demo.js';
 import {DEFAULT_ALERT,validTank,level,fresh,sameBurst,evaluate,alertText} from './model.js';
 const $=id=>document.getElementById(id),load=(k,f)=>{try{return JSON.parse(localStorage.getItem(k))??f;}catch{return f;}},save=(k,v)=>localStorage.setItem(k,JSON.stringify(v));
 let tanks=load('tanks',[]),readings=load('readings',{}),aliases=load('aliases',{}),states=load('alerts',{}),cloud=load('cloud',{url:'',email:''}),token=sessionStorage.getItem('cloudToken')??'',devices=new Map(),latestDiag=null,scanActive=false,cloudBusy=false;
@@ -8,12 +9,12 @@ const persist=()=>{save('tanks',tanks);save('aliases',aliases);save('readings',r
 const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e;};
 const button=(name,fn)=>{const b=el('button',name);b.type='button';b.onclick=()=>run(fn);return b;};
 const run=async fn=>{try{await fn();}catch(e){status(e.message??String(e));}};
-function renderTanks(){const root=$('tanks');root.replaceChildren();if(!tanks.length)root.append(el('p','Add your first tank and assign a nearby sensor.'));for(const t of tanks){const r=readings[t.id],p=level(t,r),isFresh=fresh(r),card=el('article',null,'tank');card.append(el('strong',t.name),el('div',p===null?'—':p.toFixed(1)+'%','level'));if(p!==null){const bar=el('progress');bar.max=100;bar.value=p;card.append(bar);}
+function renderTanks(sim=null){const root=$(sim?'demoTanks':'tanks'),list=sim?.tanks??tanks,values=sim?.readings??readings,alertStates=sim?.states??states;root.replaceChildren();if(!list.length)root.append(el('p','Add your first tank and assign a nearby sensor.'));for(const t of list){const r=values[t.id],p=level(t,r),isFresh=fresh(r,sim?.now??Date.now()),card=el('article',null,'tank');if(alertStates[t.id]?.active)card.classList.add('alert-active');card.append(el('strong',t.name),el('div',p===null?'—':p.toFixed(1)+'%','level'));if(p!==null){const bar=el('progress');bar.max=100;bar.value=p;card.append(bar);}
  card.append(el('p',p===null?'No valid level':(!isFresh?'Last known level • stale':p!==null?'Height-based fill estimate':''),isFresh?'muted':'warn'));
- if(r){card.append(el('small',[(r.distanceMm!=null?(r.distanceMm/25.4).toFixed(2)+' in to surface':'Invalid distance'),r.voltageV!=null?r.voltageV.toFixed(3)+' V':'',r.batteryPct!=null?'Battery '+r.batteryPct+'% (firmware estimate)':'',r.rssi!=null?r.rssi+' dBm':'',new Date(r.observedAt).toLocaleString(),r.source??'Local'].filter(Boolean).join(' · ')));}
+ if(r){card.append(el('small',[(r.distanceMm!=null?(r.distanceMm/25.4).toFixed(2)+' in to surface':'Invalid distance'),r.voltageV!=null?r.voltageV.toFixed(3)+' V':'',r.batteryPct!=null?'Battery '+r.batteryPct+'%'+(sim?'':' (firmware estimate)'):'',r.temperatureC!=null?(r.temperatureC*9/5+32).toFixed(1)+' °F / '+r.temperatureC.toFixed(1)+' °C'+(sim?'':' MCU'):'',r.rssi!=null?r.rssi+' dBm':'',sim?'Demo +'+sim.step*DEMO_MINUTES_PER_STEP+' min':new Date(r.observedAt).toLocaleString(),r.source??'Local'].filter(Boolean).join(' · ')));}
  if(t.capacityLiters&&p!==null)card.append(el('p','Estimated volume '+(t.capacityLiters*p/100/3.785411784).toFixed(1)+' gal'));
- if(t.alert.enabled)card.append(el('p',(states[t.id]?.active?'Local alert active • ':'')+t.alert.direction+' '+t.alert.threshold+'% • '+t.alert.confirm+' readings • every '+t.alert.repeatMinutes+' min'));
- const actions=el('div',null,'actions');actions.append(button('Edit',()=>openEditor(t)),button('Tank ID',()=>status(t.name+' cloud tank ID: '+t.id)),button('Remove',()=>{if(confirm('Remove '+t.name+' locally? Upload settings to remove from pilot cloud too.')){tanks=tanks.filter(x=>x.id!==t.id);delete aliases[t.id];delete readings[t.id];delete states[t.id];persist();renderTanks();}}));card.append(actions);root.append(card);}}
+ if(t.alert.enabled)card.append(el('p',(alertStates[t.id]?.active?'⚠ Alert active • ':'')+t.alert.direction+' '+t.alert.threshold+'% • '+t.alert.confirm+' readings • every '+t.alert.repeatMinutes+' min'));
+ if(sim){if(alertStates[t.id]?.active)card.append(el('p','⚠ '+alertText(t,p),'demo-alert'));root.append(card);continue;}const actions=el('div',null,'actions');actions.append(button('Edit',()=>openEditor(t)),button('Tank ID',()=>status(t.name+' cloud tank ID: '+t.id)),button('Remove',()=>{if(confirm('Remove '+t.name+' locally? Upload settings to remove from pilot cloud too.')){tanks=tanks.filter(x=>x.id!==t.id);delete aliases[t.id];delete readings[t.id];delete states[t.id];persist();renderTanks();}}));card.append(actions);root.append(card);}}
 function choices(select,current='',allowEmpty=true){select.replaceChildren();if(allowEmpty)select.add(new Option('Not assigned',''));if(current&&!devices.has(current))select.add(new Option('Previously assigned · '+current,current));for(const [id,d] of devices)select.add(new Option((d.name||'BTHome candidate')+' · '+id,id));select.value=current;}
 function renderDevices(){const root=$('devices');root.replaceChildren();for(const [id,d] of devices){const div=el('div',null,'tank');div.append(el('strong',d.name||'BTHome candidate'),el('p',id),el('small',d.reading?(d.reading.distanceMm===null?'No valid distance':(d.reading.distanceMm/25.4).toFixed(2)+' in')+' • '+(d.reading.rssi??'—')+' dBm':'Connectable advertisement; waiting for telemetry'));div.append(button('Assign to new tank',()=>openEditor(null,id)));root.append(div);}const current=$('diagDevice').value;choices($('diagDevice'),current,false);}
 function openEditor(t=null,id=''){const f=$('tankForm'),a=t?.alert??DEFAULT_ALERT;f.elements.id.value=t?.id??'';f.elements.name.value=t?.name??'';f.elements.full.value=t?(t.fullMm/25.4).toFixed(3):'1.5';f.elements.empty.value=t?(t.emptyMm/25.4).toFixed(3):'10';f.elements.capacity.value=t?.capacityLiters?(t.capacityLiters/3.785411784).toFixed(2):'';choices(f.elements.device,t?aliases[t.id]??'':id);f.elements.enabled.checked=a.enabled;f.elements.direction.value=a.direction;f.elements.threshold.value=a.threshold;f.elements.confirm.value=a.confirm;f.elements.repeat.value=a.repeatMinutes;f.elements.hysteresis.value=a.hysteresis;$('editor').showModal();}
@@ -33,6 +34,26 @@ async function diag(curve){const id=$('diagDevice').value;if(!id)throw Error('Ch
 function plot(points){const c=$('plot'),ctx=c.getContext('2d'),w=c.width,h=c.height;ctx.clearRect(0,0,w,h);if(!points.length)return;const min=Math.min(...points.map(p=>p.mm)),max=Math.max(...points.map(p=>p.mm)),mag=Math.max(1,...points.map(p=>p.magnitude));ctx.strokeStyle='#456';ctx.beginPath();ctx.moveTo(48,15);ctx.lineTo(48,h-30);ctx.lineTo(w-12,h-30);ctx.stroke();ctx.fillStyle='#16343a';ctx.font='14px sans-serif';ctx.fillText(min+' mm',48,h-8);ctx.fillText(max+' mm',w-90,h-8);ctx.fillText(String(mag),4,20);ctx.strokeStyle='#147b83';let last;for(const p of points){const x=48+(w-60)*(p.mm-min)/Math.max(1,max-min),y=h-30-(h-45)*p.magnitude/mag;if(last!==p.subsweep){if(last!==undefined)ctx.stroke();ctx.beginPath();ctx.moveTo(x,y);}else ctx.lineTo(x,y);last=p.subsweep;}ctx.stroke();}
 $('diag').onclick=()=>run(()=>diag(false));$('curve').onclick=()=>run(()=>diag(true));$('writeConfig').onclick=()=>run(async()=>{const id=$('diagDevice').value;if(!id||!confirm('Queue experimental radar settings?'))return;scanActive=false;status(await ble.writeConfig(id,$('config').value.trim()));});
 $('download').onclick=()=>run(()=>{if(!latestDiag)throw Error('Read diagnostics first');const url=URL.createObjectURL(new Blob([JSON.stringify(latestDiag,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='xm126-diagnostics-'+Date.now()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
-setInterval(()=>{renderTanks();if(cloud.url&&token&&!document.hidden)void pull().catch(e=>status(e.message));},60000);
+setInterval(()=>{renderTanks();if(!demoMode&&cloud.url&&token&&!document.hidden)void pull().catch(e=>status(e.message));},60000);
 if(!ble.native&&import.meta.env.PROD&&'serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js').catch(e=>status(e.message));
 renderTanks();renderDevices();
+let demoMode=false,demo=null,demoTimer=null;
+function drawDemo(){
+ renderTanks(demo);
+ $('demoClock').textContent='Simulated time: +'+demo.step*DEMO_MINUTES_PER_STEP+' min • 5 real seconds = 10 simulated minutes';
+ const root=$('demoEvents');root.replaceChildren();
+ if(!demo.events.length)root.append(el('p','No alerts yet. Watch the levels cross their thresholds.'));
+ for(const e of demo.events){const item=el('div','+'+e.minute+' min · '+(e.kind==='initial'?'ALERT':e.kind==='repeat'?'REPEAT':'CLEARED')+' · '+e.text,'demo-event '+(e.kind==='cleared'?'cleared':'demo-alert'));root.append(item);}
+ $('demoPause').textContent=demoTimer?'Pause':'Resume';
+}
+function stepDemo(){if(!demoMode)return;advanceDemo(demo);drawDemo();}
+function playDemo(){if(!demoTimer)demoTimer=setInterval(stepDemo,DEMO_INTERVAL);}
+function pauseDemo(){if(demoTimer)clearInterval(demoTimer);demoTimer=null;}
+$('demoToggle').onclick=()=>run(async()=>{
+ if(demoMode){pauseDemo();demoMode=false;$('demoPanel').hidden=true;$('livePanel').hidden=false;$('demoToggle').textContent='Demo mode';$('demoToggle').setAttribute('aria-pressed','false');status('Live mode. Your saved tanks are unchanged.');renderTanks();return;}
+ if(scanActive){await ble.stop();scanActive=false;}
+ demoMode=true;demo=createDemo();$('livePanel').hidden=true;$('demoPanel').hidden=false;$('demoToggle').textContent='Exit demo';$('demoToggle').setAttribute('aria-pressed','true');status('DEMO MODE — simulated data only.');playDemo();drawDemo();
+});
+$('demoPause').onclick=()=>{if(!demoMode)return;if(demoTimer)pauseDemo();else playDemo();drawDemo();};
+$('demoStep').onclick=()=>{pauseDemo();stepDemo();};
+$('demoReset').onclick=()=>{if(!demoMode)return;demo=createDemo();drawDemo();};

@@ -26,3 +26,6 @@ One household per server instance; NOT a multi-tenant customer service. Run with
 4. Open diagnostic GATT window, read 300-byte snapshot and paged curve on both OSes, compare existing flasher results; staged config then poll revision/state; restart scan after disconnect.
 5. Gateway mapping, HTTPS auth, persistent last reading, alert confirmation/repeat/clear/stale and SMTP delivery; test power/network loss.
 6. Do not ship bench firmware or pilot single-household server as retail product.
+
+## Demo acceptance
+Open the app with Bluetooth off and no cloud token. Tap Demo mode, verify three sample tanks with simulated temperature and battery, observe initial and repeat alerts then clearing, pause/step/reset, and exit to unchanged real tanks. The demo uses the production level and alert engine but does not persist or send demo data. `npm test` includes isolated simulation and alert lifecycle tests.
