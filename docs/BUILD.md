@@ -29,3 +29,6 @@ One household per server instance; NOT a multi-tenant customer service. Run with
 
 ## Demo acceptance
 Open the app with Bluetooth off and no cloud token. Tap Demo mode, verify three sample tanks with simulated temperature and battery, observe initial and repeat alerts then clearing, pause/step/reset, and exit to unchanged real tanks. The demo uses the production level and alert engine but does not persist or send demo data. `npm test` includes isolated simulation and alert lifecycle tests.
+
+## v0.1.2 dashboard
+Distance-only setup; no volume input. Old local capacity field ignored/removed on load. Live tanks created only from scan results. Setup and Alerts are separate dialogs. Diagnostics per tank captures individual batches and exports accumulated chosen/peak CSV with the bench flasher columns, or JSON. Continuous polling and flasher graph parity remain pending. Demo can edit setup/alerts in memory but cannot access real diagnostics. Browser permission settings managed by browser; native app permissions button only.

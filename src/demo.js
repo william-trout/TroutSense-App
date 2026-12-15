@@ -2,12 +2,12 @@ import {DEFAULT_ALERT,evaluate,alertText,MINUTE} from './model.js';
 export const DEMO_INTERVAL=5000;
 export const DEMO_MINUTES_PER_STEP=10;
 const specs=[
- {id:'demo-fresh',name:'Fresh water',direction:'under',threshold:20,initial:34,step:4,capacity:40,battery:96,temp:23.5},
- {id:'demo-gray',name:'Gray water',direction:'over',threshold:80,initial:64,step:5,capacity:40,battery:83,temp:25.8},
- {id:'demo-black',name:'Black water',direction:'over',threshold:85,initial:60,step:6,capacity:30,battery:71,temp:27.2}
+ {id:'demo-fresh',name:'Fresh water',direction:'under',threshold:20,initial:34,step:4,battery:96,temp:23.5},
+ {id:'demo-gray',name:'Gray water',direction:'over',threshold:80,initial:64,step:5,battery:83,temp:25.8},
+ {id:'demo-black',name:'Black water',direction:'over',threshold:85,initial:60,step:6,battery:71,temp:27.2}
 ];
 export function createDemo(now=Date.now()){
- const tanks=specs.map(s=>({id:s.id,name:s.name,fullMm:30,emptyMm:330,capacityLiters:s.capacity*3.785411784,alert:{...DEFAULT_ALERT,enabled:true,direction:s.direction,threshold:s.threshold}}));
+ const tanks=specs.map(s=>({id:s.id,name:s.name,fullMm:30,emptyMm:330,alert:{...DEFAULT_ALERT,enabled:true,direction:s.direction,threshold:s.threshold}}));
  const d={tanks,readings:{},states:{},events:[],step:0,now,start:now};
  return sample(d);
 }
