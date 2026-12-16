@@ -92,6 +92,7 @@ function renderScanStatus(){
  const label=scanStarting?'Starting Bluetooth Monitoring…':active?(age===null?'Bluetooth Monitoring Active · Waiting for Readings':age<=20?'Bluetooth Monitoring Active · Receiving Readings':'Bluetooth Monitoring Active · No Recent Readings'):scanError?'Enable Bluetooth Monitoring':wantsMonitoring()?'Bluetooth Monitoring Not Active':'Bluetooth Monitoring Off';
  $('dashboardScanState').textContent=label;
  $('dashboardScanState').classList.toggle('warn',!active||age===null||age>20);
+ $('browserReadingHelp').hidden=ble.native||!ble.capabilities().direct||active||scanStarting||monitoringWanted===false;
  $('resumeScan').hidden=scanStarting||(active&&age!==null&&age<=20);
  $('resumeScan').textContent=active?'Restart Bluetooth Readings':'Start Bluetooth Readings';
  $('resumeScan').disabled=!ble.native&&!ble.capabilities().direct;

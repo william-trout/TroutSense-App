@@ -20,3 +20,5 @@ button.tank-color-choice{background:white;color:#16343a;min-height:58px}button.t
 .scan-result{border:1px solid #d5e1e3;border-radius:9px;padding:10px 12px;margin:12px 0;background:#f7fafb}.scan-result p{font-size:.85rem;margin:4px 0 0}
 
 .dashboard-monitor{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin:0 0 10px}.dashboard-monitor .warn{color:#9b4d05}.dashboard-monitor .text-action{margin-left:auto}
+
+#browserReadingHelp{flex-basis:100%;font-size:.85rem;margin:0;line-height:1.4}
