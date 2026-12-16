@@ -29,3 +29,6 @@ The pilot app assigns platform-local IDs manually. Gateway must be provisioned a
 
 ### Device chooser usability (v0.1.5 app)
 Add a stable, human-readable unique suffix to the connectable advertisement name (e.g. XM126-A7C2), matching a printed label/QR and persistent hardware identity. Browser device choosers cannot be customized by the web app. Keep BTHome legacy advertising size constraints in mind; a longer name in the separate connectable advertisement can fit without enlarging telemetry packets. Design identity discovery so the app can match the short telemetry advertisement to the same unique suffix. Consider optional user-assigned advertised name only after ownership/security is implemented. Current firmware unchanged.
+
+### Identity-name implementation
+rv-test commit d29099ce8acb25d30fcc941fe4360e1c7657e91f generates `XM126 XX:XX:XX:XX:XX:XX` from the default BLE identity address on boot. Connectable advertisement uses the full name and GAP name; generic measurement advertisement name removed to preserve BTHome payload and prevent browser name conflicts. App supports both old and new names. Initial scan may need to wait for a named connectable window before receiving telemetry. Hardware verification and build pending; do not assume browser cached names change immediately.

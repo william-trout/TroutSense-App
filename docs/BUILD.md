@@ -47,3 +47,6 @@ Supersedes v0.1.4/5 Pair / Watch UI. Foreground monitoring uses direct advertise
 
 ## v0.1.7 saved sensor identity
 Save discovered advertisement name and chooser-reported device name separately in local storage by browser/native device ID. Show Bluetooth name and ID on tank cards, Setup and known diagnostic sensor list; mark chooser name unconfirmed until observed. Existing tanks receive metadata on next scan/pair. Browser chooser remains controlled by the browser and can show identical names with current firmware. No firmware change.
+
+## v0.1.8 display and notifications
+Tank Monitor title, title-case controls, tighter top spacing, Fill Height inline, battery above sensor temperature, Last Reading lower right. Hysteresis remains an internal 2 percentage-point clear margin. Scan button toggles monitoring; Allow starts permission, Pair is diagnostics only. Demo initial/repeat alerts display dismissible in-app notices and remain in activity log; demo never sends actual email or OS notification. Live alerts also show in-app notices; OS notifications depend on permission, and pilot cloud email depends on a configured server/gateway. Remote push pending. Unique MAC name preferred over old cached generic names. Existing browser ID mappings retained; firmware identity name and physical testing pending.

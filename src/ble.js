@@ -11,7 +11,7 @@ const browser=()=>globalThis.navigator?.bluetooth;
 export function capabilities(){const bt=browser();return {native,secure:globalThis.isSecureContext===true,bluetooth:!!bt,direct:typeof bt?.requestLEScan==='function',watch:typeof globalThis.BluetoothDevice?.prototype?.watchAdvertisements==='function',pair:typeof bt?.requestDevice==='function'};}
 function ingestAdvertisement(e){
  const id=e.device?.id;if(!id||!webCallback)return;
- const name=e.name||e.device.name||webSeen.get(id)||'';
+ const name=[e.name,e.device.name,webSeen.get(id)].find(n=>/^XM126 [0-9A-F]{2}(?::[0-9A-F]{2}){5}$/i.test(n??''))||e.name||e.device.name||webSeen.get(id)||'';
  if(/^XM126/i.test(name))webSeen.set(id,name);
  if(!webSeen.has(id))return;
  let bytes=null;e.serviceData?.forEach((v,key)=>{if([BTHOME,'fcd2'].includes(String(key).toLowerCase()))bytes=v;});
@@ -33,7 +33,7 @@ async function browserScan(cb){
 }
 
 export async function initialize(){if(!initialized){await BleClient.initialize();initialized=true;}if(native&&!(await BleClient.isEnabled())){if(Capacitor.getPlatform()==='android')await BleClient.requestEnable();else throw Error('Enable Bluetooth in iOS Settings');}}
-export async function scan(cb){if(!native)return browserScan(cb);await initialize();if(scanning)return;await BleClient.requestLEScan({allowDuplicates:true},r=>{const name=r.localName??r.device.name??'';const bytes=servicePayload(r);if(!bytes&&!/^XM126(?: Tank)?$/i.test(name))return;let reading=null;if(bytes){try{reading={...decodeBTHome(bytes),fingerprint:hex(bytes),observedAt:Date.now(),rssi:r.rssi??null};}catch{return;}}if(reading||/^XM126(?: Tank)?$/i.test(name))cb({id:r.device.deviceId,name,reading});});scanning=true;}
+export async function scan(cb){if(!native)return browserScan(cb);await initialize();if(scanning)return;await BleClient.requestLEScan({allowDuplicates:true},r=>{const name=r.localName??r.device.name??'';const bytes=servicePayload(r);if(!bytes&&!/^XM126(?:\b|$)/i.test(name))return;let reading=null;if(bytes){try{reading={...decodeBTHome(bytes),fingerprint:hex(bytes),observedAt:Date.now(),rssi:r.rssi??null};}catch{return;}}if(reading||/^XM126(?:\b|$)/i.test(name))cb({id:r.device.deviceId,name,reading});});scanning=true;}
 export async function stop(){if(!native){++webEpoch;webStarting=false;stopDirect();webCallback=null;return;}if(scanning){await BleClient.stopLEScan();scanning=false;}}
 export async function settings(){if(!native)throw Error('Use browser/site settings');await BleClient.openAppSettings();}
 export async function notificationsPermission(){if(!native){if(!('Notification'in window))return false;return await Notification.requestPermission()==='granted';}return (await LocalNotifications.requestPermissions()).display==='granted';}
