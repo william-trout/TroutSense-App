@@ -2,5 +2,10 @@
   "schema": 1,
   "model": "xm126-rv-pilot-v1",
   "channel": "pilot",
-  "available": false
+  "version": "0.1.1",
+  "size": 307410,
+  "sha256": "b29b544a83777fbbcd6c25b8e275dcbf893b38c6d9b7a2f3b8cb35979a889a8e",
+  "imageHash": "95f5efe16661838bdc77e4e77962aad562e92d74a1e3ce9e99c2b8fd1abc78d2",
+  "url": "xm126_bthome_tank.signed.bin",
+  "available": true
 }
