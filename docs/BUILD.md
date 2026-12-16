@@ -56,3 +56,6 @@ Demo Send Test Notification explicitly requests notification permission and subm
 
 ## v0.1.10 monitoring controls
 Start Bluetooth Scan remains visible only when not scanning; active monitoring is a status, not a prominent Stop button. Global Bluetooth Setup contains the troubleshooting-only Stop Bluetooth Scan control with confirmation; it affects all locally received sensors, not any single tank. Web scan active state checked on focus, visibility change and every two seconds. Start may still require a user gesture after a diagnostic session or browser suspension. The v0.1.9 real demo test notification remains unchanged.
+
+## v0.1.11 Tank Color
+Tank Setup offers five named swatches (blue, gray, brown, green, purple). Explicit choice persists with tank settings and is included in existing pilot cloud config uploads. Existing tanks without a color keep their name-derived defaults; new tanks follow name-derived default until manually selected. Demo changes stay in memory. Color does not affect calibration or alert calculations.
