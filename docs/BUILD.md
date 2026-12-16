@@ -44,3 +44,6 @@ Diagnostics is a collapsed dashboard section above Test demo; tank cards retain 
 
 ## v0.1.6 simplified Bluetooth
 Supersedes v0.1.4/5 Pair / Watch UI. Foreground monitoring uses direct advertisement scanning only; no per-device pairing required. Browser Diagnostics shows known devices and assigned tank names, then invokes the browser chooser once with no preselected device. Exact returned ID identifies the tank; unknown IDs are unassigned and never auto-remapped. Capture/config operations reuse that explicit authorization; native diagnostics uses its own selector. If scanning is unavailable, Add Bluetooth to Browser opens instructions and copies the appropriate flags address; privileged browser settings cannot be opened or changed by website script. Pairing for GATT can work without advertisement scanning enabled, but does not enable it. Hardware verification pending.
+
+## v0.1.7 saved sensor identity
+Save discovered advertisement name and chooser-reported device name separately in local storage by browser/native device ID. Show Bluetooth name and ID on tank cards, Setup and known diagnostic sensor list; mark chooser name unconfirmed until observed. Existing tanks receive metadata on next scan/pair. Browser chooser remains controlled by the browser and can show identical names with current firmware. No firmware change.
