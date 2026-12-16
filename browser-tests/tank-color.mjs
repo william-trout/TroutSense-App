@@ -9,7 +9,7 @@ try{
  const page=await browser.newPage({viewport:{width:384,height:832},isMobile:true,hasTouch:true});
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('http://127.0.0.1:4173/');
- await page.locator('summary').filter({hasText:'Test Demo'}).click();
+ await page.getByText('Demo',{exact:true}).and(page.locator('summary')).click();
  await page.locator('#demoToggle').click();
  await page.locator('#demoPause').click();
  const demo=page.locator('[data-tank-id="demo-fresh"]');
