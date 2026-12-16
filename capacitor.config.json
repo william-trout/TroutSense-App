@@ -1,5 +1,5 @@
 {
-  "appId": "com.troutfin.tankmonitor",
-  "appName": "TroutFin Tank Monitor",
+  "appId": "com.xm126.tankmonitor",
+  "appName": "Tank Monitor",
   "webDir": "dist"
 }

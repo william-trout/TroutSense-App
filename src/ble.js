@@ -15,7 +15,7 @@ function ingestAdvertisement(e){
  const id=e.device?.id;if(!id||!webCallback)return;webRawCallback?.(id);
  const name=[e.name,e.device.name,webSeen.get(id)].find(n=>/^XM126 (?:- )?[0-9A-F]{2}(?::[0-9A-F]{2}){5}$/i.test(n??''))||e.name||e.device.name||webSeen.get(id)||'';
  const rid=relayId(e.name)||relayId(e.device.name)||relaySeen.get(id);
- if(rid){relaySeen.set(id,rid);webCallback({id:rid,kind:'relay',name:'TFRelay-'+rid,rssi:e.rssi??null});return;}
+ if(rid){relaySeen.set(id,rid);webCallback({id:rid,kind:'relay',name:'TankRelay-'+rid,rssi:e.rssi??null});return;}
  if(/^XM126/i.test(name))webSeen.set(id,name);
  if(!webSeen.has(id))return;
  let bytes=null;e.serviceData?.forEach((v,key)=>{if([BTHOME,'fcd2'].includes(String(key).toLowerCase()))bytes=v;});
@@ -38,7 +38,7 @@ async function browserScan(cb,onRaw){
 }
 
 export async function initialize(){if(!initialized){await BleClient.initialize();initialized=true;}if(native&&!(await BleClient.isEnabled())){if(Capacitor.getPlatform()==='android')await BleClient.requestEnable();else throw Error('Enable Bluetooth in iOS Settings');}}
-export async function scan(cb,onRaw=()=>{}){if(!native)return browserScan(cb,onRaw);await initialize();if(scanning)return;await BleClient.requestLEScan({allowDuplicates:true},r=>{onRaw(r.device.deviceId);const name=r.localName??r.device.name??'';const rid=relayId(name)||relayId(r.device.name);if(rid){cb({id:rid,kind:'relay',name:'TFRelay-'+rid,rssi:r.rssi??null});return;}const bytes=servicePayload(r);if(!bytes&&!/^XM126(?:\b|$)/i.test(name))return;let reading=null;if(bytes){try{reading={...decodeBTHome(bytes),fingerprint:hex(bytes),observedAt:Date.now(),rssi:r.rssi??null};}catch{return;}}if(reading||/^XM126(?:\b|$)/i.test(name))cb({id:r.device.deviceId,name,reading});});scanning=true;}
+export async function scan(cb,onRaw=()=>{}){if(!native)return browserScan(cb,onRaw);await initialize();if(scanning)return;await BleClient.requestLEScan({allowDuplicates:true},r=>{onRaw(r.device.deviceId);const name=r.localName??r.device.name??'';const rid=relayId(name)||relayId(r.device.name);if(rid){cb({id:rid,kind:'relay',name:'TankRelay-'+rid,rssi:r.rssi??null});return;}const bytes=servicePayload(r);if(!bytes&&!/^XM126(?:\b|$)/i.test(name))return;let reading=null;if(bytes){try{reading={...decodeBTHome(bytes),fingerprint:hex(bytes),observedAt:Date.now(),rssi:r.rssi??null};}catch{return;}}if(reading||/^XM126(?:\b|$)/i.test(name))cb({id:r.device.deviceId,name,reading});});scanning=true;}
 export function isScanning(){return native?scanning:!!webScan?.active;}
 export async function stop(){if(!native){++webEpoch;webStarting=false;stopDirect();webCallback=null;webRawCallback=null;return;}if(scanning){await BleClient.stopLEScan();scanning=false;}}
 export async function settings(){if(!native)throw Error('Use browser/site settings');await BleClient.openAppSettings();}

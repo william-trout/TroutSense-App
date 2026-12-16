@@ -1,5 +1,5 @@
-# TroutFin Relay integration
-Target prototype: Seeed Studio XIAO ESP32-S3, USB powered. BLE discovery name: `TFRelay-<12 uppercase hex digits of stable device ID>`. Use a complete local name in a legacy advertising packet or scan response; the phone displays the expanded human-readable name. BLE discovery is not proof of ownership. Future provisioning must authenticate the device using a unique claim secret or equivalent proof, not the advertised ID.
+# Tank Relay integration
+Target prototype: Seeed Studio XIAO ESP32-S3, USB powered. BLE discovery name: `TankRelay-<12 uppercase hex digits of stable device ID>`. Use a complete local name in a legacy advertising packet or scan response; the phone displays the expanded human-readable name. BLE discovery is not proof of ownership. Future provisioning must authenticate the device using a unique claim secret or equivalent proof, not the advertised ID.
 
 App v0.1.19 supports discovery, locally persistent named relay records, and many-to-many proposed tank assignments. Relays are kept separate from XM126 diagnostics and firmware updates. No Wi-Fi credentials are collected, no relay is claimed, and no upload or alert handover occurs until relay provisioning, health reporting and authenticated configuration synchronization are implemented.
 

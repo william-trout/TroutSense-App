@@ -48,7 +48,7 @@ try{
  assert.match(await page.locator('#scanResultDetail').innerText(),/Other Bluetooth/);
  await page.evaluate(()=>window.mockAdvertise('sensor','XM126 - AA:BB:CC:DD:EE:FF'));
  await page.getByText('1 Qualified Device Found',{exact:true}).waitFor();
- await page.evaluate(()=>window.mockAdvertise('relay','TFRelay-112233445566'));
+ await page.evaluate(()=>window.mockAdvertise('relay','TankRelay-112233445566'));
  await page.getByText('2 Qualified Devices Found',{exact:true}).waitFor();
  await page.locator('#relayDevices').getByRole('button',{name:'Add Relay'}).waitFor();
  await page.evaluate(()=>window.mockScan.stop());
