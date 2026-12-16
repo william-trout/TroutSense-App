@@ -85,15 +85,15 @@ function wantsMonitoring(){return monitoringWanted??(tanks.length>0||relays.leng
 function canMonitor(){return !document.hidden&&!demoMode&&!diagBusy&&!fwBusy&&!$('diagDialog').open&&!$('fwDialog').open&&(ble.native||ble.capabilities().direct);}
 function renderScanStatus(){
  const active=ble.isScanning(),s=scanStatus({active,starting:scanStarting,startedAt:scanStartedAt,rawCount:rawSeen.size,qualifiedCount:qualifiedSeen.size});
- if(scanError&&!active&&!scanStarting){s.title='Bluetooth Monitoring Needs Attention';s.detail=scanError;}
+ if(scanError&&!active&&!scanStarting){s.title='Enable Bluetooth Monitoring';s.detail=scanError;}
  if($('scanResultTitle').textContent!==s.title)$('scanResultTitle').textContent=s.title;
  if($('scanResultDetail').textContent!==s.detail)$('scanResultDetail').textContent=s.detail;
  const age=lastTelemetryAt?Math.floor((Date.now()-lastTelemetryAt)/1000):null;
- const label=scanStarting?'Starting Bluetooth Monitoring…':active?(age===null?'Bluetooth Monitoring Active · Waiting for Readings':age<=20?'Bluetooth Monitoring Active · Receiving Readings':'Bluetooth Monitoring Active · No Recent Readings'):scanError?'Bluetooth Monitoring Needs Attention':wantsMonitoring()?'Bluetooth Monitoring Not Active':'Bluetooth Monitoring Off';
+ const label=scanStarting?'Starting Bluetooth Monitoring…':active?(age===null?'Bluetooth Monitoring Active · Waiting for Readings':age<=20?'Bluetooth Monitoring Active · Receiving Readings':'Bluetooth Monitoring Active · No Recent Readings'):scanError?'Enable Bluetooth Monitoring':wantsMonitoring()?'Bluetooth Monitoring Not Active':'Bluetooth Monitoring Off';
  $('dashboardScanState').textContent=label;
  $('dashboardScanState').classList.toggle('warn',!active||age===null||age>20);
  $('resumeScan').hidden=scanStarting||(active&&age!==null&&age<=20);
- $('resumeScan').textContent=active?'Restart Bluetooth Scan':'Start Bluetooth Scan';
+ $('resumeScan').textContent=active?'Restart Bluetooth Readings':'Start Bluetooth Readings';
  $('resumeScan').disabled=!ble.native&&!ble.capabilities().direct;
 }
 function updateScanButton(){scanActive=ble.isScanning();$('scan').hidden=scanActive;$('scanState').hidden=!scanActive;$('scan').disabled=scanStarting||!ble.native&&!ble.capabilities().direct;$('stopMonitoring').disabled=!scanActive;renderScanStatus();}
@@ -107,7 +107,7 @@ async function startMonitoring({manual=false,restart=false}={}){
   await ble.scan(onDevice,id=>{if(id&&!rawSeen.has(id)){rawSeen.add(id);renderScanStatus();}});
   if(ble.isScanning()){scanStartedAt=Date.now();autoAttempted=false;status('');}
   else scanError='Scanning did not stay active. Tap Start Bluetooth Scan to resume.';
- }catch(e){scanError='Tap Start Bluetooth Scan and allow Bluetooth access if prompted. '+(e.message??String(e));}
+ }catch(e){scanError='Tap Start Bluetooth Readings or Start Bluetooth Scan, then Allow if prompted.';if(!['NotAllowedError','SecurityError'].includes(e.name))scanError+=' '+(e.message??String(e));}
  finally{scanStarting=false;updateScanButton();}
 }
 function autoMonitor(){if(!wantsMonitoring()||!canMonitor()||scanStarting||autoAttempted||ble.isScanning())return;autoAttempted=true;void startMonitoring();}
