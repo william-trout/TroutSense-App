@@ -18,3 +18,5 @@ header{padding-bottom:10px}main{padding-top:6px}#status{margin:4px 0 8px;min-hei
 button.tank-color-choice{background:white;color:#16343a;min-height:58px}button.tank-color-choice[aria-pressed=true]{border-color:#124c52;background:#edf3f4;font-weight:650;box-shadow:0 0 0 1px #124c52}button.tank-color-choice:focus-visible{outline:3px solid #73c5d0;outline-offset:2px}
 
 .scan-result{border:1px solid #d5e1e3;border-radius:9px;padding:10px 12px;margin:12px 0;background:#f7fafb}.scan-result p{font-size:.85rem;margin:4px 0 0}
+
+.dashboard-monitor{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin:0 0 10px}.dashboard-monitor .warn{color:#9b4d05}.dashboard-monitor .text-action{margin-left:auto}

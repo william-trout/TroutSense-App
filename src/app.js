@@ -10,7 +10,8 @@ import {DEFAULT_ALERT,validTank,level,fresh,sameBurst,evaluate,alertText} from '
 const $=id=>document.getElementById(id),load=(k,f)=>{try{return JSON.parse(localStorage.getItem(k))??f;}catch{return f;}},save=(k,v)=>localStorage.setItem(k,JSON.stringify(v));
 let tanks=load('tanks',[]).map(({capacityLiters,...t})=>({...t,alert:{...t.alert,hysteresis:DEFAULT_ALERT.hysteresis}})),readings=load('readings',{}),aliases=load('aliases',{}),sensorNames=load('sensorNames',{}),states=load('alerts',{}),cloud=load('cloud',{url:'',email:''}),token=sessionStorage.getItem('cloudToken')??'',devices=new Map(),latestDiag=null,scanActive=false,cloudBusy=false;
 let relays=load('relays',[]),nearbyRelays=new Map(),editingRelay='';
-let scanStarting=false,scanStartedAt=0;const rawSeen=new Set(),qualifiedSeen=new Set();
+let scanStarting=false,scanStartedAt=0,scanError='',lastTelemetryAt=0,foregroundAt=0,foregroundRetry=false,autoAttempted=false;const rawSeen=new Set(),qualifiedSeen=new Set();
+let monitoringWanted=load('monitoringWanted',null);
 const status=s=>{ $('status').textContent=s;$('status').hidden=!s; const d=document.querySelector('dialog[open] .dialog-status');if(d)d.textContent=s; };
 const persist=()=>{save('tanks',tanks);save('aliases',aliases);save('sensorNames',sensorNames);save('readings',readings);save('alerts',states);};
 const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e;};
@@ -71,24 +72,60 @@ $('removeTank').onclick=()=>{const id=$('tankForm').elements.id.value,t=tanks.fi
 function openAlerts(t,sim){editingSim=sim;dialogStatus();const f=$('alertForm'),v=t.alert;f.elements.id.value=t.id;$('alertTitle').textContent=t.name+' alerts';f.elements.enabled.checked=v.enabled;f.elements.direction.value=v.direction;f.elements.threshold.value=v.threshold;f.elements.confirm.value=v.confirm;f.elements.repeat.value=v.repeatMinutes;$('alertsDialog').showModal();}
 $('alertForm').onsubmit=e=>{e.preventDefault();const f=e.currentTarget.elements,list=editingSim?demo.tanks:tanks,t=list.find(x=>x.id===f.id.value);if(!t)return;const updated={...t,alert:{enabled:f.enabled.checked,direction:f.direction.value,threshold:+f.threshold.value,confirm:+f.confirm.value,repeatMinutes:+f.repeat.value,hysteresis:DEFAULT_ALERT.hysteresis}};if(!validTank(updated)){status('Invalid alert settings');return;}if(editingSim){demo.tanks=demo.tanks.map(x=>x.id===t.id?updated:x);delete demo.states[t.id];drawDemo();}else{tanks=tanks.map(x=>x.id===t.id?updated:x);delete states[t.id];persist();renderTanks();}$('alertsDialog').close();};
 $('cancelAlerts').onclick=()=>$('alertsDialog').close();
-function onDevice(d){if(demoMode)return;if(!d.paired&&(scanStarting||ble.isScanning())){qualifiedSeen.add((d.kind??'sensor')+':'+d.id);renderScanStatus();}if(d.kind==='relay'){const old=nearbyRelays.get(d.id);nearbyRelays.set(d.id,d);if(!old||Math.abs((old.rssi??0)-(d.rssi??0))>=5)renderRelays();return;}if(d.id&&d.name){const old=sensorNames[d.id]??{},next={...old};if(d.paired)next.pairName=d.name;else if(!old.advertisedName||d.name!=='XM126')next.advertisedName=d.name;if(JSON.stringify(next)!==JSON.stringify(old)){sensorNames[d.id]=next;save('sensorNames',sensorNames);}}const prev=devices.get(d.id);const r=d.reading;if(r&&sameBurst(prev?.reading,r))return;devices.set(d.id,{...prev,...d,name:(d.name&&d.name!=='XM126'?d.name:prev?.name||d.name),reading:r??prev?.reading});renderDevices();if(!r)return;const t=tanks.find(t=>aliases[t.id]===d.id);if(!t)return;const old=readings[t.id];if(sameBurst(old,r))return;readings[t.id]={...r,source:'Bluetooth'};const x=evaluate(t,r,states[t.id]);states[t.id]=x.state;persist();renderTanks();if(x.event){showAlertNotice(alertText(t,x.percent),false,x.event);status(alertText(t,x.percent));if(!cloud.url||!token)void ble.notify(alertText(t,x.percent)).catch(e=>status(e.message));}if(cloud.url&&token)void api('readings','POST',{tankId:t.id,reading:r}).catch(e=>{status('Cloud upload failed: '+e.message);if(x.event)void ble.notify(alertText(t,x.percent)).catch(()=>{});});}
+function onDevice(d){if(demoMode)return;if(!d.paired&&(scanStarting||ble.isScanning())){qualifiedSeen.add((d.kind??'sensor')+':'+d.id);renderScanStatus();}if(d.kind==='relay'){const old=nearbyRelays.get(d.id);nearbyRelays.set(d.id,d);if(!old||Math.abs((old.rssi??0)-(d.rssi??0))>=5)renderRelays();return;}if(d.id&&d.name){const old=sensorNames[d.id]??{},next={...old};if(d.paired)next.pairName=d.name;else if(!old.advertisedName||d.name!=='XM126')next.advertisedName=d.name;if(JSON.stringify(next)!==JSON.stringify(old)){sensorNames[d.id]=next;save('sensorNames',sensorNames);}}const prev=devices.get(d.id);const r=d.reading;if(r){lastTelemetryAt=Date.now();renderScanStatus();}if(r&&sameBurst(prev?.reading,r))return;devices.set(d.id,{...prev,...d,name:(d.name&&d.name!=='XM126'?d.name:prev?.name||d.name),reading:r??prev?.reading});renderDevices();if(!r)return;const t=tanks.find(t=>aliases[t.id]===d.id);if(!t)return;const old=readings[t.id];if(sameBurst(old,r))return;readings[t.id]={...r,source:'Bluetooth'};const x=evaluate(t,r,states[t.id]);states[t.id]=x.state;persist();renderTanks();if(x.event){showAlertNotice(alertText(t,x.percent),false,x.event);status(alertText(t,x.percent));if(!cloud.url||!token)void ble.notify(alertText(t,x.percent)).catch(e=>status(e.message));}if(cloud.url&&token)void api('readings','POST',{tankId:t.id,reading:r}).catch(e=>{status('Cloud upload failed: '+e.message);if(x.event)void ble.notify(alertText(t,x.percent)).catch(()=>{});});}
 const flagAddress=(/Edg/i.test(navigator.userAgent)?'edge':'chrome')+'://flags/#enable-experimental-web-platform-features';
-function bluetoothUI(){const c=ble.capabilities();$('scan').disabled=!c.native&&!c.direct;$('browserHelp').hidden=c.native;$('addBluetooth').hidden=c.native||c.direct;$('diagTargetLabel').hidden=!c.native;$('openDiag').textContent=c.native?'Open Diagnostics':'Pair Sensor';$('diagChooserHelp').hidden=c.native;
+function bluetoothUI(){const c=ble.capabilities();$('scan').disabled=$('resumeScan').disabled=!c.native&&!c.direct;$('browserHelp').hidden=c.native;$('addBluetooth').hidden=c.native||c.direct;$('diagTargetLabel').hidden=!c.native;$('openDiag').textContent=c.native?'Open Diagnostics':'Pair Sensor';$('diagChooserHelp').hidden=c.native;
  $('platform').textContent=c.native?'Native Bluetooth: scan while the app is open.':!c.secure?'Bluetooth requires HTTPS.':!c.bluetooth?'This browser does not expose Web Bluetooth. Use a supported Chrome/Edge browser, native app, or gateway.':c.direct?'Bluetooth scan available. Keep the browser open.':'Enable browser Bluetooth advertisement scanning before monitoring.';
  $('btCapabilities').textContent=c.native?'':('Web Bluetooth: '+(c.bluetooth?'available':'unavailable')+' · Advertisement scan: '+(c.direct?'available':'unavailable')+' · Diagnostic pairing: '+(c.pair?'available':'unavailable'));
  $('flagAddress').textContent=flagAddress;}
 bluetoothUI();
 async function copyFlag(){ $('monitorSetup').open=true;$('browserHelp').open=true;try{await navigator.clipboard.writeText(flagAddress);status('Browser settings address copied. Paste into the browser address bar, enable the flag, and relaunch.');}catch{const range=document.createRange();range.selectNodeContents($('flagAddress'));const sel=window.getSelection();sel.removeAllRanges();sel.addRange(range);status('Copy the selected address and paste it into your browser address bar.');}}
 $('addBluetooth').onclick=()=>run(copyFlag);$('copyFlags').onclick=()=>run(copyFlag);
-function renderScanStatus(){const s=scanStatus({active:ble.isScanning(),starting:scanStarting,startedAt:scanStartedAt,rawCount:rawSeen.size,qualifiedCount:qualifiedSeen.size});if($('scanResultTitle').textContent!==s.title)$('scanResultTitle').textContent=s.title;if($('scanResultDetail').textContent!==s.detail)$('scanResultDetail').textContent=s.detail;}
-function updateScanButton(){scanActive=ble.isScanning();$('scan').hidden=scanActive;$('scanState').hidden=!scanActive;$('stopMonitoring').disabled=!scanActive;renderScanStatus();}
-$('scan').onclick=()=>run(async()=>{if(scanStarting||ble.isScanning())return;const btn=$('scan');btn.disabled=true;scanStarting=true;scanStartedAt=0;rawSeen.clear();qualifiedSeen.clear();devices.clear();nearbyRelays.clear();renderDevices();renderScanStatus();try{await ble.scan(onDevice,id=>{if(id&&!rawSeen.has(id)){rawSeen.add(id);renderScanStatus();}});if(ble.isScanning())scanStartedAt=Date.now();status(ble.isScanning()?'':'Bluetooth scan did not remain active. Try Start Bluetooth Scan again.');}finally{scanStarting=false;updateScanButton();btn.disabled=!ble.native&&!ble.capabilities().direct;}});
-$('stopMonitoring').onclick=()=>run(async()=>{if(!ble.isScanning())return;if(!confirm('Stop receiving Bluetooth readings and local tank alerts on this device?'))return;await ble.stop();updateScanButton();status('Bluetooth monitoring stopped. Last readings retained.');});
-document.addEventListener('visibilitychange',updateScanButton);
-window.addEventListener('focus',updateScanButton);
-setInterval(updateScanButton,2000);
+function wantsMonitoring(){return monitoringWanted??(tanks.length>0||relays.length>0);}
+function canMonitor(){return !document.hidden&&!demoMode&&!diagBusy&&!fwBusy&&!$('diagDialog').open&&!$('fwDialog').open&&(ble.native||ble.capabilities().direct);}
+function renderScanStatus(){
+ const active=ble.isScanning(),s=scanStatus({active,starting:scanStarting,startedAt:scanStartedAt,rawCount:rawSeen.size,qualifiedCount:qualifiedSeen.size});
+ if(scanError&&!active&&!scanStarting){s.title='Bluetooth Monitoring Needs Attention';s.detail=scanError;}
+ if($('scanResultTitle').textContent!==s.title)$('scanResultTitle').textContent=s.title;
+ if($('scanResultDetail').textContent!==s.detail)$('scanResultDetail').textContent=s.detail;
+ const age=lastTelemetryAt?Math.floor((Date.now()-lastTelemetryAt)/1000):null;
+ const label=scanStarting?'Starting Bluetooth Monitoring…':active?(age===null?'Bluetooth Monitoring Active · Waiting for Readings':age<=20?'Bluetooth Monitoring Active · Receiving Readings':'Bluetooth Monitoring Active · No Recent Readings'):scanError?'Bluetooth Monitoring Needs Attention':wantsMonitoring()?'Bluetooth Monitoring Not Active':'Bluetooth Monitoring Off';
+ $('dashboardScanState').textContent=label;
+ $('dashboardScanState').classList.toggle('warn',!active||age===null||age>20);
+ $('resumeScan').hidden=scanStarting||(active&&age!==null&&age<=20);
+ $('resumeScan').textContent=active?'Restart Bluetooth Scan':'Start Bluetooth Scan';
+ $('resumeScan').disabled=!ble.native&&!ble.capabilities().direct;
+}
+function updateScanButton(){scanActive=ble.isScanning();$('scan').hidden=scanActive;$('scanState').hidden=!scanActive;$('scan').disabled=scanStarting||!ble.native&&!ble.capabilities().direct;$('stopMonitoring').disabled=!scanActive;renderScanStatus();}
+async function startMonitoring({manual=false,restart=false}={}){
+ if(scanStarting||!canMonitor()||(!restart&&ble.isScanning()))return;
+ if(manual){monitoringWanted=true;save('monitoringWanted',true);}
+ scanStarting=true;scanError='';scanStartedAt=0;lastTelemetryAt=0;rawSeen.clear();qualifiedSeen.clear();devices.clear();nearbyRelays.clear();renderDevices();updateScanButton();
+ try{
+  // Browser stop() clears its scan synchronously, retaining the click's user activation.
+  if(restart){const stopping=ble.stop();if(ble.native)await stopping;else void stopping.catch(()=>{});}
+  await ble.scan(onDevice,id=>{if(id&&!rawSeen.has(id)){rawSeen.add(id);renderScanStatus();}});
+  if(ble.isScanning()){scanStartedAt=Date.now();autoAttempted=false;status('');}
+  else scanError='Scanning did not stay active. Tap Start Bluetooth Scan to resume.';
+ }catch(e){scanError='Tap Start Bluetooth Scan and allow Bluetooth access if prompted. '+(e.message??String(e));}
+ finally{scanStarting=false;updateScanButton();}
+}
+function autoMonitor(){if(!wantsMonitoring()||!canMonitor()||scanStarting||autoAttempted||ble.isScanning())return;autoAttempted=true;void startMonitoring();}
+function foregroundMonitoring(){if(document.hidden||scanStarting)return;foregroundAt=Date.now();foregroundRetry=false;autoAttempted=false;autoMonitor();updateScanButton();}
+$('scan').onclick=()=>startMonitoring({manual:true});
+$('resumeScan').onclick=()=>startMonitoring({manual:true,restart:ble.isScanning()});
+$('stopMonitoring').onclick=()=>run(async()=>{if(!ble.isScanning())return;if(!confirm('Stop receiving Bluetooth readings and local tank alerts on this device?'))return;monitoringWanted=false;save('monitoringWanted',false);await ble.stop();scanError='';updateScanButton();status('Bluetooth monitoring stopped. Last readings retained.');});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)foregroundMonitoring();else updateScanButton();});
+window.addEventListener('focus',()=>{if(!document.hidden&&!scanStarting){if(!ble.isScanning())autoMonitor();updateScanButton();}});
+window.addEventListener('pageshow',()=>{if(!document.hidden)foregroundMonitoring();});
+setInterval(()=>{
+ updateScanButton();
+ if(!wantsMonitoring()||!canMonitor()||scanStarting)return;
+ if(!ble.isScanning()){autoMonitor();return;}
+ // One recovery attempt after returning to a visible page if no fresh telemetry arrives.
+ if(foregroundAt&&!foregroundRetry&&tanks.length&&Date.now()-foregroundAt>=20000&&lastTelemetryAt<foregroundAt){foregroundRetry=true;autoAttempted=true;void startMonitoring({restart:true});}
+},2000);
 updateScanButton();
-
 window.addEventListener('pagehide',()=>{void ble.stop().catch(()=>{});});
 if(!ble.native)$('permissions').hidden=true;else $('permissions').onclick=()=>run(ble.settings);$('notification').onclick=()=>run(async()=>status(await ble.notificationsPermission()?'Notifications allowed':'Notifications not allowed'));
 const cf=$('cloud');cf.elements.url.value=cloud.url;cf.elements.email.value=cloud.email;cf.elements.token.value=token;
@@ -143,7 +180,7 @@ function stepDemo(){if(!demoMode)return;advanceDemo(demo);drawDemo();for(const e
 function playDemo(){if(!demoTimer)demoTimer=setInterval(stepDemo,DEMO_INTERVAL);}
 function pauseDemo(){if(demoTimer)clearInterval(demoTimer);demoTimer=null;}
 $('demoToggle').onclick=$('demoExit').onclick=()=>run(async()=>{
- if(demoMode){pauseDemo();clearNotices();demoMode=false;$('demoPanel').hidden=true;$('livePanel').hidden=false;status('Live mode. Your saved tanks are unchanged.');renderTanks();return;}
+ if(demoMode){pauseDemo();clearNotices();demoMode=false;$('demoPanel').hidden=true;$('livePanel').hidden=false;status('Live mode. Your saved tanks are unchanged.');renderTanks();foregroundMonitoring();return;}
  await ble.stop();scanActive=false;updateScanButton();
  clearNotices();demoMode=true;demo=createDemo();$('livePanel').hidden=true;$('demoPanel').hidden=false;status('DEMO MODE — simulated data only.');playDemo();drawDemo();
 });
@@ -187,3 +224,7 @@ async function inspectFirmware(local){fwCandidate=null;fwCanConfirm=false;fwCanR
 $('fwCheck').onclick=()=>fwRun(()=>inspectFirmware(false));$('fwLocal').onclick=()=>fwRun(()=>inspectFirmware(true));
 $('fwInstall').onclick=()=>fwRun(()=>withFirmwareAwake(async()=>{const c=fwCandidate;if(!c||c.id!==fwId)return;if(!confirm('Install firmware '+c.m.version+' on '+fwName+'? Keep the sensor powered; monitoring pauses. Stay on this screen and keep the phone awake until the update finishes.'))return;fwCandidate=null;await ble.firmwareSession(fwId,async s=>{const before=imageState(await s.state());if(hex(before.active.hash)!==c.old||!before.active.confirmed||before.images.some(x=>x.pending))throw Error('Sensor state changed. Check again.');fwStatus('Uploading to inactive slot…');await s.upload(c.image,unhex(c.m.sha256),(off,total)=>{$('fwProgress').value=Math.floor(off*100/total);fwStatus('Uploading '+off+' / '+total+' bytes');});const uploaded=imageState(await s.state());const target=uploaded.images.find(x=>x.slot===1&&x.hash instanceof Uint8Array&&hex(x.hash)===c.m.imageHash&&x.bootable===true);if(!target||hex(uploaded.active.hash)!==c.old)throw Error('Uploaded slot hash or bootability not verified; no reboot requested.');const pending=pendingFw();pending[fwId]={hash:c.m.imageHash,version:c.m.version};save('pilotFirmwarePending',pending);await s.test(target.hash);const state=imageState(await s.state());if(!state.images.some(x=>x.slot===1&&x.pending&&x.hash instanceof Uint8Array&&hex(x.hash)===c.m.imageHash))throw Error('Update activation flag not verified; no reset requested.');describeFirmware(state);});await activateFirmware();}));
 $('fwConfirm').onclick=()=>fwRun(async()=>{const p=pendingFw()[fwId];if(!p||!fwCanConfirm)return;if(!confirm('Have you checked that the new firmware is reporting correct tank readings? Confirm only after verifying readings.'))return;await ble.firmwareSession(fwId,async s=>{const st=imageState(await s.state()),a=st.active;if(hex(a.hash)!==p.hash||!a.bootable){describeFirmware(st);throw Error(fwCanReset?'Expected test firmware is still staged. Use Reset Sensor to activate it. No confirmation sent.':'Expected test firmware is not active. Check installed and staged firmware; no confirmation sent.');}if(!a.confirmed)await s.confirm(a.hash);const after=imageState(await s.state());if(hex(after.active.hash)!==p.hash||!after.active.confirmed)throw Error('Confirmation not verified');describeFirmware(after);});const remaining=pendingFw();delete remaining[fwId];save('pilotFirmwarePending',remaining);fwStatus('Firmware '+p.version+' confirmed. Close and restart Bluetooth monitoring.');});
+
+// After all UI and operation state has initialized, use the same path as manual scanning.
+for(const id of ['diagDialog','fwDialog'])$(id).addEventListener('close',foregroundMonitoring);
+foregroundMonitoring();
