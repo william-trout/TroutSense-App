@@ -50,3 +50,6 @@ Save discovered advertisement name and chooser-reported device name separately i
 
 ## v0.1.8 display and notifications
 Tank Monitor title, title-case controls, tighter top spacing, Fill Height inline, battery above sensor temperature, Last Reading lower right. Hysteresis remains an internal 2 percentage-point clear margin. Scan button toggles monitoring; Allow starts permission, Pair is diagnostics only. Demo initial/repeat alerts display dismissible in-app notices and remain in activity log; demo never sends actual email or OS notification. Live alerts also show in-app notices; OS notifications depend on permission, and pilot cloud email depends on a configured server/gateway. Remote push pending. Unique MAC name preferred over old cached generic names. Existing browser ID mappings retained; firmware identity name and physical testing pending.
+
+## v0.1.9
+Demo Send Test Notification explicitly requests notification permission and submits a labeled sample to the device via the same local notification function as live alerts. No real sensor, cloud, or email required. Automatic demo alerts remain in-app only. Supports old and new MAC-based Bluetooth names. System notification appearance depends on browser/OS settings and active service worker. Stop Bluetooth Scan stops local receipt, not sensor transmission.

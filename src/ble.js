@@ -11,7 +11,7 @@ const browser=()=>globalThis.navigator?.bluetooth;
 export function capabilities(){const bt=browser();return {native,secure:globalThis.isSecureContext===true,bluetooth:!!bt,direct:typeof bt?.requestLEScan==='function',watch:typeof globalThis.BluetoothDevice?.prototype?.watchAdvertisements==='function',pair:typeof bt?.requestDevice==='function'};}
 function ingestAdvertisement(e){
  const id=e.device?.id;if(!id||!webCallback)return;
- const name=[e.name,e.device.name,webSeen.get(id)].find(n=>/^XM126 [0-9A-F]{2}(?::[0-9A-F]{2}){5}$/i.test(n??''))||e.name||e.device.name||webSeen.get(id)||'';
+ const name=[e.name,e.device.name,webSeen.get(id)].find(n=>/^XM126 (?:- )?[0-9A-F]{2}(?::[0-9A-F]{2}){5}$/i.test(n??''))||e.name||e.device.name||webSeen.get(id)||'';
  if(/^XM126/i.test(name))webSeen.set(id,name);
  if(!webSeen.has(id))return;
  let bytes=null;e.serviceData?.forEach((v,key)=>{if([BTHOME,'fcd2'].includes(String(key).toLowerCase()))bytes=v;});
@@ -37,7 +37,7 @@ export async function scan(cb){if(!native)return browserScan(cb);await initializ
 export async function stop(){if(!native){++webEpoch;webStarting=false;stopDirect();webCallback=null;return;}if(scanning){await BleClient.stopLEScan();scanning=false;}}
 export async function settings(){if(!native)throw Error('Use browser/site settings');await BleClient.openAppSettings();}
 export async function notificationsPermission(){if(!native){if(!('Notification'in window))return false;return await Notification.requestPermission()==='granted';}return (await LocalNotifications.requestPermissions()).display==='granted';}
-export async function notify(body){if(native){if((await LocalNotifications.checkPermissions()).display!=='granted')return false;await LocalNotifications.schedule({notifications:[{id:Math.floor(Math.random()*2147483646)+1,title:'Tank alert',body}]});return true;}if('Notification'in window&&Notification.permission==='granted'&&'serviceWorker'in navigator){const reg=await navigator.serviceWorker.getRegistration();if(reg){await reg.showNotification('Tank alert',{body});return true;}}return false;}
+export async function notify(body,title='Tank Alert'){if(native){if((await LocalNotifications.checkPermissions()).display!=='granted')return false;await LocalNotifications.schedule({notifications:[{id:Math.floor(Math.random()*2147483646)+1,title,body}]});return true;}if('Notification'in window&&Notification.permission==='granted'&&'serviceWorker'in navigator){const reg=await navigator.serviceWorker.getRegistration();if(reg){await reg.showNotification(title,{body});return true;}}return false;}
 async function session(id,fn){await initialize();await stop();try{await BleClient.connect(id,()=>{}, {timeout:35000});return await fn();}finally{try{await BleClient.disconnect(id);}catch{}}}
 export async function geometry(id,floor){return session(id,async()=>{if(floor!==undefined){if(!Number.isInteger(floor)||floor<50||floor>15000)throw Error('Floor outside firmware range');await BleClient.write(id,GATT.geometry,GATT.floor,u32(floor));}return {floorMm:view(await BleClient.read(id,GATT.geometry,GATT.floor)).getUint32(0,true),diameterMm:view(await BleClient.read(id,GATT.geometry,GATT.diameter)).getUint32(0,true)};});}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));

@@ -32,3 +32,5 @@ Add a stable, human-readable unique suffix to the connectable advertisement name
 
 ### Identity-name implementation
 rv-test commit d29099ce8acb25d30fcc941fe4360e1c7657e91f generates `XM126 XX:XX:XX:XX:XX:XX` from the default BLE identity address on boot. Connectable advertisement uses the full name and GAP name; generic measurement advertisement name removed to preserve BTHome payload and prevent browser name conflicts. App supports both old and new names. Initial scan may need to wait for a named connectable window before receiving telemetry. Hardware verification and build pending; do not assume browser cached names change immediately.
+
+Identity name separator update: rv-test commit da05be7872371afbaf14f2248c69b377c7ed65d4 uses `XM126 - XX:XX:XX:XX:XX:XX` (25 characters, 30-byte connectable advertisement including flags and name overhead). Firmware build and hardware verification pending.
