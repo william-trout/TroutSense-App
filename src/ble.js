@@ -7,12 +7,12 @@ import { BTHOME,GATT,decodeBTHome,servicePayload,hex,view,decodeSnapshot,decodeC
 export const native=Capacitor.isNativePlatform();
 let scanning=false,initialized=false;
 // Browser path mirrors the existing XM126 flasher, independently of the native plugin.
-let webScan=null,webStarting=false,webEpoch=0,webCallback=null,webListener=null;
+let webScan=null,webStarting=false,webEpoch=0,webCallback=null,webListener=null,webRawCallback=null;
 const webSeen=new Map(),relaySeen=new Map(),authorized=new Map();
 const browser=()=>globalThis.navigator?.bluetooth;
 export function capabilities(){const bt=browser();return {native,secure:globalThis.isSecureContext===true,bluetooth:!!bt,direct:typeof bt?.requestLEScan==='function',watch:typeof globalThis.BluetoothDevice?.prototype?.watchAdvertisements==='function',pair:typeof bt?.requestDevice==='function'};}
 function ingestAdvertisement(e){
- const id=e.device?.id;if(!id||!webCallback)return;
+ const id=e.device?.id;if(!id||!webCallback)return;webRawCallback?.(id);
  const name=[e.name,e.device.name,webSeen.get(id)].find(n=>/^XM126 (?:- )?[0-9A-F]{2}(?::[0-9A-F]{2}){5}$/i.test(n??''))||e.name||e.device.name||webSeen.get(id)||'';
  const rid=relayId(e.name)||relayId(e.device.name)||relaySeen.get(id);
  if(rid){relaySeen.set(id,rid);webCallback({id:rid,kind:'relay',name:'TFRelay-'+rid,rssi:e.rssi??null});return;}
@@ -24,22 +24,23 @@ function ingestAdvertisement(e){
 }
 function stopDirect(){if(webScan){try{webScan.stop();}catch{}webScan=null;}if(webListener){browser()?.removeEventListener('advertisementreceived',webListener);webListener=null;}}
 export async function pairDiagnostics(){const bt=browser();if(native||!bt?.requestDevice)throw Error('Browser diagnostic pairing is unavailable.');const device=await bt.requestDevice({filters:[{namePrefix:'XM126'}],optionalServices:[BTHOME,GATT.diagnostics,GATT.geometry]});authorized.set(device.id,device);webSeen.set(device.id,device.name||'XM126');return {id:device.id,name:device.name||'XM126'};}
-async function browserScan(cb){
+async function browserScan(cb,onRaw){
  const bt=browser(),c=capabilities();if(!c.direct)throw Error('Direct advertisement scanning is unavailable. Enable Experimental Web Platform features or use the native app.');
  if(webStarting)throw Error('Bluetooth permission request already open.');
- if(webScan?.active){webCallback=cb;return;}
- stopDirect();webCallback=cb;const epoch=webEpoch;webStarting=true;
+ if(webScan?.active){webCallback=cb;webRawCallback=onRaw;return;}
+ stopDirect();webCallback=cb;webRawCallback=onRaw;const epoch=webEpoch;webStarting=true;
+ webListener=e=>{if(epoch===webEpoch&&(webStarting||webScan?.active))ingestAdvertisement(e);};bt.addEventListener('advertisementreceived',webListener);
  try{
   const scan=await bt.requestLEScan({acceptAllAdvertisements:true,keepRepeatedDevices:true});
   if(epoch!==webEpoch){scan.stop();return;}
-  webScan=scan;webListener=e=>{if(webScan?.active)ingestAdvertisement(e);};bt.addEventListener('advertisementreceived',webListener);
- }finally{if(epoch===webEpoch)webStarting=false;}
+  webScan=scan;
+ }catch(e){if(epoch===webEpoch){stopDirect();webCallback=null;webRawCallback=null;}throw e;}finally{if(epoch===webEpoch)webStarting=false;}
 }
 
 export async function initialize(){if(!initialized){await BleClient.initialize();initialized=true;}if(native&&!(await BleClient.isEnabled())){if(Capacitor.getPlatform()==='android')await BleClient.requestEnable();else throw Error('Enable Bluetooth in iOS Settings');}}
-export async function scan(cb){if(!native)return browserScan(cb);await initialize();if(scanning)return;await BleClient.requestLEScan({allowDuplicates:true},r=>{const name=r.localName??r.device.name??'';const rid=relayId(name)||relayId(r.device.name);if(rid){cb({id:rid,kind:'relay',name:'TFRelay-'+rid,rssi:r.rssi??null});return;}const bytes=servicePayload(r);if(!bytes&&!/^XM126(?:\b|$)/i.test(name))return;let reading=null;if(bytes){try{reading={...decodeBTHome(bytes),fingerprint:hex(bytes),observedAt:Date.now(),rssi:r.rssi??null};}catch{return;}}if(reading||/^XM126(?:\b|$)/i.test(name))cb({id:r.device.deviceId,name,reading});});scanning=true;}
+export async function scan(cb,onRaw=()=>{}){if(!native)return browserScan(cb,onRaw);await initialize();if(scanning)return;await BleClient.requestLEScan({allowDuplicates:true},r=>{onRaw(r.device.deviceId);const name=r.localName??r.device.name??'';const rid=relayId(name)||relayId(r.device.name);if(rid){cb({id:rid,kind:'relay',name:'TFRelay-'+rid,rssi:r.rssi??null});return;}const bytes=servicePayload(r);if(!bytes&&!/^XM126(?:\b|$)/i.test(name))return;let reading=null;if(bytes){try{reading={...decodeBTHome(bytes),fingerprint:hex(bytes),observedAt:Date.now(),rssi:r.rssi??null};}catch{return;}}if(reading||/^XM126(?:\b|$)/i.test(name))cb({id:r.device.deviceId,name,reading});});scanning=true;}
 export function isScanning(){return native?scanning:!!webScan?.active;}
-export async function stop(){if(!native){++webEpoch;webStarting=false;stopDirect();webCallback=null;return;}if(scanning){await BleClient.stopLEScan();scanning=false;}}
+export async function stop(){if(!native){++webEpoch;webStarting=false;stopDirect();webCallback=null;webRawCallback=null;return;}if(scanning){await BleClient.stopLEScan();scanning=false;}}
 export async function settings(){if(!native)throw Error('Use browser/site settings');await BleClient.openAppSettings();}
 export async function notificationsPermission(){if(!native){if(!('Notification'in window))return false;return await Notification.requestPermission()==='granted';}return (await LocalNotifications.requestPermissions()).display==='granted';}
 export async function notify(body,title='Tank Alert'){if(native){if((await LocalNotifications.checkPermissions()).display!=='granted')return false;await LocalNotifications.schedule({notifications:[{id:Math.floor(Math.random()*2147483646)+1,title,body}]});return true;}if('Notification'in window&&Notification.permission==='granted'&&'serviceWorker'in navigator){const reg=await navigator.serviceWorker.getRegistration();if(reg){await reg.showNotification(title,{body});return true;}}return false;}

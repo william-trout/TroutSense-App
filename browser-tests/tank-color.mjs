@@ -38,6 +38,22 @@ try{
  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('tanks'))[0].color),'green');
  await page.reload();
  assert.ok(await live.locator('svg.tank-graphic rect[stroke="#23865d"]').count());
+ // Mock browser advertisements to exercise scan UI without a physical sensor.
+ await page.addInitScript(()=>{const bt=new EventTarget();bt.requestLEScan=async()=>{const scan={active:true,stop(){this.active=false;}};window.mockScan=scan;return scan;};bt.requestDevice=async()=>{throw Error('Not used');};Object.defineProperty(navigator,'bluetooth',{value:bt,configurable:true});window.mockAdvertise=(id,name)=>{const e=new Event('advertisementreceived');Object.assign(e,{device:{id,name},name,rssi:-55,serviceData:new Map()});bt.dispatchEvent(e);};});
+ await page.reload();
+ await page.locator('#scan').click();
+ await page.getByText('Searching for Nearby Devices…',{exact:true}).waitFor();
+ await page.evaluate(()=>window.mockAdvertise('unrelated','Printer'));
+ await page.getByText('No Qualified Devices Found',{exact:true}).waitFor({timeout:16000});
+ assert.match(await page.locator('#scanResultDetail').innerText(),/Other Bluetooth/);
+ await page.evaluate(()=>window.mockAdvertise('sensor','XM126 - AA:BB:CC:DD:EE:FF'));
+ await page.getByText('1 Qualified Device Found',{exact:true}).waitFor();
+ await page.evaluate(()=>window.mockAdvertise('relay','TFRelay-112233445566'));
+ await page.getByText('2 Qualified Devices Found',{exact:true}).waitFor();
+ await page.locator('#relayDevices').getByRole('button',{name:'Add Relay'}).waitFor();
+ await page.evaluate(()=>window.mockScan.stop());
+ await page.getByText('Bluetooth Scan Stopped',{exact:true}).waitFor();
+ await page.locator('#scan').waitFor({state:'visible'});
  assert.deepEqual(errors,[]);
  console.log('Tank Color browser regression passed: touch selection, save, reopen, next reading and persistent live color.');
 }finally{await browser?.close();server.kill();}
