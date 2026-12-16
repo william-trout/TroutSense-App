@@ -59,3 +59,6 @@ Start Bluetooth Scan remains visible only when not scanning; active monitoring i
 
 ## v0.1.11 Tank Color
 Tank Setup offers five named swatches (blue, gray, brown, green, purple). Explicit choice persists with tank settings and is included in existing pilot cloud config uploads. Existing tanks without a color keep their name-derived defaults; new tanks follow name-derived default until manually selected. Demo changes stay in memory. Color does not affect calibration or alert calculations.
+
+## v0.1.12 color picker fix
+Explicit touch-friendly swatch buttons with selected state and a single hidden color value replace radio-group handling. Save reads that exact value, preserves other tank fields and surfaces save errors. Browser regression checks demo selection/save/reopen/next reading, plus live selection and reload persistence. Original device-specific failure was not reproduced on the user's phone.

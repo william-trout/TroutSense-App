@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+import { spawn } from 'node:child_process';
+const server=spawn(process.execPath,['node_modules/vite/bin/vite.js','preview','--host','127.0.0.1','--port','4173','--strictPort'],{stdio:'inherit'});
+let browser;
+try{
+ for(let i=0;i<60;i++){try{if((await fetch('http://127.0.0.1:4173/')).ok)break;}catch{}await new Promise(r=>setTimeout(r,250));}
+ browser=await chromium.launch({headless:true});
+ const page=await browser.newPage({viewport:{width:384,height:832},isMobile:true,hasTouch:true});
+ const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.goto('http://127.0.0.1:4173/');
+ await page.locator('summary').filter({hasText:'Test Demo'}).click();
+ await page.locator('#demoToggle').click();
+ await page.locator('#demoPause').click();
+ const demo=page.locator('[data-tank-id="demo-fresh"]');
+ await demo.getByRole('button',{name:'Setup',exact:true}).click();
+ await page.locator('#tankColorChoices button[data-color="purple"]').tap();
+ assert.equal(await page.locator('#tankColorValue').inputValue(),'purple');
+ assert.equal(await page.locator('#tankColorChoices button[data-color="purple"]').getAttribute('aria-pressed'),'true');
+ await page.locator('#tankForm').getByRole('button',{name:'Save',exact:true}).click();
+ await page.locator('#editor').waitFor({state:'hidden'});
+ assert.equal(await demo.locator('svg.tank-graphic rect[fill="#purple"]').count(),0);
+ assert.ok(await demo.locator('svg.tank-graphic rect[fill="#8056b3"]').count());
+ await demo.getByRole('button',{name:'Setup',exact:true}).click();
+ assert.equal(await page.locator('#tankColorValue').inputValue(),'purple');
+ await page.locator('#cancel').click();
+ await page.locator('#demoStep').click();
+ assert.ok(await demo.locator('svg.tank-graphic rect[stroke="#8056b3"]').count());
+ await page.locator('#demoExit').click();
+ await page.evaluate(()=>{localStorage.setItem('tanks',JSON.stringify([{id:'live-test',name:'Fresh Water',fullMm:30,emptyMm:330,alert:{enabled:false,direction:'under',threshold:20,confirm:3,repeatMinutes:60,hysteresis:2}}]));});
+ await page.reload();
+ const live=page.locator('[data-tank-id="live-test"]');
+ await live.getByRole('button',{name:'Setup',exact:true}).click();
+ await page.locator('#tankColorChoices button[data-color="green"]').tap();
+ await page.locator('#tankForm').getByRole('button',{name:'Save',exact:true}).click();
+ await page.locator('#editor').waitFor({state:'hidden'});
+ assert.ok(await live.locator('svg.tank-graphic rect[stroke="#23865d"]').count());
+ assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('tanks'))[0].color),'green');
+ await page.reload();
+ assert.ok(await live.locator('svg.tank-graphic rect[stroke="#23865d"]').count());
+ assert.deepEqual(errors,[]);
+ console.log('Tank Color browser regression passed: touch selection, save, reopen, next reading and persistent live color.');
+}finally{await browser?.close();server.kill();}
