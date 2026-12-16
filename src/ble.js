@@ -6,7 +6,7 @@ export const native=Capacitor.isNativePlatform();
 let scanning=false,initialized=false;
 // Browser path mirrors the existing XM126 flasher, independently of the native plugin.
 let webScan=null,webStarting=false,webEpoch=0,webCallback=null,webListener=null;
-const watches=new Map(),webSeen=new Map();
+const watches=new Map(),webSeen=new Map(),authorized=new Map();
 const browser=()=>globalThis.navigator?.bluetooth;
 export function capabilities(){const bt=browser();return {native,secure:globalThis.isSecureContext===true,bluetooth:!!bt,direct:typeof bt?.requestLEScan==='function',watch:typeof globalThis.BluetoothDevice?.prototype?.watchAdvertisements==='function',pair:typeof bt?.requestDevice==='function'};}
 function ingestAdvertisement(e){
@@ -20,13 +20,15 @@ function ingestAdvertisement(e){
 }
 function stopDirect(){if(webScan){try{webScan.stop();}catch{}webScan=null;}if(webListener){browser()?.removeEventListener('advertisementreceived',webListener);webListener=null;}}
 function stopWatch(id){const w=watches.get(id);if(w){w.device.removeEventListener('advertisementreceived',w.listener);w.controller.abort();watches.delete(id);}}
-export async function pairWatch(cb){
+export async function pairWatch(cb,expectedId=''){
  if(native)throw Error('Use Start Bluetooth scan in the native app.');
  const bt=browser(),c=capabilities();if(!c.pair||!c.watch)throw Error('Pair / Watch is unavailable. Enable Experimental Web Platform features and restart your browser, or use the native app.');
  if(webStarting)throw Error('Bluetooth permission request already open.');
  const epoch=webEpoch;webStarting=true;webCallback=cb;
  try{
-  const device=await bt.requestDevice({filters:[{namePrefix:'XM126'}],optionalServices:[BTHOME,GATT.diagnostics,GATT.geometry]});
+  const device=(expectedId&&authorized.get(expectedId))||await bt.requestDevice({filters:[{namePrefix:'XM126'}],optionalServices:[BTHOME,GATT.diagnostics,GATT.geometry]});
+  if(expectedId&&device.id!==expectedId)throw Error('Selected sensor does not match the intended tank. No connection or setting change made.');
+  authorized.set(device.id,device);
   if(epoch!==webEpoch)return null;
   if(typeof device.watchAdvertisements!=='function')throw Error('Advertisement watching is not supported on this browser.');
   if(watches.has(device.id))return {id:device.id,name:device.name||'XM126',count:watches.size};
@@ -66,8 +68,9 @@ async function diagSession(id,fn){
  if(native)return session(id,()=>fn({read:ch=>BleClient.read(id,GATT.diagnostics,ch),write:(ch,d)=>BleClient.write(id,GATT.diagnostics,ch,d)}));
  const bt=navigator.bluetooth;if(!bt?.requestDevice)throw Error('This browser cannot connect to Bluetooth devices. Use native app.');
  // Browser requires a device chooser from the click gesture, even after scan permission.
- const device=await bt.requestDevice({filters:[{namePrefix:'XM126'}],optionalServices:[GATT.diagnostics]});
- if(device.id!==id)throw Error('Selected device does not match this tank. Choose its assigned sensor or use native app.');
+ const device=authorized.get(id)||await bt.requestDevice({filters:[{namePrefix:'XM126'}],optionalServices:[BTHOME,GATT.diagnostics,GATT.geometry]});
+ if(device.id!==id)throw Error('Selected device does not match this tank. No connection or settings changed. Choose its assigned sensor or use native app.');
+ authorized.set(id,device);
  await stop();try{const server=await device.gatt.connect(),service=await server.getPrimaryService(GATT.diagnostics);const chars=new Map();for(const uuid of [GATT.snapshot,GATT.config,GATT.curve])chars.set(uuid,await service.getCharacteristic(uuid));
  return await fn({read:ch=>chars.get(ch).readValue(),write:(ch,d)=>{const c=chars.get(ch);return c.writeValueWithResponse?c.writeValueWithResponse(d):c.writeValue(d);}});
  }finally{if(device.gatt?.connected)device.gatt.disconnect();}
