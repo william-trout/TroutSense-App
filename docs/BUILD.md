@@ -32,3 +32,6 @@ Open the app with Bluetooth off and no cloud token. Tap Demo mode, verify three 
 
 ## v0.1.2 dashboard
 Distance-only setup; no volume input. Old local capacity field ignored/removed on load. Live tanks created only from scan results. Setup and Alerts are separate dialogs. Diagnostics per tank captures individual batches and exports accumulated chosen/peak CSV with the bench flasher columns, or JSON. Continuous polling and flasher graph parity remain pending. Demo can edit setup/alerts in memory but cannot access real diagnostics. Browser permission settings managed by browser; native app permissions button only.
+
+## v0.1.3 diagnostics
+Capture 10 distinct firmware sequences in a single connection, progress and stop, 3-minute collection timeout, partial history preserved. Optional raw magnitude pages, one versioned JSON export with filtered/peak values, configuration and flags. Settings match flasher fields; Apply waits for verified active configuration/revision, RAM-only. Browser uses separate chooser and rejects mismatched device ID; native uses assigned ID. Recheck scanning after GATT session. Hardware verification pending.
