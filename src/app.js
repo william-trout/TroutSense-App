@@ -55,10 +55,15 @@ function bluetoothUI(){const c=ble.capabilities();$('scan').disabled=!c.native&&
  $('btCapabilities').textContent=c.native?'':('Web Bluetooth: '+(c.bluetooth?'available':'unavailable')+' · Advertisement scan: '+(c.direct?'available':'unavailable')+' · Diagnostic pairing: '+(c.pair?'available':'unavailable'));
  $('flagAddress').textContent=flagAddress;}
 bluetoothUI();
-async function copyFlag(){ $('browserHelp').open=true;try{await navigator.clipboard.writeText(flagAddress);status('Browser settings address copied. Paste into the browser address bar, enable the flag, and relaunch.');}catch{const range=document.createRange();range.selectNodeContents($('flagAddress'));const sel=window.getSelection();sel.removeAllRanges();sel.addRange(range);status('Copy the selected address and paste it into your browser address bar.');}}
+async function copyFlag(){ $('monitorSetup').open=true;$('browserHelp').open=true;try{await navigator.clipboard.writeText(flagAddress);status('Browser settings address copied. Paste into the browser address bar, enable the flag, and relaunch.');}catch{const range=document.createRange();range.selectNodeContents($('flagAddress'));const sel=window.getSelection();sel.removeAllRanges();sel.addRange(range);status('Copy the selected address and paste it into your browser address bar.');}}
 $('addBluetooth').onclick=()=>run(copyFlag);$('copyFlags').onclick=()=>run(copyFlag);
-function updateScanButton(){$('scan').textContent=scanActive?'Stop Bluetooth Scan':'Start Bluetooth Scan';}
-$('scan').onclick=()=>run(async()=>{const btn=$('scan');btn.disabled=true;try{if(scanActive){await ble.stop();scanActive=false;status('Bluetooth Monitoring Stopped. Last readings retained.');}else{await ble.scan(onDevice);scanActive=true;status('Scanning for XM126 advertisements. Keep the browser open.');}}finally{updateScanButton();btn.disabled=!ble.native&&!ble.capabilities().direct;}});
+function updateScanButton(){scanActive=ble.isScanning();$('scan').hidden=scanActive;$('scanState').hidden=!scanActive;$('stopMonitoring').disabled=!scanActive;}
+$('scan').onclick=()=>run(async()=>{const btn=$('scan');btn.disabled=true;try{await ble.scan(onDevice);status('');}finally{updateScanButton();btn.disabled=!ble.native&&!ble.capabilities().direct;}});
+$('stopMonitoring').onclick=()=>run(async()=>{if(!ble.isScanning())return;if(!confirm('Stop receiving Bluetooth readings and local tank alerts on this device?'))return;await ble.stop();updateScanButton();status('Bluetooth monitoring stopped. Last readings retained.');});
+document.addEventListener('visibilitychange',updateScanButton);
+window.addEventListener('focus',updateScanButton);
+setInterval(updateScanButton,2000);
+updateScanButton();
 
 window.addEventListener('pagehide',()=>{void ble.stop().catch(()=>{});});
 if(!ble.native)$('permissions').hidden=true;else $('permissions').onclick=()=>run(ble.settings);$('notification').onclick=()=>run(async()=>status(await ble.notificationsPermission()?'Notifications allowed':'Notifications not allowed'));

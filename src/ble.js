@@ -34,6 +34,7 @@ async function browserScan(cb){
 
 export async function initialize(){if(!initialized){await BleClient.initialize();initialized=true;}if(native&&!(await BleClient.isEnabled())){if(Capacitor.getPlatform()==='android')await BleClient.requestEnable();else throw Error('Enable Bluetooth in iOS Settings');}}
 export async function scan(cb){if(!native)return browserScan(cb);await initialize();if(scanning)return;await BleClient.requestLEScan({allowDuplicates:true},r=>{const name=r.localName??r.device.name??'';const bytes=servicePayload(r);if(!bytes&&!/^XM126(?:\b|$)/i.test(name))return;let reading=null;if(bytes){try{reading={...decodeBTHome(bytes),fingerprint:hex(bytes),observedAt:Date.now(),rssi:r.rssi??null};}catch{return;}}if(reading||/^XM126(?:\b|$)/i.test(name))cb({id:r.device.deviceId,name,reading});});scanning=true;}
+export function isScanning(){return native?scanning:!!webScan?.active;}
 export async function stop(){if(!native){++webEpoch;webStarting=false;stopDirect();webCallback=null;return;}if(scanning){await BleClient.stopLEScan();scanning=false;}}
 export async function settings(){if(!native)throw Error('Use browser/site settings');await BleClient.openAppSettings();}
 export async function notificationsPermission(){if(!native){if(!('Notification'in window))return false;return await Notification.requestPermission()==='granted';}return (await LocalNotifications.requestPermissions()).display==='granted';}

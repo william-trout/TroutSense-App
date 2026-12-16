@@ -53,3 +53,6 @@ Tank Monitor title, title-case controls, tighter top spacing, Fill Height inline
 
 ## v0.1.9
 Demo Send Test Notification explicitly requests notification permission and submits a labeled sample to the device via the same local notification function as live alerts. No real sensor, cloud, or email required. Automatic demo alerts remain in-app only. Supports old and new MAC-based Bluetooth names. System notification appearance depends on browser/OS settings and active service worker. Stop Bluetooth Scan stops local receipt, not sensor transmission.
+
+## v0.1.10 monitoring controls
+Start Bluetooth Scan remains visible only when not scanning; active monitoring is a status, not a prominent Stop button. Global Bluetooth Setup contains the troubleshooting-only Stop Bluetooth Scan control with confirmation; it affects all locally received sensors, not any single tank. Web scan active state checked on focus, visibility change and every two seconds. Start may still require a user gesture after a diagnostic session or browser suspension. The v0.1.9 real demo test notification remains unchanged.
