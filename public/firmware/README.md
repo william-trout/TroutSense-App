@@ -1,0 +1,1 @@
+Publish only an approved, higher-version pilot manifest.json and xm126_bthome_tank.signed.bin from the firmware CI artifact together. The initial manifest intentionally reports no release. No private repo credentials or signing keys belong here.

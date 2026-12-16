@@ -1,0 +1,6 @@
+{
+  "schema": 1,
+  "model": "xm126-rv-pilot-v1",
+  "channel": "pilot",
+  "available": false
+}

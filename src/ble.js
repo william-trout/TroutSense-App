@@ -1,3 +1,4 @@
+import {Smp,SMP_SERVICE,SMP_CHAR,OTA_SERVICE,OTA_MODEL,MODEL,bytes} from './smp.js';
 import { Capacitor } from '@capacitor/core';
 import { BleClient } from '@capacitor-community/bluetooth-le';
 import { LocalNotifications } from '@capacitor/local-notifications';
@@ -66,3 +67,11 @@ export async function capture(id,{count=10,includeCurve=false,onBatch=()=>{},can
 export async function readDetector(id){return diagSession(id,readCfg);}
 export async function applyDetector(id,s,onStatus=()=>{}){const bytes=configBytes(s);return diagSession(id,async io=>{const before=await readCfg(io);if(before.state===1||before.state===2)throw Error('Sensor is already applying settings');for(let part=0;part<2;part++){const a=new Uint8Array(13);a[0]=part;a.set(bytes.slice(part*12,part*12+12),1);await io.write(GATT.config,view(a));}
  const deadline=Date.now()+90000;while(Date.now()<deadline){const r=await readCfg(io);onStatus(r);if(r.revision!==before.revision&&r.state===3)throw Error('Sensor rejected configuration and restored settings');if(r.revision!==before.revision&&r.state===0){if(r.activeConfig!==s.toLowerCase())throw Error('Active configuration does not match requested settings');return r;}await sleep(500);}throw Error('Settings sent but calibration not confirmed. Read Current Settings before retrying.');});}
+
+export async function pairFirmware(){const bt=browser();if(native||!bt?.requestDevice)throw Error('Bluetooth chooser unavailable');const device=await bt.requestDevice({filters:[{namePrefix:'XM126'}],optionalServices:[SMP_SERVICE,OTA_SERVICE]});authorized.set(device.id,device);return {id:device.id,name:device.name||'XM126'};}
+export async function firmwareSession(id,fn){
+ await stop();
+ if(native){await initialize();let smp,subscribed=false;try{await BleClient.connect(id,()=>smp?.close(),{timeout:35000});const model=new TextDecoder().decode(bytes(await BleClient.read(id,OTA_SERVICE,OTA_MODEL)));if(model!==MODEL)throw Error('Incompatible sensor');smp=new Smp(b=>BleClient.writeWithoutResponse(id,SMP_SERVICE,SMP_CHAR,new DataView(b.buffer,b.byteOffset,b.byteLength)));await BleClient.startNotifications(id,SMP_SERVICE,SMP_CHAR,v=>smp.receive(v));subscribed=true;return await fn(smp);}finally{smp?.close();if(subscribed)try{await BleClient.stopNotifications(id,SMP_SERVICE,SMP_CHAR);}catch{}try{await BleClient.disconnect(id);}catch{}}}
+ const device=authorized.get(id);if(!device||device.id!==id)throw Error('Select the same sensor again.');let smp,ch,listen;const gone=()=>smp?.close();device.addEventListener('gattserverdisconnected',gone);
+ try{const server=await device.gatt.connect(),identity=await server.getPrimaryService(OTA_SERVICE),model=await identity.getCharacteristic(OTA_MODEL);if(new TextDecoder().decode(bytes(await model.readValue()))!==MODEL)throw Error('Incompatible sensor');const service=await server.getPrimaryService(SMP_SERVICE);ch=await service.getCharacteristic(SMP_CHAR);smp=new Smp(b=>ch.writeValueWithoutResponse(b));listen=e=>smp.receive(e.target.value);ch.addEventListener('characteristicvaluechanged',listen);await ch.startNotifications();return await fn(smp);}finally{smp?.close();if(ch&&listen)ch.removeEventListener('characteristicvaluechanged',listen);device.removeEventListener('gattserverdisconnected',gone);if(device.gatt?.connected)device.gatt.disconnect();}
+}
