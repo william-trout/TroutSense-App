@@ -3,7 +3,7 @@ export const SMP_SERVICE='8d53dc1d-1db7-4cd3-868b-8a527460aa84';
 export const SMP_CHAR='da2e7828-fbce-4e01-ae9e-261174997c48';
 export const OTA_SERVICE='c9c9b3ec-1cee-4f9e-b62c-9d8f6a1b6f20';
 export const OTA_MODEL='c9c9b3ec-1cee-4f9e-b62c-9d8f6a1b6f21';
-export const MODEL='xm126-rv-pilot-v1';
+export const MODEL='xm126-rv-factory-layout-v1';
 export const bytes=x=>x instanceof Uint8Array?x:new Uint8Array(x.buffer??x,x.byteOffset??0,x.byteLength??undefined);
 export const hex=x=>Array.from(bytes(x),v=>v.toString(16).padStart(2,'0')).join('');
 export const unhex=x=>Uint8Array.from(x.match(/../g),s=>parseInt(s,16));
