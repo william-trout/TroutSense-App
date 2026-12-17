@@ -5,13 +5,15 @@ const server=spawn(process.execPath,['node_modules/vite/bin/vite.js','preview','
 let browser;
 try{
  for(let i=0;i<60;i++){try{if((await fetch('http://127.0.0.1:4173/')).ok)break;}catch{}await new Promise(r=>setTimeout(r,250));}
- browser=await chromium.launch({headless:true});
+ browser=await chromium.launch({headless:true,...(process.env.DEMO_CHROMIUM?{executablePath:process.env.DEMO_CHROMIUM,args:['--no-sandbox']}:{})});
  const page=await browser.newPage({viewport:{width:384,height:832},isMobile:true,hasTouch:true});
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('http://127.0.0.1:4173/');
  await page.getByText('Demo',{exact:true}).and(page.locator('summary')).click();
  await page.locator('#demoToggle').click();
+ await page.waitForURL('**/?demo=1');
  await page.locator('#demoPause').click();
+ await page.locator('#demoSamples').click();
  const demo=page.locator('[data-tank-id="demo-fresh"]');
  await demo.getByRole('button',{name:'Setup',exact:true}).click();
  await page.locator('#tankColorChoices button[data-color="purple"]').tap();
@@ -27,6 +29,7 @@ try{
  await page.locator('#demoStep').click();
  assert.ok(await demo.locator('svg.tank-graphic rect[stroke="#8056b3"]').count());
  await page.locator('#demoExit').click();
+ await page.waitForURL('http://127.0.0.1:4173/');
  await page.evaluate(()=>{localStorage.setItem('tanks',JSON.stringify([{id:'live-test',name:'Fresh Water',fullMm:30,emptyMm:330,alert:{enabled:false,direction:'under',threshold:20,confirm:3,repeatMinutes:60,hysteresis:2}}]));});
  await page.reload();
  const live=page.locator('[data-tank-id="live-test"]');
@@ -67,3 +70,4 @@ try{
  assert.deepEqual(errors,[]);
  console.log('Tank Color browser regression passed: touch selection, save, reopen, next reading and persistent live color.');
 }finally{await browser?.close();server.kill();}
+

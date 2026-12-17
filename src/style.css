@@ -26,3 +26,6 @@ button.tank-color-choice{background:white;color:#16343a;min-height:58px}button.t
 .fw-progress-panel{background:#f4f8f8;border:1px solid #d5e1e3;border-radius:9px;padding:10px 12px;margin:12px 0;overflow-wrap:anywhere}.fw-progress-panel label{display:flex;justify-content:space-between;gap:8px;font-weight:600;margin:0 0 6px}.fw-progress-panel progress{display:block}.fw-progress-panel p{margin:6px 0 0;font-size:.88rem}.fw-progress-panel button{margin-top:8px}#fwDialog.fw-busy .fw-progress-panel{position:sticky;bottom:0;z-index:2}
 
 #firmwareUpdates{margin-top:12px}
+
+
+.demo-mode header{background:#70470c}.demo-mode #demoPanel{border-color:#e8ba70}#demoPanel .actions button{min-height:38px;padding:6px 10px;font-size:.9rem}#demoPanel label{display:flex;align-items:center;gap:8px;margin:8px 0}#demoPanel label input{margin:0;width:18px;height:18px}#demoRelayStatus{font-size:.85rem;margin:8px 0}
