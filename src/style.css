@@ -50,3 +50,9 @@ section>.cloud-account-panel{margin:0}
 .cloud-account-panel .actions{margin:4px 0}
 dialog .cloud-account-panel{padding:9px;border:1px solid #d5e1e3;border-radius:7px}
 #relayCloud .cloud-account-panel{border:0;padding:0;margin:6px 0}
+
+/* Dashboard panels remain mounted when folded; monitoring is independent of visibility. */
+.dashboard-section{padding:0}
+.dashboard-panel>summary{font-size:1.13rem;padding:14px 16px;min-height:48px}
+.dashboard-panel>summary:focus-visible{outline:3px solid #73c5d0;outline-offset:-3px;border-radius:12px}
+.dashboard-content{padding:0 16px 16px}

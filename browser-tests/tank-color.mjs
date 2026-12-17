@@ -12,7 +12,7 @@ try{
  await page.getByText('Demo',{exact:true}).and(page.locator('summary')).click();
  await page.locator('#demoToggle').click();
  await page.waitForURL('**/?demo=1');
- await page.locator('#demoPause').click();
+ await page.locator('#myTanksPanel > summary').click();await page.locator('#demoPause').click();
  await page.locator('#demoSamples').click();
  const demo=page.locator('[data-tank-id="demo-fresh"]');
  await demo.getByRole('button',{name:'Setup',exact:true}).click();

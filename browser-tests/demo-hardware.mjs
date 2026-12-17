@@ -27,14 +27,14 @@ try{
  await page.reload();
  await page.getByText('Demo',{exact:true}).and(page.locator('summary')).click();
  await page.locator('#demoToggle').click();await page.waitForURL(u=>u.searchParams.get('demo')==='1');
- await page.locator('#demoPause').click();
+ await page.locator('#myTanksPanel > summary').click();await page.locator('#demoPause').click();
  assert.equal(await page.locator('body').evaluate(e=>getComputedStyle(e).backgroundColor),'rgb(149, 102, 65)');
  assert.equal(await page.locator('#demoPause').innerText(),'Restart Bluetooth Readings');
  assert.equal(await page.locator('#dashboardScanState').textContent(),'Bluetooth Simulation Paused');
  await page.getByText('4 Qualified Devices Found',{exact:true}).waitFor();
  assert.equal(await page.locator('#tanks article').count(),0);
  assert.equal(await page.locator('#demoRelayWiFi').isDisabled(),true);
- assert.equal(await page.locator('#demoRelayWiFi').innerText(),'Restart Wi-Fi');
+ assert.equal(await page.locator('#demoRelayWiFi').textContent(),'Restart Wi-Fi');
  assert.equal(await page.locator('#relays article').count(),0);
  assert.equal(await page.getByText('REAL TANK',{exact:true}).count(),0);
  const names=['Fresh Water','Gray Water','Black Water'];
@@ -197,14 +197,14 @@ try{
  // Loading sample tanks and adding the sample relay are two independent actions.
  await page.reload();
  await page.getByText('4 Qualified Devices Found',{exact:true}).waitFor();
- await page.locator('#demoPause').click();
+ await page.locator('#myTanksPanel > summary').click();await page.locator('#demoPause').click();
  assert.equal(await page.locator('#demoSampleRelay').isDisabled(),true);
  await page.locator('#demoSamples').click();
  assert.equal(await page.locator('#tanks article').count(),3);
  assert.equal(await page.locator('#relays article').count(),0);
  assert.equal(await page.locator('#cloudSetup').isHidden(),true);
  assert.equal(await page.locator('#demoRelayWiFi').isDisabled(),true);
- assert.equal(await page.locator('#demoRelayWiFi').innerText(),'Restart Wi-Fi');
+ assert.equal(await page.locator('#demoRelayWiFi').textContent(),'Restart Wi-Fi');
  await page.getByText('Cloud API Simulation',{exact:true}).click();
  await page.locator('#demoCloudOnline').uncheck();
  await page.locator('#demoSampleRelay').click();
@@ -219,7 +219,7 @@ try{
  await page.locator('#relayDialog').waitFor({state:'hidden'});
  assert.equal(await page.locator('#cloudSetup').isHidden(),true);
  assert.equal(await page.locator('#relays article').count(),0);
- assert.match(await page.locator('#demoRelayStatus').innerText(),/Wi-Fi Not Configured/);
+ assert.match(await page.locator('#demoRelayStatus').textContent(),/Wi-Fi Not Configured/);
  assert.equal(await page.locator('#demoSampleRelay').isEnabled(),true);
  await page.locator('#demoCloudOnline').check();
  await page.getByText('Cloud API Simulation',{exact:true}).click();
@@ -287,7 +287,7 @@ try{
  await page.locator('#removeRelay').click();
  await page.locator('#relayDialog').waitFor({state:'hidden'});
  assert.equal(await page.locator('#demoRelayWiFi').isDisabled(),true);
- assert.equal(await page.locator('#demoRelayWiFi').innerText(),'Restart Wi-Fi');
+ assert.equal(await page.locator('#demoRelayWiFi').textContent(),'Restart Wi-Fi');
  await provisionSample();
  assert.equal(await page.locator('#demoRelayWiFi').isEnabled(),true);
  assert.equal(await page.locator('#demoRelayWiFi').innerText(),'Pause Wi-Fi');

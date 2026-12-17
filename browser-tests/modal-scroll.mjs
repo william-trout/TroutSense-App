@@ -27,7 +27,7 @@ try{
   const rect=await dialog.boundingBox();await wheel(rect.x+rect.width/2,rect.y+rect.height/2,200);
   assert.ok(await modalTop(selector)>0);assert.equal(await scrollY(),y);
  };
- await page.goto(base+'?demo=1');await page.locator('#demoPause').click();await page.locator('#demoSamples').click();
+ await page.goto(base+'?demo=1');await page.locator('#myTanksPanel > summary').click();await page.locator('#demoPause').click();await page.locator('#demoSamples').click();
  await page.locator('#demoSampleRelay').click();assert.equal(await page.locator('#relayForm input[name=name]').inputValue(),'My Relay');
  await assertModalWheel('#relayDialog');
  // Touch drag inside the dialog, also with the underlying page locked.

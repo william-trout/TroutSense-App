@@ -40,9 +40,20 @@ const button=(name,fn)=>{const b=el('button',name);b.type='button';b.onclick=()=
 const run=async fn=>{try{await fn();}catch(e){status(e.message??String(e));}};
 const dialogStatus=()=>{for(const e of document.querySelectorAll('.dialog-status'))e.textContent='';};
 let editingSensor='',diagTank=null,diagSensor='',diagSim=false,diagBusy=false;
+// Apply defaults on startup and when a panel's configuration condition changes.
+// Telemetry/scan renders must never reopen a panel the user manually collapsed.
+const dashboardDefaults=new Map();
+function updateDashboardPanels(){
+ const hasTanks=tanks.length>0,hasRelays=relays.length>0;
+ for(const [id,open] of [['myTanksPanel',hasTanks],['myRelaysPanel',hasRelays],['nearbyDevicesPanel',!hasTanks||!hasRelays]]){
+  if(dashboardDefaults.get(id)===open)continue;
+  dashboardDefaults.set(id,open);$(id).open=open;
+ }
+}
 const history=new Map();
 
 function renderRelays(){
+ updateDashboardPanels();
  const root=$('relays'),near=$('relayDevices');root.replaceChildren();near.replaceChildren();
  if(!relays.length)root.append(el('p','No relays configured. Start Bluetooth Scan to find a relay.','muted'));
  for(const r of relays){const card=el('article',null,'tank');card.append(el('strong',r.name),el('small',relayName(r.id),'tank-meta'),el('p','Assigned Tanks: '+(tanks.filter(t=>r.tankIds.includes(t.id)).map(t=>t.name).join(', ')||'None')),el('p',demoMode?(r.provisioned?(demo.relayOnline?'Online · Simulated Wi-Fi':'Offline · Simulated Wi-Fi'):'Not Provisioned · Simulated'):'Not Provisioned · Phone Monitoring Continues','muted'));card.append(el('p',demoMode?(demoCloud.registered(r.id)?(demoCloud.owned(r.id)?'Cloud: Registered':'Cloud: Registered · Sign In to View'):'Cloud: Not Registered'):'Cloud: Setup Pending','muted'));const actions=el('div',null,'actions');actions.append(button('Setup',()=>openRelay(r.id)));if(demoMode&&demoCloud.owned(r.id)){const h=demoCloud.relayState(r.id)?.health;if(h)card.append(el('small','Firmware: '+h.firmwareVersion+' · Last Cloud Contact: '+demoAge(h.lastCloudContact),'tank-meta'));actions.append(button('Health',()=>openRelayHealth(r.id)));}card.append(actions);root.append(card);}
@@ -165,7 +176,7 @@ function tankGraphic(t,p){const ns='http://www.w3.org/2000/svg',svg=document.cre
  shape('rect',{x:5,y:7,width:100,height:70,rx:7,fill:'none',stroke:color,'stroke-width':2});
  for(const y of [24.5,42,59.5])shape('path',{d:'M 7 '+y+' H 18',stroke:'#16343a',opacity:.45});
  if(t.alert.enabled){const y=77-70*t.alert.threshold/100;shape('path',{d:'M 5 '+y+' H 105',stroke:'#b85a15','stroke-width':1.8,'stroke-dasharray':'4 3'});}return svg;}
-function renderTanks(){const root=$('tanks'),list=tanks,values=readings,alertStates=states;root.replaceChildren();if(!list.length)root.append(el('p','No tanks configured. Start Bluetooth scan below to discover and set up a sensor.'));
+function renderTanks(){updateDashboardPanels();const root=$('tanks'),list=tanks,values=readings,alertStates=states;root.replaceChildren();if(!list.length)root.append(el('p','No tanks configured. Start Bluetooth scan below to discover and set up a sensor.'));
  for(const t of list){const r=values[t.id],p=level(t,r),isFresh=fresh(r,demoMode?demo.now:Date.now()),active=alertStates[t.id]?.active,card=el('article',null,'tank');card.dataset.tankId=t.id;if(active)card.classList.add('alert-active');
  const head=el('div',null,'tank-head');head.append(el('strong',t.name));card.append(head);
  const layout=el('div',null,'tank-layout'),info=el('div',null,'tank-info');layout.append(tankGraphic(t,p),info);
