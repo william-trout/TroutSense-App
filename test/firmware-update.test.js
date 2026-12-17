@@ -1,0 +1,14 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {hex} from '../src/smp.js';
+import {requestFirmwareRestart,reconnectFirmware,verifyRadar,verifyAndConfirmFirmware} from '../src/firmware-update.js';
+const hash=new Uint8Array(32).fill(7),other=new Uint8Array(32).fill(8);
+const active=(h=hash,confirmed=false)=>({slot:0,active:true,bootable:true,hash:h,confirmed,version:'0.1.4'});
+const state=(a=active())=>({active:a,images:[a]});
+const snapshot=(seq,filteredMm=180)=>({seq,filteredMm,frames:[{peaks:[]}]});
+function clock(){let t=0;return {now:()=>t,wait:async ms=>{t+=ms;}};}
+test('reset reply loss does not imply activation failure',async()=>{const c=clock();assert.equal(await requestFirmwareRestart({reset:async()=>{throw Error('GATT disconnected');}},c),'GATT disconnected');});
+test('restart waits for advertising and retries failed and still-staged connections',async()=>{const c=clock();let sessions=0;const result=await reconnectFirmware(async inspect=>{sessions++;if(sessions===1)throw Error('GATT failed');return inspect();},async()=>({done:sessions===3}),c);assert.equal(result.done,true);assert.equal(sessions,3);assert.equal(c.now(),20000);});
+test('repeated/cached or invalid readings cannot confirm a test image',async()=>{const c=clock();let confirms=0;const s={confirm:async()=>{confirms++;}};const r=await verifyAndConfirmFirmware(s,async()=>snapshot(1),state(),hex(hash),{...c,duration:3000});assert.equal(r.confirmed,false);assert.equal(confirms,0);const r2=await verifyRadar(async()=>snapshot(2,null),{...clock(),duration:2000});assert.equal(r2.ok,false);});
+test('two distinct fresh valid radar batches confirm only expected active image',async()=>{let seq=0,confirmed=0;const s={confirm:async h=>{assert.deepEqual(h,hash);confirmed++;},state:async()=>state(active(hash,true))};const r=await verifyAndConfirmFirmware(s,async()=>snapshot(++seq),state(),hex(hash),clock());assert.equal(r.confirmed,true);assert.equal(confirmed,1);assert.equal(r.reading.lastMm,180);});
+test('unexpected active image cannot be confirmed',async()=>{await assert.rejects(verifyAndConfirmFirmware({confirm:async()=>assert.fail('wrong image confirmed')},async()=>assert.fail('wrong firmware read'),state(active(other)),hex(hash),clock()),/not active/);});
+test('lost confirm acknowledgement can be recovered by verified confirmed state',async()=>{const r=await verifyAndConfirmFirmware({confirm:async()=>assert.fail('already confirmed')},async()=>assert.fail('already confirmed'),state(active(hash,true)),hex(hash),clock());assert.equal(r.confirmed,true);});
