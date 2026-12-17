@@ -6,7 +6,7 @@ App v0.1.19 supports discovery, locally persistent named relay records, and many
 Future: continuous passive XM126 scanning; deduplicate bursts by sensor identity and measurement identity; shared site-level alert state; local authenticated REST API; TLS cloud reporting; Wi-Fi OTA with verified image and automatic reboot/rollback. Cloud email first; SMS optional. Phone-local notifications continue when app is active. Do not promise background phone notifications without a separately implemented and tested push service.
 
 
-## Virtual hardware laboratory (MyTanks 0.1.36)
+## Virtual hardware laboratory (MyTanks 0.1.37)
 
 Open Demo from the main page or append ?demo=1. The same Nearby Devices, Tank Setup,
 Alerts, Diagnostics, and My Relays screens are used; a virtual transport emits three
@@ -45,9 +45,13 @@ reloaded page starts a fresh demo session.
 
 The mode uses an isolated in-memory session and never reads/writes live local storage,
 claims physical devices, flashes firmware, uses real Wi-Fi credentials, uploads to
-the cloud, or emits automatic system alerts. Exit Demo reloads into live mode; Reset
-Demo starts fresh. Send Sample Notification is the only explicit opt-in to a real
-device notification. Simulated provisioning, offline queue, cloud delivery and radar
+the cloud. Exit Demo reloads into live mode; Reset Demo starts fresh.
+Send Sample Notification sends one real notification. In v0.1.37, Enable Phone
+Notifications in Bluetooth Setup explicitly requests real device permission and
+enables real, DEMO-labeled notifications for direct simulated Bluetooth alerts
+(initial and repeat) via the same transport as live mode. The opt-in is session-only
+in Demo and resets on reload/exit. The alert cooldown is unchanged; simulated cloud
+email/push delivery and background catch-up never send real notifications. Simulated provisioning, offline queue, cloud delivery and radar
 frames are test doubles, not real ESP32 firmware or cloud-service integration.
 
 ## Customer cloud provisioning (v0.1.36)

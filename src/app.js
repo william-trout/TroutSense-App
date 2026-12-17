@@ -129,10 +129,10 @@ function acceptReading(t,r,source){
  const old=readings[t.id];if(sameBurst(old,r)||(demoMode&&old&&r.observedAt<old.observedAt))return;
  readings[t.id]={...r,source};const prior=states[t.id],x=evaluate(t,r,prior,demoMode?demo.now:Date.now(),true);states[t.id]=x.state;persist();if(!demoCatchingUp)renderTanks();
  if(demoMode){
-  if(x.event||prior?.active&&!x.state.active){const kind=x.event??'cleared',message=kind==='cleared'?t.name+': alert cleared':alertText(t,x.percent);demo.events.unshift({kind,minute:demo.step*DEMO_MINUTES_PER_STEP,text:message,source});demo.events=demo.events.slice(0,30);if(x.event)showAlertNotice(message,true,kind);}
+  if(x.event||prior?.active&&!x.state.active){const kind=x.event??'cleared',message=kind==='cleared'?t.name+': alert cleared':alertText(t,x.percent);demo.events.unshift({kind,minute:demo.step*DEMO_MINUTES_PER_STEP,text:message,source});demo.events=demo.events.slice(0,30);if(x.event){showAlertNotice(message,true,kind);if(source==='Bluetooth (Simulated)'&&!document.hidden&&!demoCatchingUp)sendLocalAlert(message,kind);}}
   return;
  }
- if(x.event){showAlertNotice(alertText(t,x.percent),false,x.event);status(alertText(t,x.percent));if(localNotificationEnabled)void ble.notify(alertText(t,x.percent)).catch(e=>status(e.message));}
+ if(x.event){showAlertNotice(alertText(t,x.percent),false,x.event);status(alertText(t,x.percent));sendLocalAlert(alertText(t,x.percent),x.event);}
 }
 const flagAddress=(/Edg/i.test(navigator.userAgent)?'edge':'chrome')+'://flags/#enable-experimental-web-platform-features';
 function bluetoothUI(){const c=ble.capabilities();$('scan').disabled=$('resumeScan').disabled=!c.native&&!c.direct;$('browserHelp').hidden=c.native;$('addBluetooth').hidden=c.native||c.direct;$('diagTargetLabel').hidden=!c.native;$('openDiag').textContent=c.native?'Open Diagnostics':'Pair Sensor';$('diagChooserHelp').hidden=c.native;
@@ -200,13 +200,31 @@ updateScanButton();
 window.addEventListener('pagehide',()=>{if(demoMode)backgroundDemo();else void ble.stop().catch(()=>{});});
 if(demoMode||!ble.native)$('permissions').hidden=true;else $('permissions').onclick=()=>run(ble.settings);
 localNotificationEnabled=load('localNotifications',false);
+function sendLocalAlert(message,kind){
+ if(!localNotificationEnabled)return;
+ const title=(demoMode?'DEMO · ':'')+(kind==='repeat'?'Repeat Tank Alert':'Tank Alert');
+ // Demo remains explicitly opted-in and uses only direct, foreground simulated readings.
+ // Cloud alerts and background replay never generate real demo system notifications.
+ void realBle.notify(message,title).then(delivered=>{
+  if(!delivered)status('Phone notification unavailable. Check browser or app notification permissions.');
+ }).catch(e=>status('Phone notification failed: '+e.message));
+}
 function renderPhoneNotification(){
  $('notification').textContent=localNotificationEnabled?'Disable Phone Notifications':'Enable Phone Notifications';
- $('phoneNotificationStatus').textContent=localNotificationEnabled?(demoMode?'Enabled (simulated only).':'Enabled for local readings; device permission is also required.'):'Not enabled.';
+ $('phoneNotificationStatus').textContent=localNotificationEnabled?(demoMode?'Enabled · Real phone notifications for simulated Bluetooth alerts. Exiting or resetting Demo turns this off.':'Enabled for local readings; device permission is also required.'):'Not enabled.';
 }
 $('notification').onclick=()=>run(async()=>{
- if(localNotificationEnabled){localNotificationEnabled=false;}else{localNotificationEnabled=demoMode||await ble.notificationsPermission();if(!localNotificationEnabled)status('Notifications not allowed. Check device permissions.');}
- save('localNotifications',localNotificationEnabled);renderPhoneNotification();
+ const b=$('notification');b.disabled=true;
+ try{
+  if(localNotificationEnabled){localNotificationEnabled=false;status('Phone notifications disabled.');}
+  else{
+   localNotificationEnabled=await realBle.notificationsPermission();
+   if(!localNotificationEnabled)status('Notifications not allowed or supported. Check site and device permissions.');
+   else if(!await realBle.notificationsReady()){localNotificationEnabled=false;status('Phone notifications are not ready. Reload the app and try again.');}
+   else status(demoMode?'Real phone notifications enabled for simulated Bluetooth alerts.':'Phone notifications enabled.');
+  }
+ }catch(e){localNotificationEnabled=false;throw e;}
+ finally{save('localNotifications',localNotificationEnabled);renderPhoneNotification();b.disabled=false;}
 });
 renderPhoneNotification();
 function renderCloud(){
@@ -268,7 +286,7 @@ $('cfgRead').onclick=()=>run(async()=>{if(diagBusy)return;diagBusy=true;controls
 $('cfgForm').onsubmit=e=>{e.preventDefault();run(async()=>{if(diagBusy||!cfgLoaded)return;const c=Object.fromEntries(fields.map(k=>[k,Number($('cfg_'+k).value)])),s=encodeDetector(c);if((c.method===2||c.leak)&&!confirm('This setting may require calibration with the target removed. Apply now?'))return;diagBusy=true;controls();$('cfgStatus').textContent='Applying settings; waiting for confirmation…';try{const r=await ble.applyDetector(diagSensor,s,cfgStatus);showConfig(decodeDetector(r.activeConfig));$('cfgStatus').textContent='Settings applied and verified · revision '+r.revision;}catch(e){cfgLoaded=false;$('cfgStatus').textContent=e.message;throw e;}finally{diagBusy=false;scanActive=false;updateScanButton();controls();}});};
 $('download').onclick=()=>run(()=>{const batches=history.get(diagTank?.id)??[];if(!batches.length)throw Error('Capture readings first');const data={format:'xm126-diagnostic-capture',version:1,tank:diagTank.name,sensorId:diagSensor,requestedReadings:10,capturedReadings:batches.length,batches:batches.map(b=>({...b,filteredIn:b.filteredMm==null?null:b.filteredMm/25.4,detectorSettings:decodeDetector(b.config),frames:b.frames.map(f=>({...f,peaks:f.peaks.map(p=>({...p,inches:p.mm==null?null:p.mm/25.4}))}))}))};const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='xm126-diagnostics-'+new Date().toISOString().replace(/[:.]/g,'-')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
 setInterval(renderTanks,60000);
-if(!ble.native&&import.meta.env.PROD&&'serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js').catch(e=>status(e.message));
+if(!realBle.native&&import.meta.env.PROD&&'serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js').catch(e=>status(e.message));
 renderTanks();renderDevices();
 function showAlertNotice(message,sim,kind){const root=$('alertNotices'),item=el('div',null,'alert-notice');const content=el('div');content.append(el('strong',(sim?'DEMO · ':'')+(kind==='repeat'?'Repeat Alert':'Tank Alert')),el('div',message));if(sim)content.append(el('small','Simulated time: +'+demo.step*DEMO_MINUTES_PER_STEP+' min','tank-meta'));const close=button('Dismiss',()=>{item.remove();root.hidden=!root.children.length;});close.className='text-action';item.append(content,close);root.prepend(item);root.hidden=false;while(root.children.length>4)root.lastElementChild.remove();}
 function clearNotices(){$('alertNotices').replaceChildren();$('alertNotices').hidden=true;}

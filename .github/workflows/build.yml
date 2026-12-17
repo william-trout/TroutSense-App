@@ -20,6 +20,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: node browser-tests/tank-color.mjs
       - run: node browser-tests/demo-hardware.mjs
+      - run: node browser-tests/demo-notifications.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: tank-monitor-web

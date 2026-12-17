@@ -43,7 +43,26 @@ export function isScanning(){return native?scanning:!!webScan?.active;}
 export async function stop(){if(!native){++webEpoch;webStarting=false;stopDirect();webCallback=null;webRawCallback=null;return;}if(scanning){await BleClient.stopLEScan();scanning=false;}}
 export async function settings(){if(!native)throw Error('Use browser/site settings');await BleClient.openAppSettings();}
 export async function notificationsPermission(){if(!native){if(!('Notification'in window))return false;return await Notification.requestPermission()==='granted';}return (await LocalNotifications.requestPermissions()).display==='granted';}
-export async function notify(body,title='Tank Alert'){if(native){if((await LocalNotifications.checkPermissions()).display!=='granted')return false;await LocalNotifications.schedule({notifications:[{id:Math.floor(Math.random()*2147483646)+1,title,body}]});return true;}if('Notification'in window&&Notification.permission==='granted'&&'serviceWorker'in navigator){const reg=await navigator.serviceWorker.getRegistration();if(reg){await reg.showNotification(title,{body});return true;}}return false;}
+// Mobile Web Notifications require an active service worker, including when Demo
+// is opened directly. Bound the readiness wait so an install failure cannot hang UI.
+async function notificationRegistration(){
+ if(!('serviceWorker'in navigator))return null;
+ const reg=await navigator.serviceWorker.getRegistration();
+ if(reg?.active)return reg;
+ let timer;
+ try{return await Promise.race([navigator.serviceWorker.ready,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),5000);})]);}
+ finally{clearTimeout(timer);}
+}
+export async function notificationsReady(){
+ if(native)return (await LocalNotifications.checkPermissions()).display==='granted';
+ return 'Notification'in window&&Notification.permission==='granted'&&!!(await notificationRegistration())?.active;
+}
+export async function notify(body,title='Tank Alert'){
+ if(native){if((await LocalNotifications.checkPermissions()).display!=='granted')return false;await LocalNotifications.schedule({notifications:[{id:Math.floor(Math.random()*2147483646)+1,title,body}]});return true;}
+ if(!('Notification'in window)||Notification.permission!=='granted')return false;
+ const reg=await notificationRegistration();if(!reg?.active)return false;
+ await reg.showNotification(title,{body});return true;
+}
 async function session(id,fn){await initialize();await stop();try{await BleClient.connect(id,()=>{}, {timeout:35000});return await fn();}finally{try{await BleClient.disconnect(id);}catch{}}}
 export async function geometry(id,floor){return session(id,async()=>{if(floor!==undefined){if(!Number.isInteger(floor)||floor<50||floor>15000)throw Error('Floor outside firmware range');await BleClient.write(id,GATT.geometry,GATT.floor,u32(floor));}return {floorMm:view(await BleClient.read(id,GATT.geometry,GATT.floor)).getUint32(0,true),diameterMm:view(await BleClient.read(id,GATT.geometry,GATT.diameter)).getUint32(0,true)};});}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -81,3 +100,4 @@ export async function firmwareSession(id,fn,{connectTimeout=35000}={}){
  const device=authorized.get(id);if(!device||device.id!==id)throw Error('Select the same sensor again.');let smp,ch,listen;const gone=()=>smp?.close();device.addEventListener('gattserverdisconnected',gone);
  try{const server=await firmwareStep(device.gatt.connect(),'Connecting to sensor',connectTimeout),identity=await firmwareStep(server.getPrimaryService(OTA_SERVICE),'Finding sensor identity'),model=await firmwareStep(identity.getCharacteristic(OTA_MODEL),'Finding model characteristic');if(new TextDecoder().decode(bytes(await firmwareStep(model.readValue(),'Reading sensor identity')))!==MODEL)throw Error('This sensor needs the factory-layout firmware baseline (0.1.6 or later) installed by USB before Bluetooth firmware updates.');const service=await firmwareStep(server.getPrimaryService(SMP_SERVICE),'Finding firmware service');ch=await firmwareStep(service.getCharacteristic(SMP_CHAR),'Finding firmware characteristic');smp=new Smp(b=>ch.writeValueWithoutResponse(b));listen=e=>smp.receive(e.target.value);ch.addEventListener('characteristicvaluechanged',listen);await firmwareStep(ch.startNotifications(),'Starting firmware notifications');let snapshot;return await fn(smp,async()=>{if(!snapshot){const diag=await firmwareStep(server.getPrimaryService(GATT.diagnostics),'Finding radar diagnostics',8000);snapshot=await firmwareStep(diag.getCharacteristic(GATT.snapshot),'Finding radar snapshot',8000);}return decodeSnapshot(await firmwareStep(snapshot.readValue(),'Reading radar snapshot',8000));});}finally{smp?.close();if(ch&&listen)ch.removeEventListener('characteristicvaluechanged',listen);device.removeEventListener('gattserverdisconnected',gone);try{device.gatt?.disconnect();}catch{}}
 }
+
