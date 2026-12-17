@@ -191,6 +191,22 @@ try{
  assert.deepEqual(await page.locator('#tanks .last-reading').allTextContents(),lastReadings);
  await page.locator('#demoRelayWiFi').click();
  assert.equal(await page.locator('#tanks').getByText('Last Known • Stale',{exact:true}).count(),0);
+ // A cloud outage is independent of relay Wi-Fi and phone Bluetooth.
+ await page.locator('#demoSettings').getByText('Cloud API Simulation',{exact:true}).click();
+ const beforeOutage=await page.locator('#tanks .last-reading').allTextContents();
+ await page.locator('#demoCloudOnline').uncheck();
+ for(let i=0;i<4;i++)await page.locator('#demoStep').click();
+ assert.equal(await page.locator('#demoRelayWiFi').innerText(),'Pause Wi-Fi');
+ assert.match(await page.locator('#demoRelayStatus').innerText(),/Cloud API Unavailable.*3 latest readings queued/);
+ assert.equal(await page.locator('#tanks').getByText('Last Known • Stale',{exact:true}).count(),3);
+ assert.deepEqual(await page.locator('#tanks .last-reading').allTextContents(),beforeOutage);
+ assert.match(await page.locator('#demoApiLog').innerText(),/POST \/api\/v1\/relays\/020000000010\/readings → 503/);
+ await page.locator('#demoCloudOnline').check();
+ assert.equal(await page.locator('#tanks').getByText('Last Known • Stale',{exact:true}).count(),0);
+ assert.match(await page.locator('#demoApiLog').innerText(),/POST \/api\/v1\/relays\/020000000010\/readings → 200/);
+ assert.match(await page.locator('#demoApiLog').innerText(),/GET \/api\/v1\/readings\/latest → 200/);
+ assert.doesNotMatch(await page.locator('#demoApiLog').innerText(),/demo-only|DEMO-0010/);
+ await page.locator('#demoSettings').getByText('Cloud API Simulation',{exact:true}).click();
  // Removal must clear and protect Wi-Fi; re-adding must start connected.
  await page.locator('#demoPhoneRange').check();
  await page.locator('#relays').getByRole('button',{name:'Setup'}).click();

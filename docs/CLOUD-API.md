@@ -1,0 +1,138 @@
+# TroutSense Cloud API v1 — executable demo contract
+
+Status: draft implemented by the in-browser mock, not a deployed cloud service.
+Base URL selected during provisioning (default https://tank-monitor.troutfin.com).
+All endpoints below have prefix `/api/v1`. JSON request and response bodies.
+The mock transport uses the same method, path, bearer credential, status and JSON
+body as the proposed HTTP interface. It never connects to the selected URL.
+
+## Clients and trust boundaries
+
+- My Tanks uses a user session returned by account creation/sign-in/provisioning.
+  It can configure its own relay, read its account's latest data and configure notifications.
+- The relay uses a different, issued device credential for uploading observations.
+  It cannot authenticate as the user or read account information. Its token is never
+  derived from a public MAC address. The mock transfers this into an isolated
+  virtual-device credential store on successful claim.
+- The factory registry is server-managed. A device must already be issued with
+  its stable 12-hex relay ID and unique package ownership code. The code is consumed
+  on successful claim, not on a failed request. No HTTP client can add a factory record.
+- Real deployment needs separate authenticated BLE provisioning, actual HTTPS,
+  a database with transactional claims, password hashing, random revocable credentials,
+  session expiry, throttling, account recovery, device transfer/revocation and audit
+  logging. These are not implemented by the mock.
+
+## Endpoints
+
+| Method and path | Credential | Request JSON | Success response |
+| --- | --- | --- | --- |
+| POST /accounts | None | username, password | 201: sessionToken, account |
+| POST /sessions | None | username, password | 200: sessionToken, account |
+| POST /provision | None | username, password, createAccount (boolean), relayId, ownershipCode | 201 (new account) or 200: sessionToken, account, claim |
+| DELETE /sessions/current | User | — | 200: ok |
+| POST /relay-claims | User | relayId, ownershipCode | 200: claim, account |
+| PUT /relays/{relayId}/configuration | Owner | tanks (array of Tank objects) | 200: ok |
+| POST /relays/{relayId}/readings | That relay | tankId, sensorMac, reading | 200: accepted (boolean) |
+| GET /readings/latest | User | — | 200: readings (object keyed by tank ID) |
+| GET /relays | User | — | 200: relays (array with relayId, lastSeen, tankIds) |
+| PUT /notifications | User | enableEmail, email, enablePush | 200: alerts |
+| GET /notifications/events | User | — | 200: events |
+
+`Authorization: Bearer <sessionToken or deviceToken>` is populated according to
+the credential column. User sign-out does not revoke the relay credential.
+Account registration plus claim is atomic in the combined provision endpoint.
+A rejected claim does not create an account. Same-owner reattachment via
+/relay-claims does not reissue an already-issued device token.
+
+### Models
+
+Account: `{id, url, name, alerts, relayIds}` (no password or digest).
+Claim: `{relayId, deviceToken}` on a new registration;
+`{relayId, alreadyOwned: true}` on same-owner reattachment.
+Tank configuration example:
+
+```json
+{
+  "id": "demo-fresh",
+  "sensorMac": "02:00:00:00:00:01",
+  "name": "Fresh Water",
+  "fullMm": 30,
+  "emptyMm": 330,
+  "alert": {
+    "enabled": true,
+    "direction": "under",
+    "threshold": 20,
+    "confirm": 3,
+    "repeatMinutes": 60,
+    "hysteresis": 2
+  }
+}
+```
+
+The phone uploads configuration (not measured readings). The relay uploads only
+observations for its assigned sensor MAC/tank ID, never configuration or an
+account ID. The server looks up the account and tank calibration and evaluates
+its alert state independently of phone activity.
+
+```json
+{
+  "tankId": "demo-fresh",
+  "sensorMac": "02:00:00:00:00:01",
+  "reading": {
+    "observedAt": 1797440400000,
+    "packetId": 12,
+    "fingerprint": "40000c",
+    "distanceMm": 102,
+    "batteryPct": 96,
+    "temperatureC": 23.5,
+    "voltageV": 3.112,
+    "rssi": -48
+  }
+}
+```
+
+ObservedAt and lastSeen are epoch milliseconds (simulation clock in demo).
+Distance is millimeters, temperature Celsius, voltage volts, RSSI dBm.
+Distance may be null for an invalid measurement. Battery, temperature,
+voltage and RSSI are nullable. Duplicate or older observations return
+`accepted: false` without updating the latest reading/alert state.
+Only the latest measurement per tank is stored/queued in the demo.
+Alert preferences are `{enableEmail, email, enablePush}`; events are
+`{time, text, email, push}` and delivery is simulated. The shared alert
+engine retains cooldown across cleared and re-triggered alerts.
+
+### Errors
+
+Every error returns JSON `{"error":{"code":"INVALID_OWNERSHIP_CODE","message":"Invalid ownership code."}}`.
+400 invalid data; 401 missing or invalid credential; 403 invalid ownership
+code, unauthorized relay/configuration/sensor; 404 unknown issued relay or
+endpoint; 409 duplicate account, previously claimed relay, or missing coverage;
+503 cloud unavailable. Error codes are stable machine-readable identifiers.
+A failed transport should retain the newest pending reading and retry until
+accepted or deduplicated; a production implementation should classify permanent
+4xx errors and not retry blindly. Credentials and request bodies are not logged.
+
+## Demo test plan
+
+1. Load Sample Sensors, then Load Sample Relay. Create account with fake data and
+   the demo package code. Verify wrong code fails; correct code provisions.
+2. View Demo Settings > Cloud API Simulation. Trace shows method, path and HTTP
+   status only. No passwords, tokens or ownership codes are displayed.
+3. Turn phone Bluetooth range off and leave relay Wi-Fi on. Fresh readings arrive
+   through relay POST and phone GET requests.
+4. Turn Cloud API Available off, independently of relay Wi-Fi. Requests receive
+   503; with no Bluetooth, the displayed readings eventually become stale.
+   Restore the API; queued latest observations are uploaded and pulled.
+5. Sign out of the phone. Relay uploads continue; phone GETs stop. Sign in as
+   owner; account readings and preferences return.
+6. Configure an alert and verify its server-side confirmation/cooldown and
+   simulated notification records. Account isolation, device-token scope,
+   unassigned sensor rejection and duplicate handling have unit tests.
+
+The actual multi-tenant cloud site, firmware networking, authenticated BLE
+credential transfer, email delivery, and native push are later integrations.
+The old single-household server/index.js is not this API. The demo uses a
+synchronous in-memory transport for simulation timing; real clients will need
+asynchronous HTTP and reconnection/retry handling. All state disappears on
+demo reload. No real credentials should be entered. API v1 is a working draft
+to iterate on before implementing the production server.

@@ -1,75 +1,60 @@
-import {evaluate,alertText,resetAlertState,sameBurst} from './model.js';
-import {DEMO_RELAY_ID} from './demo-hardware.js';
+// App/virtual relay API adapter. It only sees serialized request/response data;
+// the in-memory mock server owns all account, configuration and reading storage.
+import {MockCloudApi,API_PREFIX,DEMO_CLAIM_CODE} from './mock-cloud-api.js';
+export {DEMO_CLAIM_CODE};
 export const DEFAULT_CLOUD_URL='https://tank-monitor.troutfin.com';
-export const DEMO_CLAIM_CODE='DEMO-0010';
 export const SAMPLE_ACCOUNT='demo-account';
 export const SAMPLE_PASSWORD='demo-only';
-const blankAlerts=()=>({enableEmail:false,email:'',enablePush:false});
 export function cloudUrl(value){
  const u=new URL(value);
  if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash)throw Error('Enter an HTTPS cloud URL without credentials, query or fragment.');
  return u.href.replace(/\/$/,'');
 }
-// Test double only. No network access or persistent credentials. Production must
-// use server authentication and issue a distinct revocable relay credential.
-export class DemoCloud{
- accounts=new Map(); owners=new Map(); active=null; events=[];
- async authenticate(url,name,password,create){
-  url=cloudUrl(url);name=name.trim();
-  if(!name||!password||password.length<8)throw Error('Enter an account name and a demo password of at least 8 characters.');
-  const key=JSON.stringify([url,name.toLowerCase()]);
-  // In-memory equality check for MOCK credentials only; not a production password KDF.
-  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(password)))).join(',');
-  const old=this.accounts.get(key);
-  if(create&&old)throw Error('Demo account already exists. Sign in instead.');
-  if(!create&&(!old||old.digest!==digest))throw Error('Invalid demo account or password.');
-  if(!old)this.accounts.set(key,{url,name,digest,alerts:blankAlerts(),readings:{},states:{},rules:{}});
-  this.active=key;return this.account;
+function receive(r){if(r.status>=400)throw Object.assign(Error(r.body.error.message),{status:r.status,code:r.body.error.code});return r.body;}
+export class DemoCloud {
+ #api;#session=null;#account=null;#devices=new Map();#registered=new Map();#config=new Map();#events=[];
+ constructor(api=new MockCloudApi()){this.#api=api;}
+ get online(){return this.#api.online;}
+ set online(value){this.#api.online=!!value;}
+ get activity(){return this.#api.activity.slice();}
+ #request(method,path,body=null,{url=this.#account?.url,bearer=this.#session,now}={}){
+  const result=this.#api.request({url,method,path:API_PREFIX+path,body,bearer,now});
+  return result instanceof Promise?result.then(receive):receive(result);
  }
- get account(){return this.accounts.get(this.active)??null;}
- get signedIn(){return !!this.account;}
- signOut(){this.active=null;}
- async sample(){
-  if(this.signedIn)return;
-  const key=JSON.stringify([DEFAULT_CLOUD_URL,SAMPLE_ACCOUNT]);
-  if(this.accounts.has(key)){this.active=key;return;}
-  await this.authenticate(DEFAULT_CLOUD_URL,SAMPLE_ACCOUNT,SAMPLE_PASSWORD,true);
+ #adopt(data){this.#session=data.sessionToken;this.#account=data.account;this.#events=[];this.#config.clear();for(const id of data.account.relayIds)this.#registered.set(id,{url:data.account.url,owner:data.account.id});}
+ #adoptClaim(claim){const {relayId,deviceToken}=claim;
+  this.#registered.set(relayId,{url:this.#account.url,owner:this.#account.id});
+  if(deviceToken)this.#devices.set(relayId,{url:this.#account.url,bearer:deviceToken});
  }
- validateClaim(id,code){
-  if(id!==DEMO_RELAY_ID)throw Error('Relay not in the factory registry.');
-  if(this.registered(id))throw Error('This relay has already been registered. Sign in as the owner.');
-  if(String(code??'').trim().toUpperCase()!==DEMO_CLAIM_CODE)throw Error('Invalid ownership code.');
+ async authenticate(url,name,password,create){const data=await this.#request('POST',create?'/accounts':'/sessions',{username:name,password},{url:cloudUrl(url),bearer:''});this.#adopt(data);return this.account;}
+ async provision(url,name,password,create,relayId,ownershipCode){
+  const data=await this.#request('POST','/provision',{username:name,password,createAccount:create,relayId,ownershipCode},{url:cloudUrl(url),bearer:''});
+  this.#adopt(data);this.#adoptClaim(data.claim);return this.account;
  }
- claim(id,code){
-  if(!this.signedIn)throw Error('Sign in to a cloud account first.');
-  const owner=this.owners.get(id);
-  if(owner===this.active)return;
-  if(owner)throw Error('This relay is already registered to another demo account.');
-  this.validateClaim(id,code);
-  this.owners.set(id,this.active);
- }
- owned(id){return this.signedIn&&this.owners.get(id)===this.active;}
- registered(id){return this.owners.has(id);}
+ get account(){return this.#account;}
+ get active(){return this.#account?.id??null;}
+ get signedIn(){return !!this.#account;}
+ signOut(){try{if(this.signedIn&&this.online)this.#request('DELETE','/sessions/current');}finally{this.#session=null;this.#account=null;this.#events=[];this.#config.clear();}}
+ async sample(){if(this.signedIn)return;try{return await this.authenticate(DEFAULT_CLOUD_URL,SAMPLE_ACCOUNT,SAMPLE_PASSWORD,false);}catch(e){if(e.code!=='INVALID_LOGIN')throw e;return this.authenticate(DEFAULT_CLOUD_URL,SAMPLE_ACCOUNT,SAMPLE_PASSWORD,true);}}
+ claim(id,code){const x=this.#request('POST','/relay-claims',{relayId:id,ownershipCode:code});this.#account=x.account;this.#adoptClaim(x.claim);}
+ owned(id){const r=this.#registered.get(id);return this.signedIn&&r?.owner===this.active&&r.url===this.account.url;}
+ registered(id){return this.#registered.has(id);}
  covered(relays){return relays.some(r=>this.owned(r.id)&&r.provisioned&&r.tankIds.length);}
+ syncConfiguration(relay, tanks){
+  if(!this.owned(relay.id)||!this.online)return;
+  const signature=JSON.stringify(tanks);
+  if(this.#config.get(relay.id)===signature)return;
+  this.#request('PUT','/relays/'+relay.id+'/configuration',{tanks});this.#config.set(relay.id,signature);
+ }
  saveAlerts(settings,relays){
   if(!this.covered(relays))throw Error('Register a relay with assigned tanks first.');
-  const email=settings.enableEmail?settings.email.trim():'';
-  if(settings.enableEmail&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))throw Error('Enter a valid alert email.');
-  this.account.alerts={enableEmail:!!settings.enableEmail,email,enablePush:!!settings.enablePush};
+  this.#account={...this.#account,...this.#request('PUT','/notifications',settings)};
  }
- // Relay authentication and ingest are independent of the phone's sign-in.
- upload(relayId,t,r,now){
-  const a=this.accounts.get(this.owners.get(relayId));if(!a)return false;
-  const old=a.readings[t.id];if(old&&(r.observedAt<=old.observedAt||sameBurst(old,r)))return false;
-  a.readings[t.id]=r;
-  const rule=JSON.stringify([t.fullMm,t.emptyMm,t.alert]);
-  if(a.rules[t.id]!==rule){a.rules[t.id]=rule;a.states[t.id]=resetAlertState(a.states[t.id]);}
-  const x=evaluate(t,r,a.states[t.id],now,true);a.states[t.id]=x.state;
-  if(x.event&&(a.alerts.enableEmail||a.alerts.enablePush)){
-   this.events.unshift({account:this.owners.get(relayId),time:now,text:alertText(t,x.percent),email:a.alerts.enableEmail,push:a.alerts.enablePush});
-   this.events=this.events.slice(0,30);
-  }
-  return true;
+ upload(relayId,tankId,sensorMac,reading,now){
+  const device=this.#devices.get(relayId);if(!device)return false;
+  return this.#request('POST','/relays/'+relayId+'/readings',{tankId,sensorMac,reading},{...device,now}).accepted;
  }
- visibleEvents(){return this.events.filter(e=>e.account===this.active);}
+ pull(){if(!this.signedIn)return {};try{return this.#request('GET','/readings/latest').readings;}catch(e){if(e.status===503)return {};throw e;}}
+ refreshEvents(){if(this.signedIn&&this.online)this.#events=this.#request('GET','/notifications/events').events;}
+ visibleEvents(){return this.#events;}
 }

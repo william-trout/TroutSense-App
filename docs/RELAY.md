@@ -112,3 +112,12 @@ service reflashing. Keep account passwords out of relay firmware and out of
 manufacturing records. The demo only allows its known virtual relay ID; the
 fictional code and account store do not implement production manufacturing or
 authentication.
+
+## Cloud API simulation (v0.1.40)
+
+Cloud account provisioning, configuration, relay-only reading ingestion,
+phone retrieval, and cloud notifications now cross a JSON request/response
+boundary through an in-memory API emulator. See [Cloud API v1](CLOUD-API.md)
+for the endpoint contract and test plan. Demo Settings > Cloud API Simulation
+can simulate API downtime independently from Wi-Fi or Bluetooth and inspect
+recent request methods, paths and response status codes without credentials.

@@ -108,12 +108,12 @@ $('tankForm').onsubmit=e=>{e.preventDefault();try{const f=e.currentTarget.elemen
  const color=$('tankColorValue').value;if(!Object.hasOwn(TANK_COLORS,color)){status('Choose a Tank Color.');return;}
  const t={...old,id,name:f.name.value.trim(),color,fullMm:+f.full.value*25.4,emptyMm:+f.empty.value*25.4,alert:old?.alert??{...DEFAULT_ALERT}};
  if(!validTank(t)){status('Invalid calibration: empty distance must exceed full distance.');return;}if(!old&&(!editingSensor||!devices.has(editingSensor)||assignedTanks(editingSensor).some(t=>t.id!==id))){status('Choose an unassigned discovered sensor.');return;}
- if(!old||old.fullMm!==t.fullMm||old.emptyMm!==t.emptyMm)states[id]=resetAlertState(states[id]);if(!old){aliases[id]=editingSensor;const mac=knownMac(editingSensor,sensorNames);if(mac)tankMacs[id]=mac;const r=devices.get(editingSensor)?.reading;if(r)readings[id]={...r,source:demoMode?'Bluetooth (Simulated)':'Bluetooth'};tanks.push(t);}else tanks=tanks.map(x=>x.id===id?t:x);persist();renderTanks();renderDevices();if(demoMode)drawDemo();
+ if(!old||old.fullMm!==t.fullMm||old.emptyMm!==t.emptyMm)states[id]=resetAlertState(states[id]);if(!old){aliases[id]=editingSensor;const mac=knownMac(editingSensor,sensorNames);if(mac)tankMacs[id]=mac;const r=devices.get(editingSensor)?.reading;if(r)readings[id]={...r,source:demoMode?'Bluetooth (Simulated)':'Bluetooth'};tanks.push(t);}else tanks=tanks.map(x=>x.id===id?t:x);persist();renderTanks();renderDevices();if(demoMode){deliverDemoRelay();drawDemo();}
  $('editor').close();}catch(error){status('Could not save tank: '+(error.message??String(error)));}};
 $('cancel').onclick=()=>$('editor').close();
 $('removeTank').onclick=()=>{const id=$('tankForm').elements.id.value,t=tanks.find(x=>x.id===id);if(!t||!confirm(demoMode?'Remove virtual tank '+t.name+'?':'Remove '+t.name+' locally?'))return;tanks=tanks.filter(x=>x.id!==id);delete aliases[id];delete tankMacs[id];delete readings[id];delete states[id];relays=relays.map(r=>({...r,tankIds:r.tankIds.filter(x=>x!==id)}));save('relays',relays);history.delete(id);persist();$('editor').close();if(demoMode){deliverDemoRelay();drawDemo();}renderTanks();renderDevices();};
 function openAlerts(t){dialogStatus();const f=$('alertForm'),v=t.alert;f.elements.id.value=t.id;$('alertTitle').textContent=t.name+' alerts';f.elements.enabled.checked=v.enabled;f.elements.direction.value=v.direction;f.elements.threshold.value=v.threshold;f.elements.confirm.value=v.confirm;f.elements.repeat.value=v.repeatMinutes;$('alertsDialog').showModal();}
-$('alertForm').onsubmit=e=>{e.preventDefault();const f=e.currentTarget.elements,list=tanks,t=list.find(x=>x.id===f.id.value);if(!t)return;const updated={...t,alert:{enabled:f.enabled.checked,direction:f.direction.value,threshold:+f.threshold.value,confirm:+f.confirm.value,repeatMinutes:+f.repeat.value,hysteresis:DEFAULT_ALERT.hysteresis}};if(!validTank(updated)){status('Invalid alert settings');return;}tanks=tanks.map(x=>x.id===t.id?updated:x);if(Object.keys(updated.alert).some(k=>updated.alert[k]!==t.alert[k]))states[t.id]=resetAlertState(states[t.id]);persist();renderTanks();$('alertsDialog').close();};
+$('alertForm').onsubmit=e=>{e.preventDefault();const f=e.currentTarget.elements,list=tanks,t=list.find(x=>x.id===f.id.value);if(!t)return;const updated={...t,alert:{enabled:f.enabled.checked,direction:f.direction.value,threshold:+f.threshold.value,confirm:+f.confirm.value,repeatMinutes:+f.repeat.value,hysteresis:DEFAULT_ALERT.hysteresis}};if(!validTank(updated)){status('Invalid alert settings');return;}tanks=tanks.map(x=>x.id===t.id?updated:x);if(Object.keys(updated.alert).some(k=>updated.alert[k]!==t.alert[k]))states[t.id]=resetAlertState(states[t.id]);persist();if(demoMode){deliverDemoRelay();drawDemo();}else renderTanks();$('alertsDialog').close();};
 $('cancelAlerts').onclick=()=>$('alertsDialog').close();
 function onDevice(d){
  if(!d.id||demoMode!==!!d.simulated)return;
@@ -250,7 +250,7 @@ renderPhoneNotification();
 function renderCloud(){
  const account=demoCloud?.account,covered=demoCloud?.covered(relays)??false;
  $('cloudSetup').hidden=!demoMode||!relays.some(r=>demoCloud.registered(r.id));$('cloudSignIn').hidden=!!account;$('cloudSignedIn').hidden=!account;
- $('cloudStatus').textContent=!demoMode?'Optional · No cloud account connected.':!account?'Not Signed In · Local Bluetooth monitoring continues.':account.name+' · '+account.url+(covered?' · Relay registered':' · No registered relay with assigned tanks');
+ $('cloudStatus').textContent=!demoMode?'Optional · No cloud account connected.':!account?'Not Signed In · Local Bluetooth monitoring continues.':account.name+' · '+account.url+(covered?' · Relay registered':' · No registered relay with assigned tanks')+(demoCloud?.online?'':' · Cloud API unavailable');
  $('cloudAlerts').hidden=!covered;$('pull').hidden=!covered;
  if(cloudFormAccount!==demoCloud?.active){cloudFormAccount=demoCloud?.active;const f=$('cloudAlerts').elements;const a=account?.alerts;f.enableEmail.checked=!!a?.enableEmail;f.email.value=a?.email??'';f.enablePush.checked=!!a?.enablePush;$('cloudEmailLabel').hidden=!f.enableEmail.checked;f.email.required=f.enableEmail.checked;}
 }
@@ -264,13 +264,13 @@ $('cloud').onsubmit=e=>{e.preventDefault();if(!demoMode||cloudAccountBusy)return
     const relay=relays.find(r=>r.id===relayId);
     if(!relay?.provisioned||!demo.relayOnline)throw Error('Connect the relay to Wi-Fi before registering it.');
     if(!demo.phoneInRange)throw Error('Move the phone into Bluetooth range before provisioning.');
-    demoCloud.validateClaim(relayId,f.code.value);
+
    }
-   await demoCloud.authenticate(f.url.value,f.account.value,f.password.value,create);
-   if(claiming){demoCloud.claim(relayId,f.code.value);demo.delivered.clear();}
+   if(claiming){await demoCloud.provision(f.url.value,f.account.value,f.password.value,create,relayId,f.code.value);demo.delivered.clear();}
+   else await demoCloud.authenticate(f.url.value,f.account.value,f.password.value,create);
    if(relayId&&!demoCloud.owned(relayId))throw Error('This relay is registered to a different account. Sign in as its owner.');
    f.password.value='';f.code.value='';
-   deliverDemoRelay();pullDemoCloud();drawDemo();$('cloudAccountDialog').close();
+   deliverDemoRelay();drawDemo();$('cloudAccountDialog').close();
    if(claiming){
     $('cloudDetails').open=false;
     status(relays.find(r=>r.id===relayId)?.tankIds.length?'Demo relay provisioned. Cloud readings are available. Cloud notifications are optional.':'Demo relay registered. Assign tanks to enable cloud readings and alerts.');
@@ -299,9 +299,10 @@ $('cloudAlerts').elements.enableEmail.onchange=e=>{$('cloudEmailLabel').hidden=!
 $('cloudAlerts').onsubmit=e=>{e.preventDefault();if(!demoMode)return;run(()=>{const f=e.currentTarget.elements;demoCloud.saveAlerts({enableEmail:f.enableEmail.checked,email:f.email.value,enablePush:f.enablePush.checked},relays);f.email.value=demoCloud.account.alerts.email;status('Demo cloud alert settings saved. Deliveries are simulated.');});};
 function pullDemoCloud(){
  if(!demoCloud?.account)return;
- for(const [id,r] of Object.entries(demoCloud.account.readings)){const t=tanks.find(x=>x.id===id);if(t&&relays.some(x=>demoCloud.owned(x.id)&&x.tankIds.includes(id)))acceptReading(t,r,'Gateway/cloud (Simulated)');}
+ demoCloud.refreshEvents();
+ for(const [id,r] of Object.entries(demoCloud.pull())){const t=tanks.find(x=>x.id===id);if(t&&relays.some(x=>demoCloud.owned(x.id)&&x.tankIds.includes(id)))acceptReading(t,r,'Gateway/cloud (Simulated)');}
 }
-$('pull').onclick=()=>{if(!demoMode)return;deliverDemoRelay();pullDemoCloud();drawDemo();};
+$('pull').onclick=()=>{if(!demoMode)return;deliverDemoRelay();drawDemo();};
 let captureStop=false,cfgLoaded=false;
 function graph(id,series,{xMin,xMax,yMin,yMax,xLabel,yLabel,pointsOnly=false}){
  const c=$(id),ctx=c.getContext('2d'),w=c.width,h=c.height,L=58,R=w-20,T=14,B=h-45;ctx.clearRect(0,0,w,h);const px=x=>L+(x-xMin)/Math.max(.001,xMax-xMin)*(R-L),py=y=>B-(y-yMin)/Math.max(.001,yMax-yMin)*(B-T);
@@ -338,7 +339,12 @@ function clearNotices(){$('alertNotices').replaceChildren();$('alertNotices').hi
 
 function deliverDemoRelay(){
  if(!demoMode)return;
- for(const item of demo.relayDeliveries(relays,tankMacs)){const tank=tanks.find(t=>t.id===item.tankId);if(tank)demoCloud.upload(item.relayId,tank,item.reading,demo.now);}
+ for(const relay of relays)if(relay.provisioned)demoCloud.syncConfiguration(relay,tanks.filter(t=>relay.tankIds.includes(t.id)&&tankMacs[t.id]).map(t=>({...t,sensorMac:tankMacs[t.id]})));
+ for(const item of demo.relayDeliveries(relays,tankMacs)){
+  if(!demoCloud.registered(item.relayId))continue;
+  try{demoCloud.upload(item.relayId,item.tankId,tankMacs[item.tankId],item.reading,demo.now);}
+  catch(e){demo.delivered.delete(item.tankId);demo.queue.set(item.tankId,item);if(e.status!==503)status(e.message);}
+ }
  pullDemoCloud();
 }
 function demoRelayConfigured(){return relays.find(r=>r.id===DEMO_RELAY_ID&&r.provisioned&&r.network===DEMO_NETWORK);}
@@ -357,6 +363,12 @@ function drawDemo(){
  syncDemoTimer();
  $('demoRelayStatus').textContent=configured?(demo.relayOnline?'Relay Wi-Fi Connected · Monitoring '+covered.length+' of '+tanks.length+' tanks':'Relay Wi-Fi Disconnected · '+demo.queue.size+' latest readings queued')+(uncovered.length?' · No relay coverage: '+uncovered.map(t=>t.name).join(', '):''):'Relay Wi-Fi Not Configured';
  if(configured&&!demoCloud.registered(configured.id))$('demoRelayStatus').textContent=(demo.relayOnline?'Relay Wi-Fi Connected':'Relay Wi-Fi Disconnected')+' · Cloud provisioning incomplete';
+ $('demoCloudOnline').checked=demoCloud.online;
+ $('demoApiStatus').textContent=demoCloud.online?'Cloud API Available':'Cloud API Unavailable';
+ const log=$('demoApiLog');log.replaceChildren();
+ for(const entry of demoCloud.activity.slice(0,15))log.append(el('div',entry.method+' '+entry.path+' → '+entry.status,'tank-meta'));
+ if(!log.children.length)log.append(el('small','No API requests yet.','muted'));
+ if(configured&&demo.relayOnline&&!demoCloud.online)$('demoRelayStatus').textContent='Relay Wi-Fi Connected · Cloud API Unavailable · '+demo.queue.size+' latest readings queued';
  const root=$('demoEvents');root.replaceChildren();
  if(!demo.events.length&&!demoCloud.visibleEvents().length)root.append(el('p','No simulated alerts yet.'));
  for(const e of demoCloud.visibleEvents())root.append(el('div','+'+Math.round((e.time-demo.start)/60000)+' min · CLOUD DELIVERY · '+e.text+' · '+[e.email?'Email':'',e.push?'Notification':''].filter(Boolean).join(' + ')+' (Simulated)','demo-event demo-alert'));
@@ -399,6 +411,7 @@ $('demoPause').onclick=()=>run(async()=>{if(!demoMode)return;if(demoBrowserInter
 $('demoStep').onclick=()=>{if(!demoMode)return;pauseDemo();stepDemo(true);};
 $('demoReset').onclick=()=>{if(demoMode&&confirm('Reset virtual devices, tanks and relay settings? Live settings will not change.'))location.reload();};
 $('demoPhoneRange').onchange=()=>{if(!demoMode)return;demo.phoneInRange=$('demoPhoneRange').checked;if(!demo.phoneInRange){devices.clear();nearbyRelays.clear();rawSeen.clear();qualifiedSeen.clear();lastTelemetryAt=0;renderDevices();}else demo.emit();drawDemo();updateScanButton();};
+$('demoCloudOnline').onchange=()=>{if(!demoMode)return;demoCloud.online=$('demoCloudOnline').checked;deliverDemoRelay();drawDemo();};
 $('demoRelayWiFi').onclick=()=>{if(!demoMode||!demoRelayConfigured())return;demo.relayOnline=!demo.relayOnline;deliverDemoRelay();drawDemo();};
 $('demoSamples').onclick=()=>run(()=>{
  if(!demoMode||tanks.length)return;

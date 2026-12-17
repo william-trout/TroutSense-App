@@ -1,0 +1,105 @@
+import {evaluate,alertText,resetAlertState,sameBurst,validTank} from './model.js';
+import {DEMO_RELAY_ID,DEMO_SENSORS} from './demo-hardware.js';
+export const DEMO_CLAIM_CODE='DEMO-0010';
+export const API_PREFIX='/api/v1';
+const clone=x=>JSON.parse(JSON.stringify(x));
+const blankAlerts=()=>({enableEmail:false,email:'',enablePush:false});
+const token=()=>crypto.randomUUID()+crypto.randomUUID();
+const reject=(status,code,message)=>{throw Object.assign(Error(message),{status,code});};
+const passwordDigest=async p=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(p)))).join(',');
+function validReading(r,now){return r&&Number.isInteger(r.packetId)&&r.packetId>=0&&r.packetId<=255&&typeof r.fingerprint==='string'&&/^[0-9a-f]{2,64}$/i.test(r.fingerprint)&&(r.distanceMm===null||Number.isInteger(r.distanceMm)&&r.distanceMm>=0&&r.distanceMm<=65535)&&Number.isFinite(r.observedAt)&&r.observedAt<=now+5000&&r.observedAt>=now-86400000;}
+const safeReading=r=>({packetId:r.packetId,fingerprint:r.fingerprint,observedAt:r.observedAt,distanceMm:r.distanceMm,...Object.fromEntries(['batteryPct','voltageV','temperatureC','rssi'].map(k=>[k,Number.isFinite(r[k])?r[k]:null]))});
+
+// In-memory HTTP contract emulator only. No requests leave the browser.
+// No handler exposes account stores, passwords, or device keys in read responses.
+export class MockCloudApi {
+ #accounts=new Map();#sessions=new Map();#relays=new Map();#keys=new Map();
+ online=true;activity=[];
+ request({url,method,path,bearer='',body=null,now=Date.now()}){
+  const finish=(status,data)=>{this.activity.unshift({method,path,status});this.activity=this.activity.slice(0,30);return clone({status,body:data});};
+  const failure=e=>finish(e.status??500,{error:{code:e.code??'INTERNAL',message:e.status?e.message:'Mock API internal error'}});
+  try{
+   if(!this.online)reject(503,'UNAVAILABLE','Cloud API is unavailable. Try again later.');
+   const result=this.#route(url,method,path,bearer,clone(body),now);
+   return result instanceof Promise?result.then(x=>finish(...x),failure):finish(...result);
+  }catch(e){return failure(e);}
+ }
+ #owner(url,id){return this.#relays.get(JSON.stringify([url,id]));}
+ #account(url,bearer){const a=this.#sessions.get(bearer);if(!a||a.url!==url)reject(401,'SESSION_REQUIRED','Sign in to a cloud account first.');return a;}
+ #device(url,bearer,id){const d=this.#keys.get(bearer);if(!d||d.url!==url||d.id!==id)reject(401,'DEVICE_CREDENTIAL_REQUIRED','Valid relay credential required.');return d;}
+ #public(a){return {id:a.id,url:a.url,name:a.name,alerts:a.alerts,relayIds:[...this.#relays.values()].filter(d=>d.owner===a).map(d=>d.id)};}
+ #session(a){const sessionToken=token();this.#sessions.set(sessionToken,a);return {sessionToken,account:this.#public(a)};}
+ #checkClaim(url,id,code){
+  if(id!==DEMO_RELAY_ID)reject(404,'UNKNOWN_RELAY','Relay not in the factory registry.');
+  if(this.#owner(url,id))reject(409,'RELAY_CLAIMED','This relay has already been registered. Sign in as the owner.');
+  if(String(code??'').trim().toUpperCase()!==DEMO_CLAIM_CODE)reject(403,'INVALID_OWNERSHIP_CODE','Invalid ownership code.');
+ }
+ #claim(a,id,code){
+  const d=this.#owner(a.url,id);
+  if(d?.owner===a)return {relayId:id,alreadyOwned:true};
+  if(d)reject(409,'RELAY_CLAIMED','This relay is already registered to another demo account.');
+  this.#checkClaim(a.url,id,code);
+  const deviceToken=token(),device={id,url:a.url,owner:a,tanks:new Map(),lastSeen:null};
+  this.#relays.set(JSON.stringify([a.url,id]),device);this.#keys.set(deviceToken,device);
+  return {relayId:id,deviceToken};
+ }
+ async #authenticate(url,body,create,provision=false){
+  const name=String(body.username??'').trim(),password=body.password;
+  if(!name||name.length>80||typeof password!=='string'||password.length<8||password.length>128)reject(400,'INVALID_ACCOUNT','Enter an account name and a demo password of at least 8 characters.');
+  const key=JSON.stringify([url,name.toLowerCase()]);
+  // Fast digest and short-lived memory are MOCK only, not a production password KDF.
+  const digest=await passwordDigest(password);
+  const old=this.#accounts.get(key);
+  if(create&&old)reject(409,'ACCOUNT_EXISTS','Demo account already exists. Sign in instead.');
+  if(!create&&(!old||old.digest!==digest))reject(401,'INVALID_LOGIN','Invalid demo account or password.');
+  if(provision)this.#checkClaim(url,body.relayId,body.ownershipCode);
+  const a=old??{id:crypto.randomUUID(),url,name,digest,alerts:blankAlerts(),readings:new Map(),states:new Map(),rules:new Map(),events:[]};
+  const claim=provision?this.#claim(a,body.relayId,body.ownershipCode):null;
+  if(!old)this.#accounts.set(key,a);
+  return [create?201:200,{...this.#session(a),...(claim?{claim}:{})}];
+ }
+ #route(url,method,path,bearer,b,now){
+  const p=path.slice(API_PREFIX.length);
+  if(!path.startsWith(API_PREFIX+'/'))reject(404,'NOT_FOUND','Unknown API endpoint.');
+  if(method==='POST'&&p==='/accounts')return this.#authenticate(url,b??{},true);
+  if(method==='POST'&&p==='/sessions')return this.#authenticate(url,b??{},false);
+  if(method==='POST'&&p==='/provision')return this.#authenticate(url,b??{},b?.createAccount===true,true);
+  const match=/^\/relays\/([0-9A-F]{12})\/(configuration|readings)$/.exec(p);
+  if(match&&method==='POST'&&match[2]==='readings'){
+   const d=this.#device(url,bearer,match[1]),a=d.owner,t=d.tanks.get(b?.tankId),r=b?.reading;
+   if(!t||t.sensorMac!==b.sensorMac)reject(403,'UNASSIGNED_SENSOR','Sensor is not assigned to this relay.');
+   if(!validReading(r,now))reject(400,'INVALID_READING','Invalid reading.');
+   d.lastSeen=now;
+   const old=a.readings.get(t.id);
+   if(old&&(r.observedAt<=old.observedAt||sameBurst(old,r)))return [200,{accepted:false}];
+   const safe=safeReading(r);a.readings.set(t.id,safe);
+   const x=evaluate(t,safe,a.states.get(t.id),now,true);a.states.set(t.id,x.state);
+   if(x.event&&(a.alerts.enableEmail||a.alerts.enablePush)){
+    a.events.unshift({time:now,text:alertText(t,x.percent),email:a.alerts.enableEmail,push:a.alerts.enablePush});a.events=a.events.slice(0,30);
+   }
+   return [200,{accepted:true}];
+  }
+  const a=this.#account(url,bearer);
+  if(method==='DELETE'&&p==='/sessions/current'){this.#sessions.delete(bearer);return [200,{ok:true}];}
+  if(method==='POST'&&p==='/relay-claims'){const claim=this.#claim(a,b?.relayId,b?.ownershipCode);return [200,{claim,account:this.#public(a)}];}
+  if(match&&method==='PUT'&&match[2]==='configuration'){
+   const d=this.#owner(url,match[1]);if(d?.owner!==a)reject(403,'NOT_OWNER','This relay belongs to another account.');
+   const tanks=b?.tanks;
+   if(!Array.isArray(tanks)||tanks.length>50||!tanks.every(t=>validTank(t)&&DEMO_SENSORS.some(s=>s.mac===t.sensorMac))||new Set(tanks.map(t=>t.id)).size!==tanks.length||new Set(tanks.map(t=>t.sensorMac)).size!==tanks.length)reject(400,'INVALID_CONFIGURATION','Invalid tank or sensor configuration.');
+   d.tanks=new Map(tanks.map(t=>[t.id,t]));
+   for(const t of tanks){const rule=JSON.stringify([t.sensorMac,t.fullMm,t.emptyMm,t.alert]);if(a.rules.get(t.id)!==rule){a.rules.set(t.id,rule);a.states.set(t.id,resetAlertState(a.states.get(t.id)));}}
+   for(const id of a.readings.keys())if(![...this.#relays.values()].some(x=>x.owner===a&&x.tanks.has(id)))a.readings.delete(id);
+   return [200,{ok:true}];
+  }
+  if(method==='GET'&&p==='/readings/latest')return [200,{readings:Object.fromEntries(a.readings)}];
+  if(method==='GET'&&p==='/relays')return [200,{relays:[...this.#relays.values()].filter(d=>d.owner===a).map(d=>({relayId:d.id,lastSeen:d.lastSeen,tankIds:[...d.tanks.keys()]}))}];
+  if(method==='PUT'&&p==='/notifications'){
+   if(![...this.#relays.values()].some(d=>d.owner===a&&d.tanks.size))reject(409,'NO_COVERAGE','Register a relay with assigned tanks first.');
+   const email=b?.enableEmail?String(b.email??'').trim():'';
+   if(b?.enableEmail&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))reject(400,'INVALID_EMAIL','Enter a valid alert email.');
+   a.alerts={enableEmail:!!b?.enableEmail,email,enablePush:!!b?.enablePush};return [200,{alerts:a.alerts}];
+  }
+  if(method==='GET'&&p==='/notifications/events')return [200,{events:a.events}];
+  reject(404,'NOT_FOUND','Unknown API endpoint.');
+ }
+}
