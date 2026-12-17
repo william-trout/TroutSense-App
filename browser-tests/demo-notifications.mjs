@@ -25,18 +25,20 @@ try{
  await page.goto(base+'?demo=1');
  await page.locator('#demoPause').click();
  await page.locator('#demoSamples').click();
- await page.locator('#monitorSetup > summary').click();
- await page.getByText('Phone Notifications',{exact:true}).and(page.locator('summary')).click();
+ const fresh=page.locator('[data-tank-id="demo-fresh"]');
+ const gray=page.locator('[data-tank-id="demo-gray"]');
  const toggle=page.locator('#notification');
  const calls=()=>page.evaluate(()=>window.notificationCalls);
  const step=()=>page.locator('#demoStep').click();
+ const openAlerts=async tank=>{await tank.getByRole('button',{name:'Alerts',exact:true}).click();await page.locator('#alertsDialog').waitFor();};
+ const closeAlerts=async()=>{await page.locator('#cancelAlerts').click();await page.locator('#alertsDialog').waitFor({state:'hidden'});};
+ await openAlerts(fresh);
+ assert.equal(await toggle.isVisible(),true);
  await toggle.click();
  await page.waitForFunction(()=>!document.getElementById('notification').disabled&&window.permissionRequests===1);
  assert.equal(await toggle.innerText(),'Enable Phone Notifications');
- assert.match(await page.locator('#status').innerText(),/not allowed or supported/);
+ assert.match(await page.locator('#alertsDialog .dialog-status').innerText(),/not allowed or supported/);
  // Configure an immediate alert for one tank; the other sample thresholds remain unchanged.
- const fresh=page.locator('[data-tank-id="demo-fresh"]');
- await fresh.getByRole('button',{name:'Alerts',exact:true}).click();
  await page.locator('#alertForm input[name="threshold"]').fill('100');
  await page.locator('#alertForm input[name="confirm"]').fill('1');
  await page.locator('#alertForm').getByRole('button',{name:'Save',exact:true}).click();
@@ -44,11 +46,15 @@ try{
  assert.deepEqual(await calls(),[]);
  assert.equal(await page.locator('#alertNotices').isVisible(),true);
  await page.evaluate(()=>{window.denyDemoPermission=false;});
+ await openAlerts(gray);
  await toggle.click();
  await page.waitForFunction(()=>document.getElementById('notification').textContent==='Disable Phone Notifications');
  assert.match(await page.locator('#phoneNotificationStatus').innerText(),/Real phone notifications/);
  assert.equal(await page.evaluate(()=>window.permissionRequests),2);
  assert.equal(await page.locator('#alertNotices').isHidden(),true);
+ assert.equal(await page.locator('#demoAlertHistory').evaluate(e=>e.open),false);
+ await closeAlerts();
+ await openAlerts(fresh);assert.equal(await toggle.innerText(),'Disable Phone Notifications');await closeAlerts();
  // Cooldown has not been reset by opting in. No fresh-water alert until +70 min.
  for(let i=0;i<5;i++)await step();
  assert.equal((await calls()).filter(x=>/Fresh water/i.test(x.body)).length,0);
@@ -59,39 +65,56 @@ try{
  assert.ok((await calls()).every(x=>x.title.startsWith('DEMO · ')&&x.tag.startsWith('mytanks-')&&x.icon.endsWith('/icon-192.png')));
  assert.equal(await page.locator('#alertNotices').isHidden(),true);
  assert.match(await page.locator('#phoneNotificationResult').textContent(),/Last phone notification submitted/);
+ assert.doesNotMatch(await page.locator('#status').textContent(),/Fresh water.*%/i);
  // Opting out stops future real notifications but simulated alerts continue.
- await toggle.click();
+ await openAlerts(fresh);await toggle.click();await closeAlerts();
  const total=(await calls()).length;
  for(let i=0;i<6;i++)await step();
  assert.equal((await calls()).length,total);
+ await page.locator('#demoAlertHistory > summary').click();
  assert.match(await page.locator('#demoEvents').innerText(),/\+130 min · REPEAT · Fresh water/i);
  assert.equal(await page.locator('#alertNotices').isVisible(),true);
  // Even when opt-in is enabled, simulated cloud readings do not send real messages.
- await toggle.click();
+ await openAlerts(gray);await toggle.click();
  await page.waitForFunction(()=>document.getElementById('notification').textContent==='Disable Phone Notifications');
+ await closeAlerts();
  await page.locator('#demoSampleRelay').click();
- await page.locator('#cloudAccountDialog').waitFor();
+ await page.locator('#relayDialog').waitFor();
  await page.locator('#relayClaimCode').fill('DEMO-0010');
- await page.locator('#cloud input[name="account"]').fill('notify-demo');
- await page.locator('#cloud input[name="password"]').fill('demo-only');
- await page.locator('#cloud').getByRole('button',{name:'Create Account & Provision'}).click();
- await page.locator('#cloudAccountDialog').waitFor({state:'hidden'});
+ await page.locator('#relayForm input[name="account"]').fill('notify-demo');
+ await page.locator('#relayForm input[name="password"]').fill('demo-only');
+ await page.locator('#relayForm').getByRole('button',{name:'Create Account & Provision'}).click();
+ await page.locator('#relayDialog').waitFor({state:'hidden'});
  await page.locator('#demoPhoneRange').uncheck();
  for(let i=0;i<8;i++)await step();
  assert.equal((await calls()).length,total);
+ assert.equal(await page.locator('#alertNotices').isHidden(),true);
  // Existing explicit sample notification works even after turning automatic alerts off.
- await toggle.click();
+ await openAlerts(fresh);await toggle.click();await closeAlerts();
  await page.locator('#demoNotify').click();
  await page.waitForFunction(n=>window.notificationCalls.length===n+1,total);
  assert.match((await calls()).at(-1).body,/demonstration/i);
- await page.locator('#testPhoneNotification').click();
+ await openAlerts(fresh);await page.locator('#testPhoneNotification').click();
  await page.waitForFunction(n=>window.notificationCalls.length===n+2,total);
  assert.match(await page.locator('#phoneNotificationResult').textContent(),/swipe down/i);
- // Demo never sets live opt-in; reload also revokes the in-memory demo opt-in.
+ // A delivery failure must never create a duplicate browser message.
+ await toggle.click();await page.waitForFunction(()=>document.getElementById('notification').textContent==='Disable Phone Notifications');
+ await closeAlerts();
+ await page.locator('#demoPhoneRange').check();
+ await page.locator('#demoRelayWiFi').click();
+ await page.evaluate(()=>{window.denyDemoPermission=true;});
+ for(let i=0;i<8;i++)await step();
+ assert.equal(await page.locator('#alertNotices').isHidden(),true);
+ assert.doesNotMatch(await page.locator('#status').textContent(),/Phone notification (?:not sent|failed):/i);
+ // Reload retains the explicit demo opt-in without touching live preferences.
  assert.equal(await page.evaluate(()=>localStorage.getItem('localNotifications')),null);
- await page.reload();
- await page.waitForFunction(()=>document.getElementById('notification')?.textContent==='Enable Phone Notifications'&&document.getElementById('phoneNotificationStatus')?.textContent==='Not enabled.');
- assert.equal(await toggle.textContent(),'Enable Phone Notifications');
+ assert.equal(await page.evaluate(()=>localStorage.getItem('mytanks.demo.phoneNotifications')),'true');
+ await page.reload();await page.locator('#demoPause').click();await page.locator('#demoSamples').click();
+ await openAlerts(fresh);
+ assert.equal(await toggle.innerText(),'Disable Phone Notifications');
+ assert.equal(await page.locator('#demoAlertHistory').evaluate(e=>e.open),false);
+ await toggle.click();assert.equal(await toggle.innerText(),'Enable Phone Notifications');
+ assert.equal(await page.evaluate(()=>localStorage.getItem('mytanks.demo.phoneNotifications')),'false');
  assert.deepEqual(errors,[]);
  console.log('Demo notification browser regression passed: permission denial, explicit opt-in, cooldown, opt-out, no real cloud push, sample, no duplicate in-page alert, reset and direct-page service worker.');
 }finally{await browser?.close();server.kill();}

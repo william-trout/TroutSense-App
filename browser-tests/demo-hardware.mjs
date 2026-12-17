@@ -57,25 +57,29 @@ try{
  assert.equal(await page.locator('#cloudSetup').isHidden(),true);
  assert.equal(await page.locator('#cloudAccountDialog').isHidden(),true);
  await page.locator('#relayDevices').getByRole('button',{name:'Add Relay'}).click();
+ await page.locator('#relayDialog').waitFor();
+ assert.equal(await page.locator('#relayClaimCode').isVisible(),true);
+ assert.equal(await page.locator('#relayForm input[name="url"]').inputValue(),'https://tank-monitor.troutfin.com');
+ assert.equal(await page.locator('#relayForm input[name="account"]').isVisible(),true);
+ assert.equal(await page.locator('#relayForm input[name="password"]').isVisible(),true);
+ assert.equal(await page.locator('#cloudSetup').isHidden(),true);
+ assert.equal(await page.locator('#relayForm #saveRelay').isHidden(),true);
  await page.locator('#relayForm input[name="name"]').fill('Virtual RV');
  for(const box of await page.locator('#relayTankChoices input').all())await box.check();
  await page.locator('#relayNetwork').selectOption('Demo RV Wi-Fi');
- await page.locator('#relayForm').getByRole('button',{name:'Save',exact:true}).click();
- await page.locator('#cloudAccountDialog').waitFor();
- assert.equal(await page.locator('#cloudSetup').isHidden(),true);
- assert.equal(await page.locator('#cloudAccountTitle').innerText(),'Provision Relay');
- assert.equal(await page.locator('#cloud input[name="url"]').inputValue(),'https://tank-monitor.troutfin.com');
- await page.locator('#cloud input[name="account"]').fill('owner-test');
- await page.locator('#cloud input[name="password"]').fill('fake-password');
+ await page.locator('#relayForm input[name="account"]').fill('owner-test');
+ await page.locator('#relayForm input[name="password"]').fill('fake-password');
  await page.locator('#relayClaimCode').fill('wrong-code');
- await page.locator('#cloud').getByRole('button',{name:'Create Account & Provision'}).click();
- await page.locator('#cloudAccountDialog .dialog-status').getByText('Invalid ownership code.',{exact:true}).waitFor();
+ await page.locator('#relayForm').getByRole('button',{name:'Create Account & Provision'}).click();
+ await page.locator('#relayDialog .dialog-status').getByText('Invalid ownership code.',{exact:true}).waitFor();
  assert.equal(await page.locator('#cloudSetup').isHidden(),true);
+ assert.equal(await page.locator('#relays article').count(),0);
  await page.locator('#relayClaimCode').fill('DEMO-0010');
- await page.locator('#cloud').getByRole('button',{name:'Create Account & Provision'}).click();
+ await page.locator('#relayForm').getByRole('button',{name:'Create Account & Provision'}).click();
  await page.locator('#relays').getByText('Cloud: Registered',{exact:true}).waitFor();
- assert.equal(await page.locator('#cloudAccountDialog').isHidden(),true);
- assert.equal(await page.locator('#cloud input[name="password"]').inputValue(),'');
+ assert.equal(await page.locator('#relayDialog').isHidden(),true);
+ assert.equal(await page.locator('#relayForm input[name="password"]').inputValue(),'');
+ assert.equal(await page.locator('#relayClaimCode').inputValue(),'');
  assert.equal(await page.locator('#cloudAlerts').isHidden(),true);
  await page.locator('#cloudDetails summary').click();
  await page.locator('#cloudAlerts').waitFor();
@@ -135,15 +139,17 @@ try{
  
  const provisionSample=async()=>{
   await page.locator('#demoSampleRelay').click();
-  if(await page.locator('#cloudAccountDialog').isVisible()){
+  await page.locator('#relayDialog').waitFor();
+  if(await page.locator('#relayClaimCode').isVisible()){
    assert.equal(await page.locator('#cloudSetup').isHidden(),true);
+   assert.equal(await page.locator('#relayTankChoices input:checked').count(),3);
    await page.locator('#relayClaimCode').fill('DEMO-0010');
-   await page.locator('#cloud input[name="account"]').fill('demo-account');
-   await page.locator('#cloud input[name="password"]').fill('demo-only');
-   await page.locator('#cloud').getByRole('button',{name:'Create Account & Provision'}).click();
-   await page.locator('#relays').getByText('Cloud: Registered',{exact:true}).waitFor();
-   await page.locator('#cloudAccountDialog').waitFor({state:'hidden'});
-  }
+   await page.locator('#relayForm input[name="account"]').fill('demo-account');
+   await page.locator('#relayForm input[name="password"]').fill('demo-only');
+   await page.locator('#relayForm').getByRole('button',{name:'Create Account & Provision'}).click();
+  }else await page.locator('#relayForm').getByRole('button',{name:'Save',exact:true}).click();
+  await page.locator('#relays').getByText('Cloud: Registered',{exact:true}).waitFor();
+  await page.locator('#relayDialog').waitFor({state:'hidden'});
  };
  // Loading sample tanks and adding the sample relay are two independent actions.
  await page.reload();
@@ -157,12 +163,13 @@ try{
  assert.equal(await page.locator('#demoRelayWiFi').isDisabled(),true);
  assert.equal(await page.locator('#demoRelayWiFi').innerText(),'Restart Wi-Fi');
  await page.locator('#demoSampleRelay').click();
- await page.locator('#cloudAccountDialog').waitFor();
+ await page.locator('#relayDialog').waitFor();
  assert.equal(await page.locator('#cloudSetup').isHidden(),true);
- await page.locator('#cancelCloudAccount').click();
- await page.locator('#cloudAccountDialog').waitFor({state:'hidden'});
+ await page.locator('#cancelRelay').click();
+ await page.locator('#relayDialog').waitFor({state:'hidden'});
  assert.equal(await page.locator('#cloudSetup').isHidden(),true);
- assert.match(await page.locator('#demoRelayStatus').innerText(),/provisioning incomplete/);
+ assert.equal(await page.locator('#relays article').count(),0);
+ assert.match(await page.locator('#demoRelayStatus').innerText(),/Wi-Fi Not Configured/);
  assert.equal(await page.locator('#demoSampleRelay').isEnabled(),true);
  await provisionSample();
  assert.equal(await page.locator('#relays article').count(),1);

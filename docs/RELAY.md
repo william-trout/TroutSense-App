@@ -121,3 +121,23 @@ boundary through an in-memory API emulator. See [Cloud API v1](CLOUD-API.md)
 for the endpoint contract and test plan. Demo Settings > Cloud API Simulation
 can simulate API downtime independently from Wi-Fi or Bluetooth and inspect
 recent request methods, paths and response status codes without credentials.
+
+
+## Unified relay setup and phone notifications (v0.1.41)
+
+Each tank's Alerts dialog exposes the shared phone-notification preference and
+test button. Enabling it dismisses any existing in-page banners, suppresses
+all subsequent in-page alert notices (even on device notification delivery
+failure), and collapses the optional demo activity history. Android system
+notifications are still controlled by the site/browser and OS. The demo opt-in
+now persists across refresh/reset in a separate browser preference; it never
+writes the live app's notification preference.
+
+Add Relay and Load Sample Relay open the same complete setup dialog with Wi-Fi,
+ownership code, cloud URL, username, password, and tank assignments. New
+registration requires either Create Account & Provision or Sign In & Provision.
+Cancel or invalid credentials leave a new relay unconfigured; only successful
+registration saves the relay. Previously claimed relays can be edited or
+reattached by the signed-in owner without reusing the ownership code. Cloud
+notification settings remain separate and optional. Live mode still cannot
+perform physical relay/cloud provisioning until the real transports exist.
