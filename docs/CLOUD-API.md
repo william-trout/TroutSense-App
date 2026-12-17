@@ -14,9 +14,12 @@ body as the proposed HTTP interface. It never connects to the selected URL.
   It cannot authenticate as the user or read account information. Its token is never
   derived from a public MAC address. The mock transfers this into an isolated
   virtual-device credential store on successful claim.
-- The factory registry is server-managed. A device must already be issued with
-  its stable 12-hex relay ID and unique package ownership code. The code is consumed
-  on successful claim, not on a failed request. No HTTP client can add a factory record.
+- The server manages a pool of independently generated, valid one-time package
+  ownership codes. Codes are initially unassigned. Upon successful provisioning,
+  the server atomically associates an unused code with the stable 12-hex relay
+  MAC; a failed request does not consume it. Customers cannot issue new codes.
+  A code authorizes its first claim, so secure BLE pairing and keeping package
+  codes private are important; the MAC alone does not authenticate a device.
 - Real deployment needs separate authenticated BLE provisioning, actual HTTPS,
   a database with transactional claims, password hashing, random revocable credentials,
   session expiry, throttling, account recovery, device transfer/revocation and audit
@@ -43,10 +46,12 @@ the credential column. User sign-out does not revoke the relay credential.
 The combined provision endpoint signs in if the account already exists (correct
 password required), or creates the account if it does not. Account registration
 and relay claim are atomic: a rejected claim does not create an account, and an
-incorrect password cannot replace an existing account. The demo code DEMO-0010
-is accepted only for relay 020000000010 (case-insensitive, surrounding whitespace
-ignored). In production, the factory registers a unique random one-time package
-code for each stable relay ID and the server validates and consumes it on claim. Same-owner reattachment via
+incorrect password cannot replace an existing account. The demo pool contains
+DEMO-0010, DEMO-0011, and DEMO-0012 (case-insensitive, whitespace ignored).
+A valid code can be bound to any syntactically valid relay MAC only once per
+simulated cloud server URL. A relay can be registered only once. Production
+stores a protected digest of each unique random code and a nullable claimed MAC;
+a transaction prevents concurrent use of the same code. Same-owner reattachment via
 /relay-claims does not reissue an already-issued device token.
 
 ### Models
@@ -108,7 +113,7 @@ engine retains cooldown across cleared and re-triggered alerts.
 
 ### Errors
 
-Every error returns JSON `{"error":{"code":"INVALID_OWNERSHIP_CODE","message":"Invalid ownership code."}}`.
+Every error returns JSON `{"error":{"code":"INVALID_OWNERSHIP_CODE","message":"Invalid ownership code.","field":"code"}}`. The optional field identifies the affected form control; unassigned error fields remain form-level.
 400 invalid data; 401 missing or invalid credential; 403 invalid ownership
 code, unauthorized relay/configuration/sensor; 404 unknown issued relay or
 endpoint; 409 duplicate account, previously claimed relay, or missing coverage;

@@ -10,8 +10,8 @@ export const demoNetworkValid=network=>DEMO_NETWORKS.includes(network);
 export const relayUpdateBusy=state=>['queued','downloading','verifying','restarting','checking'].includes(state);
 export function checkDemoWiFi(network,password,priorNetwork=''){
  if(!network)return;
- if(!demoNetworkValid(network))throw Error('Select a known simulated Wi-Fi network.');
- if(network!==priorNetwork&&password!==DEMO_WIFI_PASSWORD)throw Error('Wi-Fi authentication failed. Previous network settings were retained.');
+ if(!demoNetworkValid(network))throw Object.assign(Error('Select a known simulated Wi-Fi network.'),{field:'relayNetwork'});
+ if(network!==priorNetwork&&password!==DEMO_WIFI_PASSWORD)throw Object.assign(Error('Wi-Fi authentication failed. Previous network settings were retained.'),{field:'relayWifiPassword'});
 }
 export class VirtualRelay{
  constructor(now){

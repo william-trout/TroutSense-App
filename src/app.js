@@ -1,7 +1,7 @@
 import {scanStatus} from './scan-status.js';
 import {sensorMac,knownMac,sameSensor,matchingTanks,reconcile,pendingKey,pendingRecord} from './sensor-identity.js';
 import {relayName,assignTanks} from './relay.js';
-import {DemoCloud,DEFAULT_CLOUD_URL} from './demo-cloud.js';
+import {DemoCloud,DEFAULT_CLOUD_URL,DEMO_CLAIM_CODE,SAMPLE_ACCOUNT,SAMPLE_PASSWORD} from './demo-cloud.js';
 import {DEMO_NETWORKS,DEMO_WIFI_PASSWORD,RELAY_MANIFEST,checkDemoWiFi,demoNetworkValid,relayUpdateBusy} from './virtual-relay.js';
 import {TANK_COLORS,defaultTankColor,tankColorKey,tankColor} from './tank-colors.js';
 import './style.css';
@@ -50,7 +50,7 @@ function openRelay(id,{sample=false}={}){
  if(demoMode&&!demo.phoneInRange)throw Error('Move the simulated phone into Bluetooth range to configure the relay.');
  if(demoMode&&demo.relay.busy)throw Error('Wait for the relay firmware update to finish before changing setup.');
  const r=relays.find(x=>x.id===id);if(!r&&!nearbyRelays.has(id)&&!sample)throw Error('Discover a relay first.');
- editingRelay=id;dialogStatus();const f=$('relayForm').elements;$('relayTitle').textContent=r?'Relay Setup':'Add Relay';
+ editingRelay=id;dialogStatus();clearRelayErrors();const f=$('relayForm').elements;$('relayTitle').textContent=r?'Relay Setup':'Add Relay';
  $('relayIdentity').textContent=relayName(id);f.name.value=r?.name??'My RV';$('removeRelay').hidden=!r;
  $('relayDemoWifi').hidden=!demoMode;$('relayLiveHelp').hidden=demoMode;
  const needsCloud=demoMode&&!demoCloud.owned(id),claiming=needsCloud&&!demoCloud.registered(id);
@@ -58,7 +58,7 @@ function openRelay(id,{sample=false}={}){
  $('relayCloud').hidden=!demoMode;$('relayCloudFields').hidden=!needsCloud;$('relayOwnershipFields').hidden=!claiming;
  $('relayCloudStatus').textContent=needsCloud?(claiming?'Enter the package code and your cloud account details. Provision signs in to an existing account or creates a new one. Use fictitious credentials in Demo Mode.':'Sign in as the registered owner.'):(demoMode?'Registered to '+demoCloud.account.name+' · '+demoCloud.account.url:'');
  f.code.required=claiming;f.url.required=f.account.required=f.password.required=needsCloud;
- f.code.value='';f.password.value='';f.account.value=demoCloud?.account?.name??'';f.url.value=demoCloud?.account?.url??DEFAULT_CLOUD_URL;
+ f.code.value=claiming?DEMO_CLAIM_CODE:'';f.password.value=needsCloud?SAMPLE_PASSWORD:'';f.account.value=demoCloud?.account?.name??(needsCloud?SAMPLE_ACCOUNT:'');f.url.value=demoCloud?.account?.url??DEFAULT_CLOUD_URL;
  $('saveRelay').hidden=needsCloud;$('provisionRelay').hidden=!needsCloud;
  $('provisionRelay').textContent=claiming?'Provision':'Sign In & Save';
  const selected=sample?demoRelayTargets().map(t=>t.id):r?.tankIds??[];
@@ -75,15 +75,48 @@ function saveDemoRelay(id,name,tankIds,network){
  return r;
 }
 if(demoMode)for(const name of DEMO_NETWORKS)if(![...$('relayNetwork').options].some(o=>o.value===name))$('relayNetwork').add(new Option(name,name));
+// Keep provisioning errors beside the affected control, not on the dashboard.
+function clearRelayError(input){
+ input.removeAttribute('aria-invalid');const id='relay-error-'+(input.name||input.id);
+ $(id)?.remove();if(input.getAttribute('aria-describedby')===id)input.removeAttribute('aria-describedby');
+}
+function clearRelayErrors(){
+ for(const input of $('relayForm').querySelectorAll('[aria-invalid]'))clearRelayError(input);
+ $('relayForm').querySelector('.dialog-status').textContent='';
+}
+function relayFieldError(input,message){
+ clearRelayError(input);const error=el('span',message,'relay-field-error');error.id='relay-error-'+(input.name||input.id);error.setAttribute('role','alert');
+ input.setAttribute('aria-invalid','true');input.setAttribute('aria-describedby',error.id);input.insertAdjacentElement('afterend',error);input.focus();
+}
+function showRelayError(e){
+ const field=e.field;const input=field?($('relayForm').elements.namedItem(field)||$(field)):null;
+ if(input&&!input.closest('[hidden]')){
+  const message=e.code==='INVALID_OWNERSHIP_CODE'?'Invalid Ownership Code':e.code==='OWNERSHIP_CODE_USED'?'Ownership Code Already Used':e.code==='INVALID_LOGIN'?'Invalid Username or Password':e.message;
+  relayFieldError(input,message);
+ }else{const line=$('relayForm').querySelector('.dialog-status');line.textContent=e.message??String(e);line.scrollIntoView({block:'nearest'});}
+}
+$('relayForm').addEventListener('input',e=>{if(e.target.matches('input,select'))clearRelayError(e.target);$('relayForm').querySelector('.dialog-status').textContent='';});
+function validateRelayForm(f){
+ const fail=(input,message)=>{relayFieldError(input,message);return false;};
+ if(!f.name.value.trim())return fail(f.name,'Enter a Relay Name');
+ if(!f.name.validity.valid)return fail(f.name,'Relay Name is too long');
+ if(!demoMode)return true;
+ if($('relayNetwork').required&&!$('relayNetwork').value)return fail($('relayNetwork'),'Select a Wi-Fi Network');
+ if($('relayWifiPassword').required&&!$('relayWifiPassword').value)return fail($('relayWifiPassword'),'Enter the Wi-Fi Password');
+ if(f.code.required&&!f.code.value.trim())return fail(f.code,'Enter the Ownership Code');
+ if(f.url.required&&!f.url.value.trim())return fail(f.url,'Enter the Cloud URL');
+ if(f.account.required&&(!f.account.value.trim()||!f.account.validity.valid))return fail(f.account,'Enter a Username');
+ if(f.password.required&&(f.password.value.length<8||f.password.value.length>128))return fail(f.password,'Password must be at least 8 characters');
+ return true;
+}
 function clearRelaySecrets(){const f=$('relayForm').elements;f.password.value='';f.code.value='';$('relayWifiPassword').value='';}
 $('relayNetwork').onchange=()=>{const select=$('relayNetwork');if(select.dataset.selected===select.value)return;select.dataset.selected=select.value;const prior=relays.find(r=>r.id===editingRelay)?.network??'';const changed=select.value!==prior;$('relayWifiPassword').value='';$('relayWifiPassword').required=changed&&!!select.value;};
-$('relayForm').onsubmit=e=>{e.preventDefault();if(relaySetupBusy)return;
+$('relayForm').onsubmit=async e=>{e.preventDefault();if(relaySetupBusy)return;clearRelayErrors();
  const f=e.currentTarget.elements,name=f.name.value.trim(),id=editingRelay,
   tankIds=assignTanks([...$('relayTankChoices').querySelectorAll('input:checked')].map(x=>x.value),tanks),
   network=$('relayNetwork').value;
- run(async()=>{
-  if(!name)throw Error('Enter a relay name.');
-  if(demoMode&&!demo.phoneInRange)throw Error('Move the simulated phone into Bluetooth range to save relay configuration.');
+ if(!validateRelayForm(f))return;
+ if(demoMode&&!demo.phoneInRange){showRelayError(Error('Move the simulated phone into Bluetooth range to save relay configuration.'));return;}
   relaySetupBusy=true;const buttons=[...$('relayForm').querySelectorAll('button')];for(const b of buttons)b.disabled=true;
   try{
    if(demoMode){
@@ -92,9 +125,9 @@ $('relayForm').onsubmit=e=>{e.preventDefault();if(relaySetupBusy)return;
     checkDemoWiFi(network,$('relayWifiPassword').value,prior?.network??'');
     const claiming=!demoCloud.registered(id);
     if(!demoCloud.owned(id)){
-     if(!demoNetworkValid(network))throw Error('Select a Wi-Fi network to provision the relay.');
+     if(!demoNetworkValid(network))throw Object.assign(Error('Select a Wi-Fi network to provision the relay.'),{field:'relayNetwork'});
      if(claiming){await demoCloud.provision(f.url.value,f.account.value,f.password.value,id,f.code.value);demo.delivered.clear();}
-     else{await demoCloud.authenticate(f.url.value,f.account.value,f.password.value,false);if(!demoCloud.owned(id))throw Error('This relay is registered to a different account. Sign in as its owner.');}
+     else{await demoCloud.authenticate(f.url.value,f.account.value,f.password.value,false);if(!demoCloud.owned(id))throw Object.assign(Error('This relay is registered to a different account. Sign in as its owner.'),{field:'account'});}
     }
     // Do not create an incomplete new relay on cancel or failed registration.
     saveDemoRelay(id,name,tankIds,network);if(demoCloud.account){const login=$('cloud').elements;login.account.value=demoCloud.account.name;login.url.value=demoCloud.account.url;}clearRelaySecrets();$('relayDialog').close();
@@ -103,8 +136,7 @@ $('relayForm').onsubmit=e=>{e.preventDefault();if(relaySetupBusy)return;
    }else{
     relays=[...relays.filter(x=>x.id!==id),{id,name,tankIds}];save('relays',relays);$('relayDialog').close();renderRelays();renderTanks();
    }
-  }finally{relaySetupBusy=false;for(const b of buttons)b.disabled=false;}
- });
+  }catch(e){showRelayError(e);}finally{relaySetupBusy=false;for(const b of buttons)b.disabled=false;}
 };
 $('cancelRelay').onclick=()=>{if(relaySetupBusy)return;clearRelaySecrets();$('relayDialog').close();};
 $('relayDialog').addEventListener('cancel',e=>{e.preventDefault();$('cancelRelay').click();});

@@ -24,8 +24,9 @@ test('relay ownership requires an account, correct code, and cannot be stolen',a
  assert.throws(()=>c.claim(r.id,DEMO_CLAIM_CODE),/Sign in/);
  await c.sample();assert.equal(c.account.name,SAMPLE_ACCOUNT);
  assert.throws(()=>c.claim(r.id,'wrong'),/Invalid ownership/);
- assert.throws(()=>c.claim('010203040506',DEMO_CLAIM_CODE),/factory registry/);
+ assert.throws(()=>c.claim('not-a-mac',DEMO_CLAIM_CODE),/Invalid relay MAC/);
  c.claim(r.id,DEMO_CLAIM_CODE);
+ assert.throws(()=>c.claim('010203040506',DEMO_CLAIM_CODE),/already been used/);
  assert.equal(c.covered([r]),true);assert.equal(c.covered([{...r,tankIds:[]}]),false);
  assert.equal(c.covered([{...r,provisioned:false}]),false);
  c.signOut();assert.equal(c.covered([r]),false);
@@ -102,4 +103,18 @@ test('single provisioning route signs in to an existing account and never overwr
  const stolen=await req('/provision',{...claim,username:'other',password:'other-password'});
  assert.equal(stolen.status,409);
  assert.equal((await req('/sessions',{username:'other',password:'other-password'})).status,401);
+});
+test('one-time pool binds a code to the first successful MAC, not a factory-known ID',async()=>{
+ const api=new MockCloudApi();
+ const provision=(relayId,ownershipCode,username='owner')=>api.request({url:DEFAULT_CLOUD_URL,method:'POST',path:API_PREFIX+'/provision',body:{username,password:'fake-password',relayId,ownershipCode}});
+ const [first,second]=await Promise.all([provision('ABCDEF123456',DEMO_CLAIM_CODE),provision('123456ABCDEF',DEMO_CLAIM_CODE,'other')]);
+ const results=[first,second];
+ assert.deepEqual(results.map(x=>x.status).sort(),[201,409]);
+ const winner=results.find(x=>x.status===201),loser=results.find(x=>x.status===409);
+ assert.equal(loser.body.error.code,'OWNERSHIP_CODE_USED');assert.equal(loser.body.error.field,'code');
+ const winningMac=winner.body.claim.relayId,otherMac=winningMac==='ABCDEF123456'?'123456ABCDEF':'ABCDEF123456';
+ assert.equal((await provision(winningMac,'DEMO-0011')).status,409);
+ assert.equal((await provision(otherMac,'DEMO-0011',winner.body.account.name)).status,200);
+ const invalid=await provision('FEDCBA987654','invalid');
+ assert.equal(invalid.status,403);assert.equal(invalid.body.error.field,'code');
 });

@@ -1,12 +1,14 @@
 import {evaluate,alertText,resetAlertState,sameBurst,validTank} from './model.js';
-import {DEMO_RELAY_ID,DEMO_SENSORS} from './demo-hardware.js';
+import {DEMO_SENSORS} from './demo-hardware.js';
 import {RELAY_MANIFEST,relayUpdateBusy} from './virtual-relay.js';
 export const DEMO_CLAIM_CODE='DEMO-0010';
+// Issued code pool: no code is bound to a MAC until provisioning succeeds.
+const ownershipCodes=new Set([DEMO_CLAIM_CODE,'DEMO-0011','DEMO-0012']);
 export const API_PREFIX='/api/v1';
 const clone=x=>JSON.parse(JSON.stringify(x));
 const blankAlerts=()=>({enableEmail:false,email:'',enablePush:false});
 const token=()=>crypto.randomUUID()+crypto.randomUUID();
-const reject=(status,code,message)=>{throw Object.assign(Error(message),{status,code});};
+const reject=(status,code,message,field)=>{throw Object.assign(Error(message),{status,code,field});};
 const passwordDigest=async p=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(p)))).join(',');
 function validReading(r,now){return r&&Number.isInteger(r.packetId)&&r.packetId>=0&&r.packetId<=255&&typeof r.fingerprint==='string'&&/^[0-9a-f]{2,64}$/i.test(r.fingerprint)&&(r.distanceMm===null||Number.isInteger(r.distanceMm)&&r.distanceMm>=0&&r.distanceMm<=65535)&&Number.isFinite(r.observedAt)&&r.observedAt<=now+5000&&r.observedAt>=now-86400000;}
 const safeReading=r=>({packetId:r.packetId,fingerprint:r.fingerprint,observedAt:r.observedAt,distanceMm:r.distanceMm,...Object.fromEntries(['batteryPct','voltageV','temperatureC','rssi'].map(k=>[k,Number.isFinite(r[k])?r[k]:null]))});
@@ -26,11 +28,11 @@ function safeHealth(h,now){
 // In-memory HTTP contract emulator only. No requests leave the browser.
 // No handler exposes account stores, passwords, or device keys in read responses.
 export class MockCloudApi {
- #accounts=new Map();#sessions=new Map();#relays=new Map();#keys=new Map();
+ #accounts=new Map();#sessions=new Map();#relays=new Map();#keys=new Map();#usedCodes=new Map();
  online=true;activity=[];
  request({url,method,path,bearer='',body=null,now=Date.now()}){
   const finish=(status,data)=>{this.activity.unshift({method,path,status});this.activity=this.activity.slice(0,30);return clone({status,body:data});};
-  const failure=e=>finish(e.status??500,{error:{code:e.code??'INTERNAL',message:e.status?e.message:'Mock API internal error'}});
+  const failure=e=>finish(e.status??500,{error:{code:e.code??'INTERNAL',message:e.status?e.message:'Mock API internal error',...(e.field?{field:e.field}:{})}});
   try{
    if(!this.online)reject(503,'UNAVAILABLE','Cloud API is unavailable. Try again later.');
    const result=this.#route(url,method,path,bearer,clone(body),now);
@@ -43,22 +45,27 @@ export class MockCloudApi {
  #public(a){return {id:a.id,url:a.url,name:a.name,alerts:a.alerts,relayIds:[...this.#relays.values()].filter(d=>d.owner===a).map(d=>d.id)};}
  #session(a){const sessionToken=token();this.#sessions.set(sessionToken,a);return {sessionToken,account:this.#public(a)};}
  #checkClaim(url,id,code){
-  if(id!==DEMO_RELAY_ID)reject(404,'UNKNOWN_RELAY','Relay not in the factory registry.');
+  if(typeof id!=='string'||!/^[0-9A-F]{12}$/.test(id))reject(400,'INVALID_RELAY_ID','Invalid relay MAC address.');
   if(this.#owner(url,id))reject(409,'RELAY_CLAIMED','This relay has already been registered. Sign in as the owner.');
-  if(String(code??'').trim().toUpperCase()!==DEMO_CLAIM_CODE)reject(403,'INVALID_OWNERSHIP_CODE','Invalid ownership code.');
+  const normalized=String(code??'').trim().toUpperCase();
+  if(!ownershipCodes.has(normalized))reject(403,'INVALID_OWNERSHIP_CODE','Invalid ownership code.','code');
+  const key=JSON.stringify([url,normalized]);
+  if(this.#usedCodes.has(key))reject(409,'OWNERSHIP_CODE_USED','Ownership code has already been used.','code');
+  return key;
  }
  #claim(a,id,code){
   const d=this.#owner(a.url,id);
   if(d?.owner===a)return {relayId:id,alreadyOwned:true};
   if(d)reject(409,'RELAY_CLAIMED','This relay is already registered to another demo account.');
-  this.#checkClaim(a.url,id,code);
+  const codeKey=this.#checkClaim(a.url,id,code);
   const deviceToken=token(),device={id,url:a.url,owner:a,tanks:new Map(),lastSeen:null,health:null,job:null};
-  this.#relays.set(JSON.stringify([a.url,id]),device);this.#keys.set(deviceToken,device);
+  this.#relays.set(JSON.stringify([a.url,id]),device);this.#keys.set(deviceToken,device);this.#usedCodes.set(codeKey,id);
   return {relayId:id,deviceToken};
  }
  async #authenticate(url,body,create,provision=false){
   const name=String(body.username??'').trim(),password=body.password;
-  if(!name||name.length>80||typeof password!=='string'||password.length<8||password.length>128)reject(400,'INVALID_ACCOUNT','Enter an account name and a demo password of at least 8 characters.');
+  if(!name||name.length>80)reject(400,'INVALID_ACCOUNT','Enter an account name.','account');
+  if(typeof password!=='string'||password.length<8||password.length>128)reject(400,'INVALID_ACCOUNT','Enter a demo password of at least 8 characters.','password');
   const key=JSON.stringify([url,name.toLowerCase()]);
   // Fast digest and short-lived memory are MOCK only, not a production password KDF.
   const digest=await passwordDigest(password);
@@ -66,7 +73,7 @@ export class MockCloudApi {
   // Provisioning chooses create or authenticate inside the same atomic claim.
   if(provision)create=!old;
   if(create&&old)reject(409,'ACCOUNT_EXISTS','Demo account already exists. Sign in instead.');
-  if(!create&&(!old||old.digest!==digest))reject(401,'INVALID_LOGIN','Invalid demo account or password.');
+  if(!create&&(!old||old.digest!==digest))reject(401,'INVALID_LOGIN','Invalid demo account or password.','password');
   if(provision)this.#checkClaim(url,body.relayId,body.ownershipCode);
   const a=old??{id:crypto.randomUUID(),url,name,digest,alerts:blankAlerts(),readings:new Map(),states:new Map(),rules:new Map(),events:[]};
   const claim=provision?this.#claim(a,body.relayId,body.ownershipCode):null;

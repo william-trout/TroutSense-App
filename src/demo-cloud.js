@@ -6,11 +6,12 @@ export const DEFAULT_CLOUD_URL='https://tank-monitor.troutfin.com';
 export const SAMPLE_ACCOUNT='demo-account';
 export const SAMPLE_PASSWORD='demo-only';
 export function cloudUrl(value){
- const u=new URL(value);
- if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash)throw Error('Enter an HTTPS cloud URL without credentials, query or fragment.');
+ const invalid=()=>Object.assign(Error('Enter an HTTPS cloud URL without credentials, query or fragment.'),{code:'INVALID_CLOUD_URL',field:'url'});
+ let u;try{u=new URL(value);}catch{throw invalid();}
+ if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash)throw invalid();
  return u.href.replace(/\/$/,'');
 }
-function receive(r){if(r.status>=400)throw Object.assign(Error(r.body.error.message),{status:r.status,code:r.body.error.code});return r.body;}
+function receive(r){if(r.status>=400)throw Object.assign(Error(r.body.error.message),{status:r.status,code:r.body.error.code,field:r.body.error.field});return r.body;}
 export class DemoCloud {
  #api;#session=null;#account=null;#devices=new Map();#registered=new Map();#config=new Map();#events=[];#relayState=new Map();
  constructor(api=new MockCloudApi()){this.#api=api;}

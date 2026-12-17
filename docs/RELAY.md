@@ -76,7 +76,7 @@ old single-household prototype API; legacy URL/token/email settings are ignored,
 and the prototype server accepts readings only from its gateway credential.
 
 Production design: store account identity and notification preferences on the cloud.
-Allowlisted factory relay ID and one-time package ownership code authorize the claim.
+An unused issued package code authorizes the first claim and is then bound to the relay MAC.
 Issue a separate random revocable device credential, transfer it over authenticated
 local Bluetooth, store securely on the relay, and store only its digest server-side.
 Never send customer passwords to a relay. User-session authentication and device
@@ -97,21 +97,20 @@ The browser cannot guarantee or inspect Android's notification shade.
 Load Sample Relay and manual Relay Setup both require entering the issued demo
 ownership code, URL, username, and password before a new relay can be registered.
 The sample relay shortcut only preassigns tanks and simulates connecting Wi-Fi.
-Cancellation or an invalid code leaves the relay Wi-Fi configured but not cloud
-provisioned. Cloud Notifications remains separate, collapsed, and unavailable
+Cancellation or an invalid code leaves a new relay unconfigured. Cloud Notifications remains separate, collapsed, and unavailable
 until a relay has been claimed. An already registered relay can be reattached
 by its authenticated owner without reusing its consumed code.
 
-Manufacturing plan: reserve the stable factory relay identity and generate an
-independent high-entropy random one-time claim code at initial factory programming
-or packaging, binding the label to the specific relay before shipping. Record the
-device identity, a keyed digest of the code, issue date, and unclaimed/claimed
-state in the server-side factory registry; atomically bind it to an authenticated
-account and consume the code on claim. This must not run during ordinary OTA or
-service reflashing. Keep account passwords out of relay firmware and out of
-manufacturing records. The demo only allows its known virtual relay ID; the
-fictional code and account store do not implement production manufacturing or
-authentication.
+Manufacturing plan (revised v0.1.45): generate a batch of unique high-entropy
+one-time claim codes and print one per package. Store a protected digest of each
+code and a nullable claimed MAC in the cloud. No MAC-to-code association is
+required at initial flashing or packaging. In one transaction, authenticate or
+create the account, consume an unused code by assigning the discovered MAC, and
+register the relay to the account with a separate issued credential. A rejected
+request consumes nothing. Secure physical relay pairing and private package
+codes remain necessary; possession of a code authorizes the first claim. This
+must not run during ordinary OTA or service reflashing. The demo contains a small
+fictional pool and no production credentials.
 
 ## Cloud API simulation (v0.1.40)
 
@@ -136,7 +135,10 @@ writes the live app's notification preference.
 Add Relay and Load Sample Relay open the same complete setup dialog with Wi-Fi,
 ownership code, cloud URL, username, password, and tank assignments. New
 registration uses one Provision button: the cloud authenticates an existing
-account or creates a new one atomically with a successful claim.
+account or creates a new one atomically with a successful claim. As of v0.1.45,
+the demo prefills editable package code DEMO-0010, username demo-account, and
+password demo-only. Field validation errors are displayed beside their controls;
+cloud outages and other general errors stay inside Relay Setup.
 Cancel or invalid credentials leave a new relay unconfigured; only successful
 registration saves the relay. Previously claimed relays can be edited or
 reattached by the signed-in owner without reusing the ownership code. Cloud

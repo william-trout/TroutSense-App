@@ -31,7 +31,8 @@ try{
  await page.locator('#relayNetwork').selectOption('Demo Hotspot');
  await page.locator('#relayWifiPassword').fill('bad-password');
  await page.locator('#saveRelay').click();
- await page.locator('#relayDialog .dialog-status').getByText(/Wi-Fi authentication failed/).waitFor();
+ await page.locator('#relay-error-relayWifiPassword').getByText(/Wi-Fi authentication failed/).waitFor();
+ assert.equal(await page.locator('#relayWifiPassword').getAttribute('aria-invalid'),'true');
  await page.locator('#relayWifiPassword').fill('demo-wifi');
  await page.locator('#saveRelay').click();await page.locator('#relayDialog').waitFor({state:'hidden'});
  assert.equal(await page.locator('#relayWifiPassword').inputValue(),'');
