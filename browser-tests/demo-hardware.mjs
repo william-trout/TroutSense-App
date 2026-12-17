@@ -182,6 +182,7 @@ try{
   if(await page.locator('#relayClaimCode').isVisible()){
    assert.equal(await page.locator('#cloudSetup').isHidden(),true);
    assert.equal(await page.locator('#relayTankChoices input:checked').count(),3);
+   assert.equal(await page.locator('#relayForm input[name=name]').inputValue(),'My Relay');
    assert.equal(await page.locator('#relayClaimCode').inputValue(),'DEMO-0010');
    assert.equal(await page.locator('#relayForm input[name="account"]').inputValue(),'demo-account');
    assert.equal(await page.locator('#relayForm input[name="password"]').inputValue(),'demo-only');
@@ -226,7 +227,7 @@ try{
  assert.equal(await page.locator('#demoSampleRelay').isDisabled(),true);
  assert.equal(await page.locator('#demoRelayWiFi').isEnabled(),true);
  assert.equal(await page.locator('#demoRelayWiFi').innerText(),'Pause Wi-Fi');
- assert.equal(await page.locator('#tanks').getByText(/Relay Assignment: My RV/).count(),3);
+ assert.equal(await page.locator('#tanks').getByText(/Relay Assignment: My Relay/).count(),3);
  await page.getByText('Demo Settings',{exact:true}).and(page.locator('summary')).click();
  assert.equal(await page.locator('#demoSampleRelay').isHidden(),true);
  assert.equal(await page.locator('#demoRelayWiFi').isVisible(),true);

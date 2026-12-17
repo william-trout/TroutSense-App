@@ -5,9 +5,10 @@ import {DemoCloud,DEFAULT_CLOUD_URL,DEMO_CLAIM_CODE,SAMPLE_ACCOUNT,SAMPLE_PASSWO
 import {DEMO_NETWORKS,DEMO_WIFI_PASSWORD,RELAY_MANIFEST,checkDemoWiFi,demoNetworkValid,relayUpdateBusy} from './virtual-relay.js';
 import {TANK_COLORS,defaultTankColor,tankColorKey,tankColor} from './tank-colors.js';
 import './style.css';
+import {installModalScrollLock} from './modal-scroll.js';
 import {fields,defaults,decodeDetector,encodeDetector} from './detector.js';
 import * as realBle from './ble.js';
-import {hex,unhex,imageState,newer,validateManifest,verifyImage} from './smp.js';
+import {hex,unhex,imageState,newer,validateManifest,verifyImage,MODEL} from './smp.js';
 import {requestFirmwareRestart,reconnectFirmware,verifyAndConfirmFirmware} from './firmware-update.js';
 import {createDemo,DEMO_INTERVAL,DEMO_MINUTES_PER_STEP} from './demo.js';
 import {DemoHardware,DEMO_SENSORS,DEMO_RELAY_ID,DEMO_NETWORK} from './demo-hardware.js';
@@ -15,6 +16,7 @@ import {DEFAULT_ALERT,validTank,level,fresh,sameBurst,evaluate,alertText,resetAl
 // Navigation deliberately creates a fresh app instance for each mode. No shared
 // local storage, cloud credentials, pending firmware records or live device handles.
 const demoMode=new URLSearchParams(location.search).get('demo')==='1';
+installModalScrollLock();
 let demo=demoMode?new DemoHardware():null,demoTimer=null,demoHiddenAt=null,demoBrowserInterrupted=false,demoCatchingUp=false;
 const ble=demoMode?demo:realBle;
 const demoCloud=demoMode?new DemoCloud():null;
@@ -51,7 +53,7 @@ function openRelay(id,{sample=false}={}){
  if(demoMode&&demo.relay.busy)throw Error('Wait for the relay firmware update to finish before changing setup.');
  const r=relays.find(x=>x.id===id);if(!r&&!nearbyRelays.has(id)&&!sample)throw Error('Discover a relay first.');
  editingRelay=id;dialogStatus();clearRelayErrors();resetRelayPasswordVisibility();const f=$('relayForm').elements;$('relayTitle').textContent=r?'Relay Setup':'Add Relay';
- $('relayIdentity').textContent=relayName(id);f.name.value=r?.name??'My RV';$('removeRelay').hidden=!r;
+ $('relayIdentity').textContent=relayName(id);f.name.value=r?.name??'My Relay';$('removeRelay').hidden=!r;
  $('relayDemoWifi').hidden=!demoMode;$('relayLiveHelp').hidden=demoMode;
  const needsCloud=demoMode&&!demoCloud.owned(id),claiming=needsCloud&&!demoCloud.registered(id);
  if(demoMode){$('relayNetwork').value=r?.network??DEMO_NETWORK;$('relayNetwork').required=needsCloud;$('relayNetwork').dataset.selected=$('relayNetwork').value;const wifi=$('relayWifiPassword');wifi.value=r?'':DEMO_WIFI_PASSWORD;wifi.required=!r&&!!$('relayNetwork').value;} 
@@ -416,6 +418,12 @@ function relayHealthSnapshot(id){
  const remote=demoCloud.relayState(id),local=relayLocalHealthAvailable();
  return {source:local?'Local Relay (Simulated)':remote?.health?'Cloud · Last Relay Report (Simulated)':'Cloud · No Relay Report Yet',health:local?demo.relay.health(demo.now,demo.relayOnline,demo.queue.size):remote?.health??null,job:remote?.job??null,lastSeen:remote?.lastSeen??null,local};
 }
+function showNoUpdates(device,installed,latest,local=false,reason=''){
+ const summary=(device==='Relay'?'Relay last reported firmware ':'Sensor installed firmware ')+installed+'. ';
+ $('noUpdatesMessage').textContent=summary+(reason||(local?'The selected firmware is not newer.':latest?'No newer approved firmware is available.':'No approved firmware update has been published yet.'))+(latest?' Available version: '+latest+'.':'');
+ if(!$('noUpdatesDialog').open)$('noUpdatesDialog').showModal();
+}
+$('noUpdatesOK').onclick=()=>$('noUpdatesDialog').close();
 function openRelayHealth(id){
  if(!demoMode||!demoCloud.owned(id))throw Error('Sign in as the relay owner first.');
  healthRelayId=id;relayManifest=null;dialogStatus();$('relayHealthFirmware').open=false;
@@ -440,9 +448,9 @@ function renderRelayHealth(){
  if(!assigned.length)sensors.append(el('p','No tanks assigned.','muted'));
  const u=h?.update,job=snap.job,update=job&&relayUpdateBusy(job.state)?job:u,busy=relayUpdateBusy(update?.state)||(snap.local&&(demo.relay.busy||demo.relay.restarting));
  $('relayFirmwareVersions').textContent='Installed: '+(h?.firmwareVersion??'Unknown')+(relayManifest?' · Available: '+relayManifest.version:'');
- $('relayFirmwareStatus').textContent=update?.state!=='idle'&&update?.message?update.message:relayManifest?(h?.firmwareVersion===relayManifest.version?'Firmware is up to date.':'Update available.'):'Check for Updates.';
+ $('relayFirmwareStatus').textContent=update?.state!=='idle'&&update?.message?update.message:relayManifest?(!h?'Installed firmware unknown.':!newer(relayManifest.version,h.firmwareVersion)?'No newer firmware is available.':'Update available.'):'Check for Updates.';
  $('relayFirmwareProgress').hidden=!update||update.state==='idle';$('relayFirmwareBar').value=update?.progress??0;$('relayFirmwarePercent').textContent=(update?.progress??0)+'%';
- const available=!!relayManifest&&!!h&&h.firmwareVersion!==relayManifest.version&&!busy&&demoCloud.owned(healthRelayId);
+ const available=!!relayManifest&&!!h&&newer(relayManifest.version,h.firmwareVersion)&&!busy&&demoCloud.owned(healthRelayId);
  $('relayCheckFirmware').disabled=busy||!demoCloud.owned(healthRelayId)||(!demoCloud.online&&!localRelayAvailable());
  $('relayCloudInstall').disabled=!available||!demoCloud.online;$('relayLocalInstall').disabled=!available||!localRelayAvailable();
  $('relayRestart').disabled=busy||!relayLocalHealthAvailable()||!demoCloud.owned(healthRelayId);
@@ -454,7 +462,7 @@ $('relayCheckFirmware').onclick=()=>run(()=>{
  if(!demoCloud.owned(healthRelayId))throw Error('Sign in as the relay owner.');
  relayManifest=demoCloud.online?demoCloud.checkRelayFirmware():localRelayAvailable()?RELAY_MANIFEST:null;
  if(!relayManifest)throw Error('No firmware catalog connection is available.');
- renderRelayHealth();
+ renderRelayHealth();const h=relayHealthSnapshot(healthRelayId).health;if(h&&!newer(relayManifest.version,h.firmwareVersion))showNoUpdates('Relay',h.firmwareVersion,relayManifest.version);
 });
 $('relayCloudInstall').onclick=()=>run(()=>{
  if(!relayManifest||!demoCloud.owned(healthRelayId))throw Error('Check for updates first.');
@@ -654,8 +662,8 @@ $('fwReset').onclick=()=>fwRun(()=>withFirmwareAwake(async()=>{if(!fwCanReset)re
 async function inspectFirmware(local){fwCandidate=null;fwCanConfirm=false;fwCanReset=false;fwProgress(0);fwStatus('Connecting and reading installed firmware…');let resumed=false;const current=await ble.firmwareSession(fwId,async(s,read)=>{const st=imageState(await s.state()),info=describeFirmware(st);if(info.matchesActive){resumed=true;await finishFirmware(s,read,st);}return st;});if(resumed)return;const {active,staged}=describeFirmware(current);const summary='Installed: '+active.version+' · '+hex(active.hash).slice(0,12)+(active.confirmed?' · confirmed':' · not confirmed');
  if(staged){fwStatus(summary+(fwCanReset?'. Verified update staged; use Retry Activation without uploading again.':'. Pending image is not verified against this app’s update record. No reset or upload requested.'));return;}
  if(!active.confirmed){fwStatus(summary+'. Active image is unconfirmed and is not verified against this app’s update record. No confirmation sent; contact support.');return;}
- let m,raw;if(local){const f=$('fwManifestFile').files[0],b=$('fwBinFile').files[0];if(!f||!b||f.size>4096||b.size>=0x67000)throw Error('Select matching manifest.json and signed .bin from the build artifact');m=validateManifest(JSON.parse(await f.text()));raw=await b.arrayBuffer();}else{const url=new URL('./firmware/manifest.json',location.href);const res=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(30000)});if(!res.ok)throw Error(summary+'. Update catalog unavailable.');const catalog=await res.json();if(catalog.available===false){fwStatus(summary+'. No approved update published yet.');return;}m=validateManifest(catalog);if(!newer(m.version,active.version)){fwStatus(summary+'. No newer approved firmware.');return;}const bin=await fetch(new URL(m.url,url),{cache:'no-store',signal:AbortSignal.timeout(30000)});if(!bin.ok)throw Error('Update download failed');raw=await bin.arrayBuffer();}
- if(!newer(m.version,active.version)){fwStatus(summary+'. Selected version is not newer.');return;}
+ let m,raw;if(local){const f=$('fwManifestFile').files[0],b=$('fwBinFile').files[0];if(!f||!b||f.size>4096||b.size>=0x67000)throw Error('Select matching manifest.json and signed .bin from the build artifact');m=validateManifest(JSON.parse(await f.text()));raw=await b.arrayBuffer();}else{const url=new URL('./firmware/manifest.json',location.href);const res=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(30000)});if(!res.ok)throw Error(summary+'. Update catalog unavailable.');const catalog=await res.json();if(catalog.available===false){fwStatus(summary+'. No approved update published yet.');showNoUpdates('Sensor',active.version,null);return;}if(catalog.schema===1&&catalog.available===true&&typeof catalog.model==='string'&&catalog.model!==MODEL){fwStatus(summary+'. No compatible approved firmware is available.');showNoUpdates('Sensor',active.version,null,false,'No compatible approved firmware is available for this sensor.');return;}m=validateManifest(catalog);if(!newer(m.version,active.version)){fwStatus(summary+'. No newer approved firmware.');showNoUpdates('Sensor',active.version,m.version);return;}const bin=await fetch(new URL(m.url,url),{cache:'no-store',signal:AbortSignal.timeout(30000)});if(!bin.ok)throw Error('Update download failed');raw=await bin.arrayBuffer();}
+ if(!newer(m.version,active.version)){fwStatus(summary+'. Selected version is not newer.');showNoUpdates('Sensor',active.version,m.version,true);return;}
  if(current.images.some(x=>x.pending))throw Error('Unexpected pending image. No upload requested.');
  const image=await verifyImage(m,raw);fwCandidate={m,image,old:hex(active.hash),id:fwId};fwStatus(summary+'. Available: '+m.version+' · verified download.');}
 $('fwCheck').onclick=()=>fwRun(()=>inspectFirmware(false));$('fwLocal').onclick=()=>fwRun(()=>inspectFirmware(true));

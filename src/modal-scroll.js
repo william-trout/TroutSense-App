@@ -1,0 +1,43 @@
+// Native dialog modality blocks interaction, but some browsers still let a
+// wheel over the backdrop scroll the document. Keep the scroll on the modal.
+export function installModalScrollLock(doc=document){
+ const activeDialog=()=>{
+  const focused=doc.activeElement?.closest?.('dialog[open]');
+  return focused??[...doc.querySelectorAll('dialog[open]')].at(-1)??null;
+ };
+ const sync=()=>doc.documentElement.classList.toggle('modal-open',!!activeDialog());
+ const observer=new MutationObserver(sync);
+ for(const dialog of doc.querySelectorAll('dialog'))observer.observe(dialog,{attributes:true,attributeFilter:['open']});
+ sync();
+ const axisCanScroll=(node,axis,delta)=>{
+  const position=axis==='y'?'scrollTop':'scrollLeft',size=axis==='y'?'scrollHeight':'scrollWidth',viewport=axis==='y'?'clientHeight':'clientWidth';
+  if(!delta||node[size]<=node[viewport]+1)return false;
+  const overflow=axis==='y'?getComputedStyle(node).overflowY:getComputedStyle(node).overflowX;
+  return /^(auto|scroll|overlay)$/.test(overflow)&&(delta>0?node[position]<node[size]-node[viewport]-1:node[position]>0);
+ };
+ const routeWheel=(dialog,target,axis,delta)=>{
+  if(!delta)return;
+  const position=axis==='y'?'scrollTop':'scrollLeft';
+  let node=target instanceof Element&&dialog.contains(target)?target:dialog;
+  // Let a genuinely scrollable nested control move first, then the dialog.
+  for(;node&&node!==dialog;node=node.parentElement){
+   if(axisCanScroll(node,axis,delta)){node[position]+=delta;return;}
+  }
+  dialog[position]+=delta;
+ };
+ doc.addEventListener('wheel',event=>{
+  const dialog=activeDialog();
+  if(!dialog||event.ctrlKey||!event.cancelable)return; // preserve pinch/browser zoom
+  // Route keyboard/mouse-wheel and trackpad deltas only into the open modal,
+  // even when the pointer is over the backdrop or the modal is at a boundary.
+  event.preventDefault();
+  const mode=event.deltaMode;
+  routeWheel(dialog,event.target,'y',event.deltaY*(mode===1?16:mode===2?dialog.clientHeight:1));
+  routeWheel(dialog,event.target,'x',event.deltaX*(mode===1?16:mode===2?dialog.clientWidth:1));
+ },{capture:true,passive:false});
+ // Touch can scroll the panel natively; never allow a drag on the background.
+ doc.addEventListener('touchmove',event=>{
+  const dialog=activeDialog();
+  if(dialog&&event.touches.length===1&&!dialog.contains(event.target)&&event.cancelable)event.preventDefault();
+ },{capture:true,passive:false});
+}

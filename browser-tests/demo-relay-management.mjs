@@ -69,7 +69,13 @@ try{
  await step(6);
  await health();assert.match(await page.locator('#relayHealthStats').innerText(),/Firmware: 0\.1\.1/);
  assert.match(await page.locator('#relayFirmwareStatus').textContent(),/installed and confirmed/);
- await check();assert.equal(await page.locator('#relayLocalInstall').isDisabled(),true);await close();
+ await check();
+ await page.locator('#noUpdatesDialog').waitFor();
+ assert.match(await page.locator('#noUpdatesMessage').innerText(),/0\.1\.1.*No newer approved firmware/);
+ await page.locator('#noUpdatesOK').click();
+ await page.locator('#noUpdatesDialog').waitFor({state:'hidden'});
+ assert.equal(await page.locator('#relayHealthDialog').isVisible(),true);
+ assert.equal(await page.locator('#relayLocalInstall').isDisabled(),true);await close();
  await page.locator('#demoCloudOnline').check();await step(1);
  assert.equal(await page.locator('#tanks').getByText('Last Known • Stale',{exact:true}).count(),0);
  await health();page.once('dialog',d=>d.accept());await page.locator('#relayRestart').click();await close();
