@@ -126,6 +126,8 @@ try{
  await page.locator('#cloudAlerts input[name="email"]').fill('demo@example.invalid');
  await page.locator('#cloudAlerts input[name="enablePush"]').check();
  await page.locator('#cloudAlerts').getByRole('button',{name:'Save Alert Settings'}).click();
+ await page.waitForFunction(()=>!document.getElementById('cloudDetails').open);
+ assert.match(await page.locator('#cloudSaveResult').innerText(),/Alert settings saved/);
  await page.locator('#relays').getByText('Online · Simulated Wi-Fi',{exact:true}).waitFor();
  assert.equal(await page.locator('#demoRelayWiFi').isEnabled(),true);
  assert.equal(await page.locator('#demoRelayWiFi').innerText(),'Pause Wi-Fi');
@@ -167,6 +169,7 @@ try{
  assert.doesNotMatch(await page.locator('#demoEvents').innerText(),/ · (?:ALERT|REPEAT) · Fresh Water/);
  assert.match(await page.locator('#demoEvents').innerText(),/CLOUD DELIVERY · Fresh Water.*Email \+ Notification/);
  assert.equal(await page.locator('#firmwareUpdates').isHidden(),true);
+ await page.locator('#cloudDetails > summary').click();
  await page.locator('#cloudSignOut').click();
  assert.equal(await page.locator('#dashboardScanState').isVisible(),true);
  assert.equal(await page.locator('#cloudAlerts').isHidden(),true);

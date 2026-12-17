@@ -91,6 +91,7 @@ try{
  assert.equal(await page.locator('#cloudAlerts input[name=enableEmail]').isChecked(),false);
  await page.locator('#cloudAlerts input[name=enablePush]').uncheck();
  await page.locator('#cloudAlerts').getByRole('button',{name:'Save Alert Settings'}).click();
+ await page.waitForFunction(()=>!document.getElementById('cloudDetails').open);
  await page.locator('#demoPhoneRange').uncheck();
  assert.equal(await page.locator('#dashboardScanState').isHidden(),true);
  const beforeRelayFresh=(await calls()).filter(x=>/Fresh water/i.test(x.body)).length;
@@ -98,9 +99,12 @@ try{
  assert.equal((await calls()).filter(x=>/Fresh water/i.test(x.body)).length,beforeRelayFresh);
  // Enable the cloud's push channel; a new cloud event can appear on the phone
  // in foreground demo mode. No independent phone evaluation can emit an alert.
+ await page.locator('#cloudDetails > summary').click();
  assert.equal(await page.locator('#cloudDetails > summary').innerText(),'Cloud Notifications');
  await page.locator('#cloudAlerts input[name=enablePush]').check();
  await page.locator('#cloudAlerts').getByRole('button',{name:'Save Alert Settings'}).click();
+ await page.waitForFunction(()=>!document.getElementById('cloudDetails').open);
+ assert.match(await page.locator('#cloudSaveResult').innerText(),/Phone notifications enabled/);
  await step();
  await page.waitForFunction(n=>window.notificationCalls.filter(x=>/Fresh water/i.test(x.body)).length===n+1,beforeRelayFresh);
  const relayPush=(await calls()).filter(x=>/Fresh water/i.test(x.body)).at(-1);

@@ -21,7 +21,7 @@ let demo=demoMode?new DemoHardware():null,demoTimer=null,demoHiddenAt=null,demoB
 const ble=demoMode?demo:realBle;
 const demoCloud=demoMode?new DemoCloud():null;
 let accountConfigSync=null,accountConfigurationOwner=null;
-let cloudFormAccount=null,localNotificationEnabled=false,cloudAccountBusy=false,relaySetupBusy=false;
+let cloudFormAccount=null,localNotificationEnabled=false,cloudAccountBusy=false,relaySetupBusy=false,cloudSaveBusy=false;
 const sandboxStorage=new Map();
 const $=id=>document.getElementById(id),load=(k,f)=>{try{return JSON.parse(demoMode?sandboxStorage.get(k)??'null':localStorage.getItem(k))??f;}catch{return f;}},save=(k,v)=>{const json=JSON.stringify(v);if(demoMode)sandboxStorage.set(k,json);else localStorage.setItem(k,json);};
 let tanks=load('tanks',[]).map(({capacityLiters,...t})=>({...t,alert:{...t.alert,hysteresis:DEFAULT_ALERT.hysteresis}})),readings=load('readings',{}),aliases=load('aliases',{}),sensorNames=load('sensorNames',{}),states=load('alerts',{}),devices=new Map(),latestDiag=null,scanActive=false;
@@ -359,18 +359,25 @@ function renderPhoneNotification(){
  $('notification').textContent=localNotificationEnabled?'Disable Phone Notifications':'Enable Phone Notifications';
  $('phoneNotificationStatus').textContent=localNotificationEnabled?(demoMode?'Enabled on this phone · Real phone notifications for directly monitored tanks. Relay-assigned tanks use Cloud Notifications.':'Enabled for all tanks on this phone; device permission is also required.'):'Not enabled.';
 }
-$('notification').onclick=()=>run(async()=>{
- const b=$('notification');b.disabled=true;
+// Both the tank notification control and Cloud Notifications use the same
+// phone-level permission and readiness check. This must start on the user tap.
+async function enablePhoneNotifications(){
+ let issue='';
  try{
-  if(localNotificationEnabled){localNotificationEnabled=false;phoneNotificationResult('');status('Phone notifications disabled.');}
-  else{
-   localNotificationEnabled=await realBle.notificationsPermission();
-   if(!localNotificationEnabled)status('Notifications not allowed or supported. Check site and device permissions.');
-   else if(!await realBle.notificationsReady()){localNotificationEnabled=false;status('Phone notifications are not ready. Reload the app and try again.');}
-   else{clearNotices();phoneNotificationResult('Ready. Send a test notification and swipe down from the top of your phone.');status(demoMode?'Phone notifications enabled. Relay-assigned tanks use Cloud Notifications.':'Phone notifications enabled.');}
-  }
- }catch(e){localNotificationEnabled=false;throw e;}
- finally{savePhoneNotificationPref();renderPhoneNotification();b.disabled=false;}
+  localNotificationEnabled=await realBle.notificationsPermission();
+  if(!localNotificationEnabled)issue='Notifications not allowed or supported. Check site and device permissions.';
+  else if(!await realBle.notificationsReady()){localNotificationEnabled=false;issue='Phone notifications are not ready. Reload the app and try again.';}
+ }catch(error){localNotificationEnabled=false;issue='Phone notifications could not be enabled. '+(error.message??String(error));}
+ finally{savePhoneNotificationPref();renderPhoneNotification();}
+ phoneNotificationResult(issue||'Ready. Send a test notification and swipe down from the top of your phone.');
+ return issue;
+}
+$('notification').onclick=()=>run(async()=>{
+ const b=$('notification');if(b.disabled||cloudSaveBusy)return;b.disabled=true;
+ try{
+  if(localNotificationEnabled){localNotificationEnabled=false;savePhoneNotificationPref();renderPhoneNotification();phoneNotificationResult('');status('Phone notifications disabled.');}
+  else{const issue=await enablePhoneNotifications();status(issue||(demoMode?'Phone notifications enabled. Relay-assigned tanks use Cloud Notifications.':'Phone notifications enabled.'));}
+ }finally{b.disabled=false;}
 });
 renderPhoneNotification();
 const optionalAccountPanels=[...document.querySelectorAll('#cloudAccountSettings,#tankCloudAccount')];
@@ -398,7 +405,7 @@ function clearCloudCredentials(){
  $('relayCloudPassword').value='';setPasswordVisibility($('relayShowCloudPassword'),false);
 }
 async function authenticateCloud(fields,create){
- if(!demoMode||cloudAccountBusy||relaySetupBusy)return false;
+ if(!demoMode||cloudAccountBusy||relaySetupBusy||cloudSaveBusy)return false;
  const {url,account,password}=fields;
  const old=demoCloud.active;
  cloudAccountBusy=true;renderAccountPanels();
@@ -445,7 +452,7 @@ function renderCloud(){
  $('cloudSetup').hidden=!demoMode||!relays.some(r=>demoCloud.registered(r.id));$('cloudSignIn').hidden=!!account;$('cloudSignedIn').hidden=!account;
  $('cloudStatus').textContent=!demoMode?'Optional · No cloud account connected.':!account?'Not Signed In · Registered relay cloud alerts continue independently.':account.name+' · '+account.url+(covered?' · Relay registered':' · No registered relay with assigned tanks')+(demoCloud?.online?'':' · Cloud API unavailable');
  $('cloudAlerts').hidden=!covered;$('pull').hidden=!covered;
- if(cloudFormAccount!==demoCloud?.active){cloudFormAccount=demoCloud?.active;const f=$('cloudAlerts').elements;const a=account?.alerts;f.enableEmail.checked=!!a?.enableEmail;f.email.value=a?.email??'';f.enablePush.checked=a?.enablePush??true;$('cloudEmailLabel').hidden=!f.enableEmail.checked;f.email.required=f.enableEmail.checked;}
+ if(cloudFormAccount!==demoCloud?.active){cloudSaveResult('');cloudFormAccount=demoCloud?.active;const f=$('cloudAlerts').elements;const a=account?.alerts;f.enableEmail.checked=!!a?.enableEmail;f.email.value=a?.email??'';f.enablePush.checked=a?.enablePush??true;$('cloudEmailLabel').hidden=!f.enableEmail.checked;f.email.required=f.enableEmail.checked;}
 }
 $('cloud').onsubmit=async e=>{
  e.preventDefault();const f=e.currentTarget.elements;
@@ -453,7 +460,7 @@ $('cloud').onsubmit=async e=>{
  catch(error){status(error.message??String(error));}
 };
 function signOutCloud(){
- if(!demoMode||cloudAccountBusy||relaySetupBusy||!demoCloud.signedIn)return;
+ if(!demoMode||cloudAccountBusy||relaySetupBusy||cloudSaveBusy||!demoCloud.signedIn)return;
  demoCloud.signOut();accountConfigSync=null;clearCloudCredentials();drawDemo();
  if($('relayDialog').open)updateRelayAccountControls();
  status('Signed out. Local Bluetooth monitoring continues for tanks without a relay. Registered relays continue uploading.');
@@ -468,8 +475,46 @@ function showCloudAccount(){
 $('cloudSignIn').onclick=()=>showCloudAccount();
 $('cancelCloudAccount').onclick=()=>{if(cloudAccountBusy)return;$('cloudAccountDialog').close();$('cloud').elements.password.value='';setPasswordVisibility($('cloudAccountShowPassword'),false);};
 $('cloudAccountDialog').addEventListener('cancel',e=>{e.preventDefault();$('cancelCloudAccount').click();});
-$('cloudAlerts').elements.enableEmail.onchange=e=>{$('cloudEmailLabel').hidden=!e.target.checked;$('cloudAlerts').elements.email.required=e.target.checked;};
-$('cloudAlerts').onsubmit=e=>{e.preventDefault();if(!demoMode)return;run(()=>{const f=e.currentTarget.elements;demoCloud.saveAlerts({enableEmail:f.enableEmail.checked,email:f.email.value,enablePush:f.enablePush.checked},relays);f.email.value=demoCloud.account.alerts.email;status('Demo cloud alert settings saved. Deliveries are simulated.');});};
+function cloudSaveResult(message='',warning=false){
+ const line=$('cloudSaveResult');line.textContent=message;line.hidden=!message;line.classList.toggle('warn',warning);
+}
+$('cloudAlerts').elements.enableEmail.onchange=e=>{$('cloudEmailLabel').hidden=!e.target.checked;$('cloudAlerts').elements.email.required=e.target.checked;cloudSaveResult();};
+$('cloudAlerts').elements.enablePush.onchange=()=>cloudSaveResult();
+$('cloudAlerts').elements.email.oninput=()=>cloudSaveResult();
+$('cloudAlerts').onsubmit=async e=>{
+ e.preventDefault();
+ if(!demoMode||cloudSaveBusy||cloudAccountBusy||relaySetupBusy)return;
+ const form=e.currentTarget,f=form.elements,account=demoCloud.active;
+ const settings={enableEmail:f.enableEmail.checked,email:f.email.value.trim(),enablePush:f.enablePush.checked};
+ if(settings.enableEmail&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(settings.email)){cloudSaveResult('Enter a valid alert email address.',true);f.email.focus();return;}
+ const controls=[...form.querySelectorAll('input,button')],phoneButton=$('notification'),phoneWasDisabled=phoneButton.disabled;
+ if(settings.enablePush&&phoneWasDisabled){cloudSaveResult('Wait for the phone notification operation to finish, then save again.',true);return;}
+ cloudSaveBusy=true;
+ for(const control of controls)control.disabled=true;
+ phoneButton.disabled=true;$('saveCloudAlerts').textContent='Saving…';cloudSaveResult();
+ let phoneIssue='';
+ try{
+  // Start the permission request immediately from Save, before any cloud I/O.
+  // Email-only or disabled cloud delivery never changes the direct-Bluetooth preference.
+  if(settings.enablePush)phoneIssue=await enablePhoneNotifications();
+  if(demoCloud.active!==account)throw Error('Cloud account changed. Review alert settings and try again.');
+  demoCloud.saveAlerts(settings,relays);
+  f.email.value=demoCloud.account.alerts.email;
+  const channels='Cloud Push: '+(settings.enablePush?'On':'Off')+' · Email: '+(settings.enableEmail?'On':'Off');
+  const phone=settings.enablePush?(phoneIssue?' '+phoneIssue:' Phone notifications enabled on this device.'):'';
+  // Cloud preference is account-wide; a denied device permission must not
+  // switch off the saved push setting for another phone on the same account.
+  $('cloudDetails').open=false;
+  cloudSaveResult('Alert settings saved. '+channels+'.'+phone+' Cloud delivery is simulated in Demo Mode.',!!phoneIssue);
+ }catch(error){
+  $('cloudDetails').open=true;
+  cloudSaveResult('Alert settings not saved: '+(error.message??String(error))+(settings.enablePush&&!phoneIssue?' Phone notifications are enabled on this device.':''),true);
+ }finally{
+  cloudSaveBusy=false;
+  for(const control of controls)control.disabled=false;
+  phoneButton.disabled=phoneWasDisabled;$('saveCloudAlerts').textContent='Save Alert Settings';
+ }
+};
 function pullDemoCloud(){
  if(!demoCloud?.account)return;
  const events=demoCloud.refreshEvents();

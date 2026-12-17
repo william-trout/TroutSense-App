@@ -75,3 +75,6 @@ dialog .cloud-account-panel{padding:9px;border:1px solid #d5e1e3;border-radius:7
 .cloud-account-panel>summary .account-title{white-space:nowrap;flex:none}
 .cloud-account-panel>summary small{flex:1;min-width:0;max-width:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-left:0}
 .cloud-account-panel>summary .account-signout{flex:none;margin-left:0;padding:4px 0;font-size:.78rem}
+
+#cloudSaveResult{margin:8px 0 0;font-size:.87rem;overflow-wrap:anywhere}
+#cloudSaveResult.warn{opacity:1;font-weight:600}
