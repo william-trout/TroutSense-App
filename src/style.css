@@ -37,3 +37,5 @@ body.demo-mode{background:#956641;min-height:100vh}.demo-mode header{background:
 .relay-health-row{margin:5px 0;overflow-wrap:anywhere}#relayFirmwareProgress{background:#f4f8f8;border:1px solid #d5e1e3;border-radius:8px;padding:10px;margin:8px 0}.fw-progress-heading{display:flex;justify-content:space-between;gap:8px}#relayHealthFirmware{margin:12px 0}#relayHealthSensors .diag-known-row{margin:7px 0}
 
 #relayForm [aria-invalid="true"]{border:2px solid #b42318}#relayForm [aria-invalid="true"]:focus-visible{outline:2px solid #b42318;outline-offset:1px}#relayForm .relay-field-error{display:block;color:#b42318;font-size:.88rem;font-weight:600;margin-top:4px}#relayForm .dialog-status{color:#b42318;font-weight:600}
+
+#relayForm .relay-password-toggle{display:block;margin:-7px 0 9px;min-height:36px;padding:5px 0}#relaySubmitStatus{font-size:.9rem;font-weight:600;margin:8px 0 0;overflow-wrap:anywhere;color:#124c52}#relaySubmitStatus.relay-submit-error{color:#b42318}

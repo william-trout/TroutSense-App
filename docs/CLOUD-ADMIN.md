@@ -1,7 +1,7 @@
 # TroutSense Cloud — administration and package labels
 
 Status: proposed production requirements, not implemented in the demo or deployed cloud.
-My Tanks v0.1.45 continues to use the synthetic DEMO-0010 code pool.
+My Tanks v0.1.46 continues to use the synthetic DEMO-0010 code pool.
 
 ## Shipping workflow
 
@@ -11,7 +11,7 @@ My Tanks v0.1.45 continues to use the synthetic DEMO-0010 code pool.
    a fresh, unique code on the server and commit the issued record before returning
    the printable label. Generate on demand rather than prepublishing unused codes.
 3. The label contains TroutSense Relay, the human-readable eight-character
-   ownership code (format ABCD-EFGH), a QR encoding just that code, and brief
+   ownership code (format 7K9M-2X4R), a QR encoding just that code, and brief
    instructions to enter or scan it during provisioning. Keep it inside the
    packaging or otherwise private until purchase. No MAC is required.
 4. Attach the label to the next relay package. The actual relay MAC is established
@@ -29,10 +29,14 @@ to unclaimed; transfer/recovery is a separate authenticated operation.
 
 ## Code generation and validation
 
-Use the operating system cryptographic random generator and a human-friendly
-base32 alphabet, not a truncated hexadecimal GUID. Eight random base32 symbols
-have 40 bits of entropy (approximately 1.1 trillion possibilities), versus 32
-bits for eight hexadecimal symbols. This is a convenience/entropy tradeoff;
+Use the operating system cryptographic random generator and a vowel-free,
+human-friendly alphabet: 23456789BCDFGHJKMNPQRSTVWXZ. Exclude A, E, I, O, U
+and Y to reduce the chance of accidental offensive words; also exclude visually
+ambiguous 0, 1 and L. Apply a server-side prohibited-word filter to the entire
+normalized code, including variants with digits interpreted as letters, and
+regenerate on a match. Eight uniformly random symbols from this 27-character
+alphabet have about 38 bits of entropy (282 billion possibilities before
+filtering), versus 32 bits for eight hexadecimal symbols. This is a convenience/entropy tradeoff;
 review the size and expected number of simultaneously valid unclaimed codes
 before production, and increase length if necessary. Enforce aggressive
 server-side throttling of claim attempts, abuse detection and rate limits across

@@ -139,7 +139,9 @@ registration uses one Provision button: the cloud authenticates an existing
 account or creates a new one atomically with a successful claim. As of v0.1.45,
 the demo prefills editable package code DEMO-0010, username demo-account, and
 password demo-only. Field validation errors are displayed beside their controls;
-cloud outages and other general errors stay inside Relay Setup.
+cloud outages and other general errors stay inside Relay Setup. As of v0.1.46
+both passwords have reveal/hide controls, reset to masked each time the dialog
+opens, and provisioning progress/errors also appear beside the action buttons.
 Cancel or invalid credentials leave a new relay unconfigured; only successful
 registration saves the relay. Previously claimed relays can be edited or
 reattached by the signed-in owner without reusing the ownership code. Cloud
