@@ -172,7 +172,7 @@ function acceptReading(t,r,source){
  const old=readings[t.id];if(sameBurst(old,r)||(demoMode&&old&&r.observedAt<old.observedAt))return;
  readings[t.id]={...r,source};const prior=states[t.id],x=evaluate(t,r,prior,demoMode?demo.now:Date.now(),true);states[t.id]=x.state;persist();if(!demoCatchingUp)renderTanks();
  if(demoMode){
-  if(x.event||prior?.active&&!x.state.active){const kind=x.event??'cleared',message=kind==='cleared'?t.name+': alert cleared':alertText(t,x.percent);demo.events.unshift({kind,minute:demo.step*DEMO_MINUTES_PER_STEP,text:message,source});demo.events=demo.events.slice(0,30);if(x.event){if(source==='Bluetooth (Simulated)'&&!document.hidden&&!demoCatchingUp)sendLocalAlert(message,kind);else if(!localNotificationEnabled)showAlertNotice(message,true,kind);}}
+  if(x.event||prior?.active&&!x.state.active){const kind=x.event??'cleared',message=kind==='cleared'?t.name+': alert cleared':alertText(t,x.percent);demo.events.unshift({kind,minute:demo.step*DEMO_MINUTES_PER_STEP,text:message,source});demo.events=demo.events.slice(0,30);if(x.event&&!document.hidden&&!demoCatchingUp)sendLocalAlert(message,kind);}
   return;
  }
  if(x.event)sendLocalAlert(alertText(t,x.percent),x.event);
@@ -185,11 +185,17 @@ function bluetoothUI(){const c=ble.capabilities();$('scan').disabled=$('resumeSc
 bluetoothUI();
 async function copyFlag(){ $('monitorSetup').open=true;$('browserHelp').open=true;try{await navigator.clipboard.writeText(flagAddress);status('Browser settings address copied. Paste into the browser address bar, enable the flag, and relaunch.');}catch{const range=document.createRange();range.selectNodeContents($('flagAddress'));const sel=window.getSelection();sel.removeAllRanges();sel.addRange(range);status('Copy the selected address and paste it into your browser address bar.');}}
 $('addBluetooth').onclick=()=>run(copyFlag);$('copyFlags').onclick=()=>run(copyFlag);
-function wantsMonitoring(){return monitoringWanted??(tanks.length>0||relays.length>0);}
+// Full authenticated relay coverage removes the need for automatic Bluetooth monitoring.
+// A temporary relay/cloud outage does not require the phone to restart Bluetooth.
+function relayCoversAllTanks(){return demoMode&&tanks.length>0&&tanks.every(t=>relays.some(r=>r.provisioned&&r.network===DEMO_NETWORK&&demoCloud.owned(r.id)&&r.tankIds.includes(t.id)&&DEMO_SENSORS.some(s=>s.mac===tankMacs[t.id])));}
+function wantsMonitoring(){return !relayCoversAllTanks()&&(monitoringWanted??(tanks.length>0||relays.length>0));}
 function canMonitor(){return !document.hidden&&!diagBusy&&!fwBusy&&!$('diagDialog').open&&!$('fwDialog').open&&(ble.native||ble.capabilities().direct);}
 function renderScanStatus(){
+ const relayCovered=relayCoversAllTanks();
+ $('dashboardScanState').hidden=relayCovered;$('directMonitoringNotice').hidden=relayCovered;
  const active=ble.isScanning(),s=scanStatus({active,starting:scanStarting,startedAt:scanStartedAt,rawCount:rawSeen.size,qualifiedCount:qualifiedSeen.size});
- if(scanError&&!active&&!scanStarting){s.title='Enable Bluetooth Monitoring';s.detail=scanError;}
+ if(!active&&!scanStarting&&relayCovered){s.title='Bluetooth Discovery Not Active';s.detail='Optional for nearby device setup, diagnostics, or local readings.';}
+ else if(scanError&&!active&&!scanStarting){s.title='Enable Bluetooth Monitoring';s.detail=scanError;}
  if($('scanResultTitle').textContent!==s.title)$('scanResultTitle').textContent=s.title;
  if($('scanResultDetail').textContent!==s.detail)$('scanResultDetail').textContent=s.detail;
  const age=lastTelemetryAt?Math.floor((Date.now()-lastTelemetryAt)/1000):null;
@@ -198,7 +204,13 @@ function renderScanStatus(){
   $('dashboardScanState').textContent=demoBrowserInterrupted?'Bluetooth Simulation Paused · Browser Inactive':demo.phonePaused?'Bluetooth Simulation Paused':!active?'Bluetooth Simulation Active · Bluetooth Scan Stopped':!demo.phoneInRange?'Bluetooth Simulation Active · Phone Out of Range':'Bluetooth Simulation Active';
   $('dashboardScanState').classList.toggle('warn',demoBrowserInterrupted||demo.phonePaused||!active||!demo.phoneInRange);
   $('demoPause').textContent=demoBrowserInterrupted||demo.phonePaused||!active?'Restart Bluetooth Readings':'Pause';
-  $('browserReadingHelp').hidden=!demoBrowserInterrupted;$('resumeScan').hidden=true;
+  $('browserReadingHelp').hidden=relayCovered||!demoBrowserInterrupted;$('resumeScan').hidden=true;
+  // Keep Next Reading on the dashboard, but move optional Bluetooth controls
+  // into Demo Settings when remote monitoring covers every tank.
+  $('demoOptionalBluetooth').hidden=!relayCovered;
+  const target=$(relayCovered?'demoOptionalBluetoothAction':'demoDashboardBluetoothAction');
+  if($('demoPause').parentElement!==target)target.append($('demoPause'));
+  $('demoOptionalBluetoothStatus').textContent=$('dashboardScanState').textContent+' · Optional';
   $('scanState').textContent='● Virtual Device Discovery Active';
   return;
  }
@@ -261,7 +273,7 @@ function renderPhoneNotification(){
  if(localNotificationEnabled){clearNotices();if(demoMode)$('demoAlertHistory').open=false;}
  $('demoEvents').setAttribute('aria-live',localNotificationEnabled?'off':'polite');
  $('notification').textContent=localNotificationEnabled?'Disable Phone Notifications':'Enable Phone Notifications';
- $('phoneNotificationStatus').textContent=localNotificationEnabled?(demoMode?'Enabled for all tanks · Real phone notifications for simulated Bluetooth alerts.':'Enabled for all tanks on this phone; device permission is also required.'):'Not enabled.';
+ $('phoneNotificationStatus').textContent=localNotificationEnabled?(demoMode?'Enabled for all tanks · Real phone notifications for current Bluetooth and relay/cloud alerts.':'Enabled for all tanks on this phone; device permission is also required.'):'Not enabled.';
 }
 $('notification').onclick=()=>run(async()=>{
  const b=$('notification');b.disabled=true;
@@ -271,7 +283,7 @@ $('notification').onclick=()=>run(async()=>{
    localNotificationEnabled=await realBle.notificationsPermission();
    if(!localNotificationEnabled)status('Notifications not allowed or supported. Check site and device permissions.');
    else if(!await realBle.notificationsReady()){localNotificationEnabled=false;status('Phone notifications are not ready. Reload the app and try again.');}
-   else{clearNotices();phoneNotificationResult('Ready. Send a test notification and swipe down from the top of your phone.');status(demoMode?'Real phone notifications enabled for simulated Bluetooth alerts.':'Phone notifications enabled.');}
+   else{clearNotices();phoneNotificationResult('Ready. Send a test notification and swipe down from the top of your phone.');status(demoMode?'Real phone notifications enabled for current Bluetooth and relay/cloud alerts.':'Phone notifications enabled.');}
   }
  }catch(e){localNotificationEnabled=false;throw e;}
  finally{savePhoneNotificationPref();renderPhoneNotification();b.disabled=false;}

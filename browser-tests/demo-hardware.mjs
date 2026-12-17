@@ -28,7 +28,7 @@ try{
  await page.locator('#demoToggle').click();await page.waitForURL(u=>u.searchParams.get('demo')==='1');
  await page.locator('#demoPause').click();
  assert.equal(await page.locator('#demoPause').innerText(),'Restart Bluetooth Readings');
- assert.equal(await page.locator('#dashboardScanState').innerText(),'Bluetooth Simulation Paused');
+ assert.equal(await page.locator('#dashboardScanState').textContent(),'Bluetooth Simulation Paused');
  await page.getByText('4 Qualified Devices Found',{exact:true}).waitFor();
  assert.equal(await page.locator('#tanks article').count(),0);
  assert.equal(await page.locator('#demoRelayWiFi').isDisabled(),true);
@@ -126,6 +126,7 @@ try{
  assert.match(await page.locator('#demoEvents').innerText(),/CLOUD DELIVERY · Fresh Water.*Email \+ Notification/);
  assert.equal(await page.locator('#firmwareUpdates').isHidden(),true);
  await page.locator('#cloudSignOut').click();
+ assert.equal(await page.locator('#dashboardScanState').isVisible(),true);
  assert.equal(await page.locator('#cloudAlerts').isHidden(),true);
  const signedOutReadings=await page.locator('#tanks .last-reading').allTextContents();
  await page.locator('#demoStep').click();
@@ -134,6 +135,7 @@ try{
  await page.locator('#cloud input[name="password"]').fill('fake-password');
  await page.locator('#cloud').getByRole('button',{name:'Sign In'}).click();
  await page.locator('#cloudAlerts').waitFor();
+ assert.equal(await page.locator('#dashboardScanState').isHidden(),true);
  assert.equal(await page.locator('#cloudAlerts input[name="enableEmail"]').isChecked(),true);
  assert.notDeepEqual(await page.locator('#tanks .last-reading').allTextContents(),signedOutReadings);
  
@@ -182,10 +184,24 @@ try{
  assert.equal(await page.locator('#demoSampleRelay').isHidden(),true);
  assert.equal(await page.locator('#demoRelayWiFi').isVisible(),true);
  assert.equal(await page.locator('#demoStep').isVisible(),true);
- assert.equal(await page.locator('#demoPause').isVisible(),true);
+ assert.equal(await page.locator('#demoPause').isHidden(),true);
+ assert.equal(await page.locator('#dashboardScanState').isHidden(),true);
+ assert.equal(await page.locator('#directMonitoringNotice').isHidden(),true);
  assert.equal(await page.locator('#tanks article').count(),3);
  await page.getByText('Demo Settings',{exact:true}).and(page.locator('summary')).click();
  assert.match(await page.locator('#demoRelayStatus').innerText(),/Monitoring 3 of 3 tanks/);
+ // Uncovered tanks still require phone Bluetooth; restore full coverage.
+ await page.locator('#relays').getByRole('button',{name:'Setup'}).click();
+ await page.locator('#relayTankChoices input').last().uncheck();
+ await page.locator('#saveRelay').click();
+ await page.locator('#relayDialog').waitFor({state:'hidden'});
+ assert.equal(await page.locator('#dashboardScanState').isVisible(),true);
+ assert.equal(await page.locator('#demoDashboardBluetoothAction #demoPause').isVisible(),true);
+ await page.locator('#relays').getByRole('button',{name:'Setup'}).click();
+ await page.locator('#relayTankChoices input').last().check();
+ await page.locator('#saveRelay').click();
+ await page.locator('#relayDialog').waitFor({state:'hidden'});
+ assert.equal(await page.locator('#dashboardScanState').isHidden(),true);
  assert.equal(await page.locator('#demoRelayWiFi').innerText(),'Pause Wi-Fi');
  await page.locator('#demoPhoneRange').uncheck();
  for(let i=0;i<6;i++)await page.locator('#demoStep').click();
@@ -230,7 +246,7 @@ try{
  const getMinute=async()=>Number((await page.locator('#demoClock').innerText()).match(/\+(\d+) min/)[1]);
  const waitForStep=async n=>page.waitForFunction(n=>Number(document.getElementById('demoClock').textContent.match(/\+(\d+) min/)[1])>n,n,{timeout:8000});
  // Phone is paused but Wi-Fi is active: relay must continue to supply readings.
- assert.equal(await page.locator('#dashboardScanState').innerText(),'Bluetooth Simulation Paused');
+ assert.equal(await page.locator('#dashboardScanState').textContent(),'Bluetooth Simulation Paused');
  const relayMinute=await getMinute();
  await waitForStep(relayMinute);
  assert.equal(await page.locator('#tanks').getByText('Gateway/cloud (Simulated)',{exact:false}).count(),3);
@@ -241,12 +257,14 @@ try{
  assert.equal(await getMinute(),pausedMinute);
  await page.locator('#demoStep').click();
  assert.equal(await getMinute(),pausedMinute+10);
- assert.equal(await page.locator('#dashboardScanState').innerText(),'Bluetooth Simulation Paused');
+ assert.equal(await page.locator('#dashboardScanState').textContent(),'Bluetooth Simulation Paused');
  assert.equal(await page.locator('#tanks').getByText('Bluetooth (Simulated)',{exact:false}).count(),3);
- // Start Bluetooth while Wi-Fi is paused. Manual Next Reading must not pause it.
+ // Start optional Bluetooth from Demo Settings while Wi-Fi is paused.
+ assert.equal(await page.locator('#demoPause').isHidden(),true);
+ await page.getByText('Demo Settings',{exact:true}).and(page.locator('summary')).click();
  await page.locator('#demoPause').click();
  assert.equal(await page.locator('#demoPause').innerText(),'Pause');
- assert.equal(await page.locator('#dashboardScanState').innerText(),'Bluetooth Simulation Active');
+ assert.equal(await page.locator('#dashboardScanState').textContent(),'Bluetooth Simulation Active');
  const beforeNext=await getMinute();
  await page.locator('#demoStep').click();
  assert.equal(await getMinute(),beforeNext+10);
@@ -255,8 +273,7 @@ try{
  await waitForStep(beforeNext+10);
  assert.equal(await page.locator('#tanks').getByText('Bluetooth (Simulated)',{exact:false}).count(),3);
  await page.locator('#demoPause').click();
- assert.equal(await page.locator('#dashboardScanState').innerText(),'Bluetooth Simulation Paused');
- await page.getByText('Demo Settings',{exact:true}).and(page.locator('summary')).click();
+ assert.equal(await page.locator('#dashboardScanState').textContent(),'Bluetooth Simulation Paused');
  // A mobile browser can suspend timers after the visibility event. Replay from elapsed
  // wall time on return, but do not silently restart the virtual Bluetooth scan.
  await page.reload();
@@ -276,7 +293,7 @@ try{
  const beforeBackgroundReadings=await page.locator('#tanks .last-reading').allTextContents();
  await switchAway(25);
  assert.equal(await getMinute(),beforeBackground+50);
- assert.equal(await page.locator('#dashboardScanState').innerText(),'Bluetooth Simulation Paused · Browser Inactive');
+ assert.equal(await page.locator('#dashboardScanState').textContent(),'Bluetooth Simulation Paused · Browser Inactive');
  assert.equal(await page.locator('#demoPause').innerText(),'Restart Bluetooth Readings');
  assert.equal(await page.locator('#browserReadingHelp').isVisible(),true);
  assert.deepEqual(await page.locator('#tanks .last-reading').allTextContents(),beforeBackgroundReadings);
@@ -284,7 +301,7 @@ try{
  await page.locator('#demoStep').click();
  assert.deepEqual(await page.locator('#tanks .last-reading').allTextContents(),beforeBackgroundReadings);
  await page.locator('#demoPause').click();
- assert.equal(await page.locator('#dashboardScanState').innerText(),'Bluetooth Simulation Active');
+ assert.equal(await page.locator('#dashboardScanState').textContent(),'Bluetooth Simulation Active');
  assert.equal(await page.locator('#tanks').getByText('Last Known • Stale',{exact:true}).count(),0);
  await provisionSample();
  const beforeRelayBackground=await getMinute();
@@ -293,6 +310,9 @@ try{
  assert.equal(await page.locator('#tanks').getByText('Gateway/cloud (Simulated)',{exact:false}).count(),3);
  assert.equal(await page.locator('#tanks').getByText('Last Known • Stale',{exact:true}).count(),0);
  assert.equal(await page.locator('#demoPause').innerText(),'Restart Bluetooth Readings');
+ assert.equal(await page.locator('#dashboardScanState').isHidden(),true);
+ assert.equal(await page.locator('#browserReadingHelp').isHidden(),true);
+ assert.equal(await page.locator('#demoDashboardBluetoothAction #demoPause').count(),0);
  assert.equal(await page.locator('#demoRelayWiFi').innerText(),'Pause Wi-Fi');
  // Explicit Wi-Fi loss while the browser is interrupted also ages all readings.
  await page.locator('#demoRelayWiFi').click();

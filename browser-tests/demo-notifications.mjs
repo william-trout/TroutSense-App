@@ -74,7 +74,7 @@ try{
  await page.locator('#demoAlertHistory > summary').click();
  assert.match(await page.locator('#demoEvents').innerText(),/\+130 min · REPEAT · Fresh water/i);
  assert.equal(await page.locator('#alertNotices').isVisible(),true);
- // Even when opt-in is enabled, simulated cloud readings do not send real messages.
+ // Foreground relay/cloud readings use the same real device-notification path.
  await openAlerts(gray);await toggle.click();
  await page.waitForFunction(()=>document.getElementById('notification').textContent==='Disable Phone Notifications');
  await closeAlerts();
@@ -86,22 +86,42 @@ try{
  await page.locator('#relayForm').getByRole('button',{name:'Create Account & Provision'}).click();
  await page.locator('#relayDialog').waitFor({state:'hidden'});
  await page.locator('#demoPhoneRange').uncheck();
- for(let i=0;i<8;i++)await step();
- assert.equal((await calls()).length,total);
+ assert.equal(await page.locator('#dashboardScanState').isHidden(),true);
+ const beforeRelayFresh=(await calls()).filter(x=>/Fresh water/i.test(x.body)).length;
+ for(let i=0;i<5;i++)await step();
+ assert.equal((await calls()).filter(x=>/Fresh water/i.test(x.body)).length,beforeRelayFresh);
+ await step();
+ await page.waitForFunction(n=>window.notificationCalls.filter(x=>/Fresh water/i.test(x.body)).length===n+1,beforeRelayFresh);
+ assert.equal(await page.locator('#tanks').getByText('Gateway/cloud (Simulated)',{exact:false}).count(),3);
+ await step();await step();
+ assert.equal((await calls()).filter(x=>/Fresh water/i.test(x.body)).length,beforeRelayFresh+1);
  assert.equal(await page.locator('#alertNotices').isHidden(),true);
+ // A suspended browser catches up its data without sending a burst of historical phone alerts.
+ const beforeCatchup=(await calls()).length;
+ await page.evaluate(()=>{
+  const originalNow=Date.now;let hidden=true;
+  Object.defineProperty(document,'hidden',{configurable:true,get:()=>hidden});
+  try{document.dispatchEvent(new Event('visibilitychange'));Date.now=()=>originalNow()+40000;hidden=false;document.dispatchEvent(new Event('visibilitychange'));}
+  finally{Date.now=originalNow;delete document.hidden;}
+ });
+ assert.equal((await calls()).length,beforeCatchup);
+ assert.equal(await page.locator('#browserReadingHelp').isHidden(),true);
+ assert.equal(await page.locator('#dashboardScanState').isHidden(),true);
+ const afterRelayTotal=(await calls()).length;
  // Existing explicit sample notification works even after turning automatic alerts off.
  await openAlerts(fresh);await toggle.click();await closeAlerts();
  await page.locator('#demoNotify').click();
- await page.waitForFunction(n=>window.notificationCalls.length===n+1,total);
+ await page.waitForFunction(n=>window.notificationCalls.length===n+1,afterRelayTotal);
  assert.match((await calls()).at(-1).body,/demonstration/i);
  await openAlerts(fresh);await page.locator('#testPhoneNotification').click();
- await page.waitForFunction(n=>window.notificationCalls.length===n+2,total);
+ await page.waitForFunction(n=>window.notificationCalls.length===n+2,afterRelayTotal);
  assert.match(await page.locator('#phoneNotificationResult').textContent(),/swipe down/i);
  // A delivery failure must never create a duplicate browser message.
  await toggle.click();await page.waitForFunction(()=>document.getElementById('notification').textContent==='Disable Phone Notifications');
  await closeAlerts();
  await page.locator('#demoPhoneRange').check();
  await page.locator('#demoRelayWiFi').click();
+ await page.locator('#demoPause').click();
  await page.evaluate(()=>{window.denyDemoPermission=true;});
  for(let i=0;i<8;i++)await step();
  assert.equal(await page.locator('#alertNotices').isHidden(),true);
@@ -116,5 +136,5 @@ try{
  await toggle.click();assert.equal(await toggle.innerText(),'Enable Phone Notifications');
  assert.equal(await page.evaluate(()=>localStorage.getItem('mytanks.demo.phoneNotifications')),'false');
  assert.deepEqual(errors,[]);
- console.log('Demo notification browser regression passed: permission denial, explicit opt-in, cooldown, opt-out, no real cloud push, sample, no duplicate in-page alert, reset and direct-page service worker.');
+ console.log('Demo notification browser regression passed: permission denial, explicit opt-in, cooldown, opt-out, foreground relay notifications, no background replay, sample, no duplicate in-page alert, reset and direct-page service worker.');
 }finally{await browser?.close();server.kill();}

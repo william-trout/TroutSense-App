@@ -141,3 +141,24 @@ registration saves the relay. Previously claimed relays can be edited or
 reattached by the signed-in owner without reusing the ownership code. Cloud
 notification settings remain separate and optional. Live mode still cannot
 perform physical relay/cloud provisioning until the real transports exist.
+
+## Foreground relay alerts and optional Bluetooth (v0.1.42)
+
+A new reading retrieved from the cloud is processed by the same local alert
+evaluator and phone-notification path as a direct Bluetooth reading while the
+app is active. Both paths share per-tank alert cooldown and measurement
+identity deduplication; the same observation cannot generate two phone
+notifications. The demo does not send actual cloud push messages, and returning
+from a suspended browser replays alert history without issuing a burst of old
+phone notifications. Phone alerts from subsequent fresh readings work normally.
+Production unattended delivery still requires the real cloud notification service.
+
+Once every tank is assigned to a Wi-Fi-configured relay registered to the
+signed-in account, My Tanks hides the Bluetooth monitoring prompt and does not
+automatically restart scanning. A transient loss of relay Wi-Fi or cloud access
+does not re-enable that prompt; the relay's status and stale readings report the
+failure. Optional Bluetooth discovery/diagnostics remain available for manual
+local fallback. Demo Settings exposes the optional Bluetooth simulation controls
+while Next Reading stays on the dashboard. Partial coverage, removing a relay,
+or signing out restores the Bluetooth monitoring controls because the phone
+cannot rely exclusively on authenticated cloud data.
