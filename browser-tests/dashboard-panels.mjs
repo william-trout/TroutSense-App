@@ -13,6 +13,7 @@ try{
  const panelState=()=>page.evaluate(ids=>ids.map(id=>document.getElementById(id).open),ids);
  const assertPanels=async(...expected)=>assert.deepEqual(await panelState(),expected);
  const toggle=id=>page.locator('#'+id+' > summary').click();
+ const account=page.locator('#cloudAccountSettings'),accountState=account.locator('[data-account-summary]');
  const tank={id:'test-tank',name:'Test Tank',fullMm:30,emptyMm:330,alert:{enabled:false,direction:'over',threshold:80,confirm:3,repeatMinutes:60,hysteresis:2}};
  const relay={id:'112233445566',name:'Test Relay',tankIds:[tank.id]};
  await page.goto(base);
@@ -25,7 +26,22 @@ try{
   },{tank,relay,hasTank,hasRelay});
   await page.reload();
   await assertPanels(hasTank,hasRelay,!hasTank||!hasRelay);
+  assert.equal(await accountState.innerText(),(hasRelay?'Required':'Optional')+' · Not Signed In');
+  assert.match(await account.locator('[data-account-help]').textContent(),hasRelay?/^Required for relay Cloud Notifications/:/^Optional/);
  }
+ // Account heading uses exactly the same native disclosure styling as the dashboard.
+ for(const viewportWidth of [320,384,768]){
+  await page.setViewportSize({width:viewportWidth,height:832});
+  const styles=await page.evaluate(()=>{
+   document.getElementById('myTanksPanel').open=false;document.getElementById('cloudAccountSettings').open=false;
+   const read=id=>{const e=document.querySelector('#'+id+' > summary'),s=getComputedStyle(e),m=getComputedStyle(e,'::marker');return [s.display,s.fontSize,s.fontWeight,s.paddingLeft,s.paddingTop,s.listStyleType,m.fontSize];};
+   return [read('myTanksPanel'),read('cloudAccountSettings')];
+  });
+  assert.deepEqual(styles[0],styles[1]);
+  assert.equal(await account.locator('summary').evaluate(e=>e.scrollWidth<=e.clientWidth),true);
+  assert.equal(await accountState.evaluate(e=>getComputedStyle(e).whiteSpace), 'normal');
+ }
+ await page.setViewportSize({width:384,height:832});
  // Demo has separate state. Discovery alone must not count as a defined device.
  await page.goto(base+'?demo=1');
  await page.getByText('4 Qualified Devices Found',{exact:true}).waitFor();
@@ -42,6 +58,17 @@ try{
  await page.locator('#provisionRelay').click();
  await page.locator('#relayDialog').waitFor({state:'hidden'});
  await assertPanels(true,true,false);
+ assert.match(await accountState.innerText(),/demo-account/);
+ await account.getByRole('button',{name:'Sign Out',exact:true}).click();
+ assert.equal(await accountState.innerText(),'Required · Not Signed In');
+ assert.match(await account.locator('[data-account-help]').textContent(),/^Required.*Cloud Notifications/);
+ assert.equal(await account.evaluate(e=>e.open),false);
+ await toggle('cloudAccountSettings');
+ await account.locator('[data-account-name]').fill('demo-account');
+ await account.locator('[data-account-password]').fill('demo-only');
+ await account.getByRole('button',{name:'Sign In',exact:true}).click();
+ await page.waitForFunction(()=>!document.getElementById('cloudAccountSettings').open);
+ assert.match(await accountState.innerText(),/demo-account/);
  await toggle('nearbyDevicesPanel');
  await page.locator('#demoStep').click();
  await assertPanels(true,true,true);
@@ -55,6 +82,8 @@ try{
  page.once('dialog',d=>d.accept());await page.locator('#removeRelay').click();
  await page.locator('#relayDialog').waitFor({state:'hidden'});
  await assertPanels(true,false,true);
+ await account.getByRole('button',{name:'Sign Out',exact:true}).click();
+ assert.equal(await accountState.innerText(),'Optional · Not Signed In');
  // Removing all tank definitions restores the initial panel defaults.
  for(let i=0;i<3;i++){
   await page.locator('#tanks article').first().getByRole('button',{name:'Setup',exact:true}).click();
@@ -63,5 +92,5 @@ try{
  }
  await assertPanels(false,false,true);
  assert.deepEqual(errors,[]);
- console.log('Dashboard disclosure regression passed: startup matrix, independent manual panels, discovery/reading redraws, add and remove transitions.');
+ console.log('Dashboard disclosure regression passed: startup matrix, consistent account heading, required relay account, sign-out/in, independent manual panels, discovery/reading redraws, add and remove transitions.');
 }finally{await browser?.close();server.kill();}

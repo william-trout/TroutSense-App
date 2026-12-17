@@ -68,13 +68,20 @@ dialog .cloud-account-panel{padding:9px;border:1px solid #d5e1e3;border-radius:7
 .account-error:empty{display:none}
 
 /* One compact account header, including the sign-out action on narrow phones. */
-.cloud-account-panel>summary{display:flex;align-items:center;gap:6px;list-style:none;min-width:0}
-.cloud-account-panel>summary::-webkit-details-marker{display:none}
-.cloud-account-panel>summary::before{content:"▸";flex:none;font-size:1.05rem}
-.cloud-account-panel[open]>summary::before{transform:rotate(90deg)}
+.cloud-account-panel:not(.dashboard-panel)>summary{display:flex;align-items:center;gap:6px;list-style:none;min-width:0}
+.cloud-account-panel:not(.dashboard-panel)>summary::-webkit-details-marker{display:none}
+.cloud-account-panel:not(.dashboard-panel)>summary::before{content:"▸";flex:none;font-size:1.05rem}
+.cloud-account-panel:not(.dashboard-panel)[open]>summary::before{transform:rotate(90deg)}
 .cloud-account-panel>summary .account-title{white-space:nowrap;flex:none}
 .cloud-account-panel>summary small{flex:1;min-width:0;max-width:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-left:0}
 .cloud-account-panel>summary .account-signout{flex:none;margin-left:0;padding:4px 0;font-size:.78rem}
 
 #cloudSaveResult{margin:8px 0 0;font-size:.87rem;overflow-wrap:anywhere}
 #cloudSaveResult.warn{opacity:1;font-weight:600}
+
+/* The main account heading uses the same native disclosure marker, font and
+   insets as My Tanks, My Relays and Nearby Devices. Dialogs stay compact. */
+#cloudAccountSettings .account-summary-row{display:inline-flex;align-items:center;gap:6px;width:calc(100% - 1.25em);vertical-align:middle;min-width:0}
+#cloudAccountSettings .account-summary-row small{line-height:1.3}
+#cloudAccountSettings .account-summary-row .account-signout{min-height:28px}
+#cloudAccountSettings[data-identity=""] .account-summary-row small{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:normal}
