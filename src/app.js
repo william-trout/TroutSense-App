@@ -372,12 +372,35 @@ async function enablePhoneNotifications(){
  phoneNotificationResult(issue||'Ready. Send a test notification and swipe down from the top of your phone.');
  return issue;
 }
+function disablePhoneNotifications(){
+ localNotificationEnabled=false;savePhoneNotificationPref();renderPhoneNotification();phoneNotificationResult('');
+}
 $('notification').onclick=()=>run(async()=>{
- const b=$('notification');if(b.disabled||cloudSaveBusy)return;b.disabled=true;
+ const b=$('notification');if(b.disabled||cloudSaveBusy||cloudAccountBusy||relaySetupBusy)return;
+ const enabled=!localNotificationEnabled,account=demoCloud?.active;
+ b.disabled=true;cloudSaveBusy=true;
  try{
-  if(localNotificationEnabled){localNotificationEnabled=false;savePhoneNotificationPref();renderPhoneNotification();phoneNotificationResult('');status('Phone notifications disabled.');}
-  else{const issue=await enablePhoneNotifications();status(issue||(demoMode?'Phone notifications enabled. Relay-assigned tanks use Cloud Notifications.':'Phone notifications enabled.'));}
- }finally{b.disabled=false;}
+  if(enabled){const issue=await enablePhoneNotifications();if(issue){status(issue);return;}}
+  else disablePhoneNotifications();
+  const message='Phone notifications '+(enabled?'enabled':'disabled')+'.';
+  if(demoMode&&demoCloud.covered(relays)){
+   try{
+    if(demoCloud.active!==account)throw Error('Cloud account changed. Sign in to the relay account and review alert settings.');
+    // Use persisted email settings, not an unfinished draft in the cloud form.
+    const settings={...demoCloud.account.alerts,enablePush:enabled};
+    demoCloud.saveAlerts(settings,relays);
+    $('cloudAlerts').elements.enablePush.checked=demoCloud.account.alerts.enablePush;
+    const saved='Cloud Push: '+(enabled?'On':'Off')+' · Email: '+(settings.enableEmail?'On':'Off');
+    cloudSaveResult('Alert settings saved. '+saved+'. '+message+' Cloud delivery is simulated in Demo Mode.');
+    status(message+' Cloud push notifications '+(enabled?'enabled':'disabled')+'.');
+   }catch(error){
+    const warning=message+' Cloud push setting not saved: '+(error.message??String(error))+'. Retry in Cloud Notifications.';
+    cloudSaveResult(warning,true);status(warning);
+   }
+  }else if(demoMode&&relays.some(r=>r.provisioned&&r.tankIds.length&&demoCloud.registered(r.id))){
+   status(message+' Sign in to the relay cloud account to change its push settings.');
+  }else status(message);
+ }finally{cloudSaveBusy=false;b.disabled=false;}
 });
 renderPhoneNotification();
 const optionalAccountPanels=[...document.querySelectorAll('#cloudAccountSettings,#tankCloudAccount')];
@@ -488,20 +511,21 @@ $('cloudAlerts').onsubmit=async e=>{
  const settings={enableEmail:f.enableEmail.checked,email:f.email.value.trim(),enablePush:f.enablePush.checked};
  if(settings.enableEmail&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(settings.email)){cloudSaveResult('Enter a valid alert email address.',true);f.email.focus();return;}
  const controls=[...form.querySelectorAll('input,button')],phoneButton=$('notification'),phoneWasDisabled=phoneButton.disabled;
- if(settings.enablePush&&phoneWasDisabled){cloudSaveResult('Wait for the phone notification operation to finish, then save again.',true);return;}
+ if(phoneWasDisabled){cloudSaveResult('Wait for the phone notification operation to finish, then save again.',true);return;}
  cloudSaveBusy=true;
  for(const control of controls)control.disabled=true;
  phoneButton.disabled=true;$('saveCloudAlerts').textContent='Saving…';cloudSaveResult();
  let phoneIssue='';
  try{
   // Start the permission request immediately from Save, before any cloud I/O.
-  // Email-only or disabled cloud delivery never changes the direct-Bluetooth preference.
+  // A saved push opt-out also disables app-level phone alerts on this device.
   if(settings.enablePush)phoneIssue=await enablePhoneNotifications();
   if(demoCloud.active!==account)throw Error('Cloud account changed. Review alert settings and try again.');
   demoCloud.saveAlerts(settings,relays);
+  if(!settings.enablePush)disablePhoneNotifications();
   f.email.value=demoCloud.account.alerts.email;
   const channels='Cloud Push: '+(settings.enablePush?'On':'Off')+' · Email: '+(settings.enableEmail?'On':'Off');
-  const phone=settings.enablePush?(phoneIssue?' '+phoneIssue:' Phone notifications enabled on this device.'):'';
+  const phone=settings.enablePush?(phoneIssue?' '+phoneIssue:' Phone notifications enabled on this device.'):' Phone notifications disabled on this device.';
   // Cloud preference is account-wide; a denied device permission must not
   // switch off the saved push setting for another phone on the same account.
   $('cloudDetails').open=false;

@@ -34,10 +34,10 @@ try{
  assert.equal(await requests(),1);
  assert.equal(await phonePref(),'true');
  assert.match(await result.innerText(),/Alert settings saved.*Cloud Push: On · Email: Off.*Phone notifications enabled/);
- // Email-only save requires no phone permission prompt and preserves the independent phone setting.
+ // Email-only save requires no phone permission prompt and turns off app-level phone delivery.
  await open();assert.equal(await push.isChecked(),true);
  await push.uncheck();await email.check();await address.fill('demo@example.invalid');
- await save();await closed();assert.equal(await requests(),1);assert.equal(await phonePref(),'true');
+ await save();await closed();assert.equal(await requests(),1);assert.equal(await phonePref(),'false');
  assert.match(await result.innerText(),/Alert settings saved.*Cloud Push: Off · Email: On/);
  await open();assert.equal(await push.isChecked(),false);assert.equal(await email.isChecked(),true);assert.equal(await address.inputValue(),'demo@example.invalid');
  // A denied permission must not falsely claim device readiness or disable account push.
@@ -56,6 +56,48 @@ try{
  assert.equal(await requests(),2);
  await page.locator('#demoCloudOnline').check();
  await save();await closed();assert.match(await result.innerText(),/Alert settings saved.*Cloud Push: Off · Email: On/);
+ // Both controls operate on the same saved push setting; email is independent.
+ const toggle=page.locator('#notification');
+ const alerts=page.locator('#alertsDialog');
+ const openAlerts=()=>page.locator('#tanks article').first().getByRole('button',{name:'Alerts',exact:true}).click();
+ const closeAlerts=()=>page.locator('#cancelAlerts').click();
+ const waitToggle=()=>page.waitForFunction(()=>!document.getElementById('notification').disabled);
+ const verifySaved=async enabled=>{
+  await open();assert.equal(await push.isChecked(),enabled);
+  assert.equal(await email.isChecked(),true);assert.equal(await address.inputValue(),'demo@example.invalid');
+ };
+ const signBackIn=async()=>{
+  const acct=page.locator('#cloudAccountSettings');
+  await acct.getByRole('button',{name:'Sign Out',exact:true}).click();
+  await acct.locator('summary').click();
+  await acct.locator('[data-account-name]').fill('demo-account');
+  await acct.locator('[data-account-password]').fill('demo-only');
+  await acct.getByRole('button',{name:'Sign In',exact:true}).click();
+  await page.waitForFunction(()=>!document.getElementById('cloudAccountSettings').open);
+ };
+ await page.evaluate(()=>{window.denyPermission=false;});
+ await openAlerts();assert.equal(await toggle.innerText(),'Enable Phone Notifications');
+ await toggle.click();await waitToggle();assert.equal(await toggle.innerText(),'Disable Phone Notifications');
+ assert.equal(await requests(),3);assert.equal(await phonePref(),'true');
+ assert.match(await alerts.locator('.dialog-status').innerText(),/Cloud push notifications enabled/);
+ await closeAlerts();
+ await verifySaved(true);await open();
+ // Sign out and restore the session to prove API persistence, not just a checked box.
+ await signBackIn();await verifySaved(true);await open();
+ await openAlerts();await toggle.click();await waitToggle();
+ assert.equal(await phonePref(),'false');assert.equal(await requests(),3);
+ assert.match(await alerts.locator('.dialog-status').innerText(),/Cloud push notifications disabled/);
+ await closeAlerts();await verifySaved(false);await open();
+ await signBackIn();await verifySaved(false);await open();
+ // A failed cloud update must report the mismatch, not silently change the saved checkbox.
+ await page.locator('#demoCloudOnline').uncheck();
+ await openAlerts();await toggle.click();await waitToggle();
+ assert.equal(await phonePref(),'true');
+ assert.match(await alerts.locator('.dialog-status').innerText(),/Cloud push setting not saved.*unavailable/);
+ await closeAlerts();await verifySaved(false);
+ await page.locator('#demoCloudOnline').check();
+ await push.check();await save();await closed();
+ assert.equal(await phonePref(),'true');
  assert.deepEqual(errors,[]);
- console.log('Cloud notification save regression passed: default push requests permission, email-only, persisted settings, permission denial, offline retry, collapse.');
+ console.log('Cloud notification save regression passed: default push requests permission, email-only, persisted settings, permission denial, offline retry, collapse, bidirectional popup sync, persisted push, email preserved.');
 }finally{await browser?.close();server.kill();}
