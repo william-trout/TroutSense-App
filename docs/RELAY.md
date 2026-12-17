@@ -6,23 +6,23 @@ App v0.1.19 supports discovery, locally persistent named relay records, and many
 Future: continuous passive XM126 scanning; deduplicate bursts by sensor identity and measurement identity; shared site-level alert state; local authenticated REST API; TLS cloud reporting; Wi-Fi OTA with verified image and automatic reboot/rollback. Cloud email first; SMS optional. Phone-local notifications continue when app is active. Do not promise background phone notifications without a separately implemented and tested push service.
 
 
-## Virtual hardware laboratory (MyTanks 0.1.35)
+## Virtual hardware laboratory (MyTanks 0.1.36)
 
 Open Demo from the main page or append ?demo=1. The same Nearby Devices, Tank Setup,
 Alerts, Diagnostics, and My Relays screens are used; a virtual transport emits three
 BTHome XM126 advertisements and one TankRelay advertisement. Virtual sensor addresses
 are 02:00:00:00:00:01 through :03 and relay ID is 020000000010. They initially have no
 tank assignments. The Demo Settings accordion contains sample setup and phone range controls. Load Sample Sensors creates three tanks without a relay. Load Sample
-Relay then configures the virtual relay, assigns the three tanks, and connects Wi-Fi. Synthetic readings go
+Relay then configures the virtual relay, assigns the three tanks, connects Wi-Fi, and registers the relay to a demo account. Synthetic readings go
 through the production BTHome decoder and alert evaluator. Calibration is applied in
 the app, not to the simulated physical water distance.
 
-For manual setup, add the virtual relay, choose Demo RV Wi-Fi and assign tanks.
+For manual setup, add the virtual relay, choose Demo RV Wi-Fi and assign tanks. After saving, create or sign in to a fictitious account, then enter demo ownership code DEMO-0010 in Relay Setup. Only a registered relay unlocks the Remote Monitoring / Cloud Notifications section.
 The My Relays Wi-Fi status and Pause Wi-Fi / Restart Wi-Fi link are separate from
 the Bluetooth controls in My Tanks. Wi-Fi starts online when a relay is newly configured.
 Removing or unconfiguring the relay disconnects and disables the control. The status
 reports tank coverage. Uncheck Phone in Bluetooth Range to stop phone advertisements
-while the relay continues delivering measurements. Pause Wi-Fi to queue the latest
+while the registered relay continues delivering measurements. Pause Wi-Fi to queue the latest
 assigned reading per tank, and Restart Wi-Fi to deliver queued measurements. The mock
 gateway and phone readings use identical identity/fingerprint, so duplicate deliveries
 do not count twice toward alerts. The simulation clock advances ten minutes every five
@@ -49,3 +49,33 @@ the cloud, or emits automatic system alerts. Exit Demo reloads into live mode; R
 Demo starts fresh. Send Sample Notification is the only explicit opt-in to a real
 device notification. Simulated provisioning, offline queue, cloud delivery and radar
 frames are test doubles, not real ESP32 firmware or cloud-service integration.
+
+## Customer cloud provisioning (v0.1.36)
+
+Sensor-only customers never see cloud settings. Local notifications are an independent
+device permission and local opt-in under Bluetooth Setup. Relay Setup initiates cloud
+account creation/sign-in after Wi-Fi and tank assignments are saved. The default
+proposed endpoint is https://tank-monitor.troutfin.com. Registration requires Wi-Fi,
+an authenticated account and the unique relay ownership code. Remote monitoring and
+cloud notification settings become available after relay registration; emails and
+push notifications are optional, never prerequisites for readings. Temporary Wi-Fi
+loss does not invalidate ownership. Sign-out stops phone cloud retrieval, not relay
+uploads. A previously registered relay allows sign-in while out of Bluetooth range.
+
+The demo implements a test-double cloud account store and ownership checks, independent
+relay ingest and alert evaluation, and optional simulated email/push delivery records.
+Its credentials, accounts, claims and settings are in memory only, with no network
+access. DEMO-0010 and the sample account are synthetic, never production credentials.
+The production UI does not collect credentials until a real authenticated service and
+relay provisioning transport exist. It no longer submits phone readings to the
+old single-household prototype API; legacy URL/token/email settings are ignored,
+and the prototype server accepts readings only from its gateway credential.
+
+Production design: store account identity and notification preferences on the cloud.
+Allowlisted factory relay ID and one-time package ownership code authorize the claim.
+Issue a separate random revocable device credential, transfer it over authenticated
+local Bluetooth, store securely on the relay, and store only its digest server-side.
+Never send customer passwords to a relay. User-session authentication and device
+authentication must be independently scoped to the account and device. Push delivery
+and remote sign-in from a new installation are future work. The old single-household
+prototype server is not a public multi-tenant production backend.
