@@ -74,7 +74,7 @@ try{
  await page.locator('#demoAlertHistory > summary').click();
  assert.match(await page.locator('#demoEvents').innerText(),/\+130 min · REPEAT · Fresh water/i);
  assert.equal(await page.locator('#alertNotices').isVisible(),true);
- // Foreground relay/cloud readings use the same real device-notification path.
+ // Relay takes over alerts: phone opt-in alone cannot generate relay alerts.
  await openAlerts(gray);await toggle.click();
  await page.waitForFunction(()=>document.getElementById('notification').textContent==='Disable Phone Notifications');
  await closeAlerts();
@@ -88,10 +88,19 @@ try{
  await page.locator('#demoPhoneRange').uncheck();
  assert.equal(await page.locator('#dashboardScanState').isHidden(),true);
  const beforeRelayFresh=(await calls()).filter(x=>/Fresh water/i.test(x.body)).length;
- for(let i=0;i<5;i++)await step();
+ for(let i=0;i<6;i++)await step();
  assert.equal((await calls()).filter(x=>/Fresh water/i.test(x.body)).length,beforeRelayFresh);
+ // Enable the cloud's push channel; a new cloud event can appear on the phone
+ // in foreground demo mode. No independent phone evaluation can emit an alert.
+ await page.locator('#cloudDetails > summary').click();
+ assert.equal(await page.locator('#cloudDetails > summary').innerText(),'Cloud Notifications');
+ await page.locator('#cloudAlerts input[name=enablePush]').check();
+ await page.locator('#cloudAlerts').getByRole('button',{name:'Save Alert Settings'}).click();
  await step();
  await page.waitForFunction(n=>window.notificationCalls.filter(x=>/Fresh water/i.test(x.body)).length===n+1,beforeRelayFresh);
+ const relayPush=(await calls()).filter(x=>/Fresh water/i.test(x.body)).at(-1);
+ assert.match(relayPush.title,/DEMO · Cloud /);
+ assert.match(await page.locator('#demoEvents').textContent(),/CLOUD DELIVERY · Fresh water/i);
  assert.equal(await page.locator('#tanks').getByText('Gateway/cloud (Simulated)',{exact:false}).count(),3);
  await step();await step();
  assert.equal((await calls()).filter(x=>/Fresh water/i.test(x.body)).length,beforeRelayFresh+1);
@@ -136,5 +145,5 @@ try{
  await toggle.click();assert.equal(await toggle.innerText(),'Enable Phone Notifications');
  assert.equal(await page.evaluate(()=>localStorage.getItem('mytanks.demo.phoneNotifications')),'false');
  assert.deepEqual(errors,[]);
- console.log('Demo notification browser regression passed: permission denial, explicit opt-in, cooldown, opt-out, foreground relay notifications, no background replay, sample, no duplicate in-page alert, reset and direct-page service worker.');
+ console.log('Demo notification browser regression passed: permission denial, explicit opt-in, cooldown, opt-out, relay-only cloud push, no background replay, sample, no duplicate in-page alert, reset and direct-page service worker.');
 }finally{await browser?.close();server.kill();}

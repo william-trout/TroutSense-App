@@ -45,12 +45,21 @@ test('cloud receives relay data while phone signed out, with independent alert d
  upload(c,2);
  assert.equal(c.visibleEvents().length,0);
  await c.sample();assert.equal(c.pull().t.observedAt,120000);
- c.refreshEvents();assert.equal(c.visibleEvents().length,1);
+ assert.deepEqual(c.refreshEvents(),[]);assert.equal(c.visibleEvents().length,1);
+ assert.equal(c.alertState(t.id).active,true);
  upload(c,61);c.refreshEvents();
  assert.equal(c.visibleEvents().length,2);
  assert.equal(c.visibleEvents()[0].email,true);assert.equal(c.visibleEvents()[0].push,true);
  c.saveAlerts({enableEmail:false,email:'',enablePush:false},[r]);
  upload(c,121);c.refreshEvents();assert.equal(c.visibleEvents().length,2);
+});
+test('cloud cooldown starts only when an alert has a delivery channel',async()=>{
+ const c=new DemoCloud();await c.sample();c.claim(r.id,DEMO_CLAIM_CODE);c.syncConfiguration(r,[t]);
+ upload(c,1);c.pull();c.refreshEvents();
+ assert.equal(c.alertState(t.id).active,true);assert.equal(c.alertState(t.id).lastSent,null);assert.equal(c.visibleEvents().length,0);
+ c.saveAlerts({enableEmail:false,email:'',enablePush:true},[r]);upload(c,11);c.pull();
+ assert.equal(c.refreshEvents()[0].kind,'initial');assert.equal(c.alertState(t.id).lastSent,11*60000);
+ upload(c,21);assert.deepEqual(c.refreshEvents(),[]);
 });
 test('atomic provisioning does not create an account for an invalid claim; outage can recover',async()=>{
  const c=new DemoCloud();

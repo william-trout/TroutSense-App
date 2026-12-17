@@ -17,7 +17,7 @@ Relay then configures the virtual relay, assigns the three tanks, connects Wi-Fi
 through the production BTHome decoder and alert evaluator. Calibration is applied in
 the app, not to the simulated physical water distance.
 
-For manual setup, add the virtual relay, choose Demo RV Wi-Fi and assign tanks. After saving, the Provision Relay dialog requires demo ownership code DEMO-0010, cloud URL, username, and password; create or sign in to a fictitious account. Only a registered relay unlocks the Remote Monitoring / Cloud Notifications section.
+For manual setup, add the virtual relay, choose Demo RV Wi-Fi and assign tanks. After saving, the Provision Relay dialog requires demo ownership code DEMO-0010, cloud URL, username, and password; create or sign in to a fictitious account. Only a registered relay unlocks the Cloud Notifications section.
 The My Relays Wi-Fi status and Pause Wi-Fi / Restart Wi-Fi link are separate from
 the Bluetooth controls in My Tanks. Wi-Fi starts online when a relay is newly configured.
 Removing or unconfiguring the relay disconnects and disables the control. The status
@@ -148,16 +148,19 @@ reattached by the signed-in owner without reusing the ownership code. Cloud
 notification settings remain separate and optional. Live mode still cannot
 perform physical relay/cloud provisioning until the real transports exist.
 
-## Foreground relay alerts and optional Bluetooth (v0.1.42)
+## Cloud-owned relay alerts and optional Bluetooth (v0.1.48)
 
-A new reading retrieved from the cloud is processed by the same local alert
-evaluator and phone-notification path as a direct Bluetooth reading while the
-app is active. Both paths share per-tank alert cooldown and measurement
-identity deduplication; the same observation cannot generate two phone
-notifications. The demo does not send actual cloud push messages, and returning
-from a suspended browser replays alert history without issuing a burst of old
-phone notifications. Phone alerts from subsequent fresh readings work normally.
-Production unattended delivery still requires the real cloud notification service.
+As of v0.1.48, assigned and provisioned relays are the source of unattended
+monitoring: the relay uploads readings, cloud evaluates alert rules and cooldown,
+and cloud delivers email/push. A cooldown begins only when an alert has an enabled delivery channel. My Tanks displays authoritative cloud alert state
+but does not independently evaluate alert delivery for relay-assigned tanks,
+even if direct Bluetooth data arrives or the phone is signed out. Unassigned
+tanks retain phone-local alert evaluation. The simulator logs cloud delivery;
+if cloud push is enabled and the phone has enabled notifications, a new mock
+cloud event can display a real phone notification while the browser is open.
+No historical push is replayed on sign-in or resuming a suspended browser.
+Production unattended delivery requires the real cloud notification service;
+the native app receives push rather than generating duplicate alerts.
 
 Once every tank is assigned to a Wi-Fi-configured relay registered to the
 signed-in account, My Tanks hides the Bluetooth monitoring prompt and does not

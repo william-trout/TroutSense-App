@@ -145,7 +145,7 @@ try{
  assert.equal(await page.locator('#tanks').getByText('Gateway/cloud (Simulated)',{exact:false}).count(),3);
  assert.match(await page.locator('#demoEvents').innerText(),/Fresh Water/);
  assert.equal(await first.locator('.alert-cooldown').innerText(),'Next Alert Eligible In: 60 min');
- assert.match(await page.locator('#demoEvents').innerText(),/\+10 min · ALERT · Fresh Water/);
+ assert.match(await page.locator('#demoEvents').innerText(),/\+10 min · CLOUD DELIVERY · Fresh Water/);
  const last=await first.locator('.last-reading').innerText();
  await page.locator('#demoRelayWiFi').click();
  await page.locator('#demoStep').click();await page.locator('#demoStep').click();
@@ -156,10 +156,12 @@ try{
  assert.equal(await first.locator('.alert-cooldown').innerText(),'Next Alert Eligible In: 40 min');
  for(let i=0;i<3;i++)await page.locator('#demoStep').click();
  assert.equal(await first.locator('.alert-cooldown').innerText(),'Next Alert Eligible In: 10 min');
- assert.equal((await page.locator('#demoEvents').innerText()).match(/ · (?:ALERT|REPEAT) · Fresh Water/g)?.length,1);
+ assert.equal((await page.locator('#demoEvents').innerText()).match(/ · CLOUD DELIVERY · Fresh Water/g)?.length,1);
+ assert.doesNotMatch(await page.locator('#demoEvents').innerText(),/ · (?:ALERT|REPEAT) · Fresh Water/);
  await page.locator('#demoStep').click();
  assert.equal(await first.locator('.alert-cooldown').innerText(),'Next Alert Eligible In: 60 min');
- assert.match(await page.locator('#demoEvents').innerText(),/\+70 min · REPEAT · Fresh Water/);
+ assert.match(await page.locator('#demoEvents').innerText(),/\+70 min · CLOUD DELIVERY · Fresh Water/);
+ assert.doesNotMatch(await page.locator('#demoEvents').innerText(),/ · (?:ALERT|REPEAT) · Fresh Water/);
  assert.match(await page.locator('#demoEvents').innerText(),/CLOUD DELIVERY · Fresh Water.*Email \+ Notification/);
  assert.equal(await page.locator('#firmwareUpdates').isHidden(),true);
  await page.locator('#cloudSignOut').click();

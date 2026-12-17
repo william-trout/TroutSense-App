@@ -40,7 +40,7 @@ are not implemented by the in-browser mock.
 | POST /relay-claims | User | relayId, ownershipCode | 200: claim, account |
 | PUT /relays/{relayId}/configuration | Owner | tanks (array of Tank objects) | 200: ok |
 | POST /relays/{relayId}/readings | That relay | tankId, sensorMac, reading | 200: accepted (boolean) |
-| GET /readings/latest | User | — | 200: readings (object keyed by tank ID) |
+| GET /readings/latest | User | — | 200: readings, alertStates (objects keyed by tank ID) |
 | GET /relays | User | — | 200: relays (array with relayId, lastSeen, tankIds) |
 | PUT /notifications | User | enableEmail, email, enablePush | 200: alerts |
 | GET /notifications/events | User | — | 200: events |
@@ -112,7 +112,7 @@ voltage and RSSI are nullable. Duplicate or older observations return
 `accepted: false` without updating the latest reading/alert state.
 Only the latest measurement per tank is stored/queued in the demo.
 Alert preferences are `{enableEmail, email, enablePush}`; events are
-`{time, text, email, push}` and delivery is simulated. The shared alert
+`{id, tankId, kind, time, text, email, push}` and delivery is simulated. A unique event ID lets the demo present foreground mock cloud pushes once. The server owns alert state for relay-covered tanks; the phone reads it and never independently generates alerts for them. The shared alert
 engine retains cooldown across cleared and re-triggered alerts.
 
 ### Errors

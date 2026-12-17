@@ -95,9 +95,12 @@ export class MockCloudApi {
    const old=a.readings.get(t.id);
    if(old&&(r.observedAt<=old.observedAt||sameBurst(old,r)))return [200,{accepted:false}];
    const safe=safeReading(r);a.readings.set(t.id,safe);
-   const x=evaluate(t,safe,a.states.get(t.id),now,true);a.states.set(t.id,x.state);
+   const previous=a.states.get(t.id),x=evaluate(t,safe,previous,now,true);
+   // A disabled delivery channel must not consume the cooldown.
+   if(x.event&&!a.alerts.enableEmail&&!a.alerts.enablePush){x.state.lastSent=previous?.lastSent??null;x.state.pendingInitial=x.event==='initial';}
+   a.states.set(t.id,x.state);
    if(x.event&&(a.alerts.enableEmail||a.alerts.enablePush)){
-    a.events.unshift({time:now,text:alertText(t,x.percent),email:a.alerts.enableEmail,push:a.alerts.enablePush});a.events=a.events.slice(0,30);
+    a.events.unshift({id:crypto.randomUUID(),tankId:t.id,kind:x.event,time:now,text:alertText(t,x.percent),email:a.alerts.enableEmail,push:a.alerts.enablePush});a.events=a.events.slice(0,30);
    }
    return [200,{accepted:true}];
   }
@@ -129,7 +132,7 @@ export class MockCloudApi {
    for(const id of a.readings.keys())if(![...this.#relays.values()].some(x=>x.owner===a&&x.tanks.has(id)))a.readings.delete(id);
    return [200,{ok:true}];
   }
-  if(method==='GET'&&p==='/readings/latest')return [200,{readings:Object.fromEntries(a.readings)}];
+  if(method==='GET'&&p==='/readings/latest')return [200,{readings:Object.fromEntries(a.readings),alertStates:Object.fromEntries([...a.states].filter(([id])=>a.readings.has(id)))}];
   if(method==='GET'&&p==='/relays')return [200,{relays:[...this.#relays.values()].filter(d=>d.owner===a).map(d=>({relayId:d.id,lastSeen:d.lastSeen,tankIds:[...d.tanks.keys()],health:d.health,job:d.job}))}];
   if(method==='PUT'&&p==='/notifications'){
    if(![...this.#relays.values()].some(d=>d.owner===a&&d.tanks.size))reject(409,'NO_COVERAGE','Register a relay with assigned tanks first.');

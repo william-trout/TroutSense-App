@@ -13,7 +13,7 @@ export function cloudUrl(value){
 }
 function receive(r){if(r.status>=400)throw Object.assign(Error(r.body.error.message),{status:r.status,code:r.body.error.code,field:r.body.error.field});return r.body;}
 export class DemoCloud {
- #api;#session=null;#account=null;#devices=new Map();#registered=new Map();#config=new Map();#events=[];#relayState=new Map();
+ #api;#session=null;#account=null;#devices=new Map();#registered=new Map();#config=new Map();#events=[];#eventsLoaded=false;#alertStates={};#relayState=new Map();
  constructor(api=new MockCloudApi()){this.#api=api;}
  get online(){return this.#api.online;}
  set online(value){this.#api.online=!!value;}
@@ -22,7 +22,7 @@ export class DemoCloud {
   const result=this.#api.request({url,method,path:API_PREFIX+path,body,bearer,now});
   return result instanceof Promise?result.then(receive):receive(result);
  }
- #adopt(data){this.#session=data.sessionToken;this.#account=data.account;this.#events=[];this.#relayState.clear();this.#config.clear();for(const id of data.account.relayIds)this.#registered.set(id,{url:data.account.url,owner:data.account.id});}
+ #adopt(data){this.#session=data.sessionToken;this.#account=data.account;this.#events=[];this.#eventsLoaded=false;this.#alertStates={};this.#relayState.clear();this.#config.clear();for(const id of data.account.relayIds)this.#registered.set(id,{url:data.account.url,owner:data.account.id});}
  #adoptClaim(claim){const {relayId,deviceToken}=claim;
   this.#registered.set(relayId,{url:this.#account.url,owner:this.#account.id});
   if(deviceToken)this.#devices.set(relayId,{url:this.#account.url,bearer:deviceToken});
@@ -35,7 +35,7 @@ export class DemoCloud {
  get account(){return this.#account;}
  get active(){return this.#account?.id??null;}
  get signedIn(){return !!this.#account;}
- signOut(){try{if(this.signedIn&&this.online)this.#request('DELETE','/sessions/current');}finally{this.#session=null;this.#account=null;this.#events=[];this.#relayState.clear();this.#config.clear();}}
+ signOut(){try{if(this.signedIn&&this.online)this.#request('DELETE','/sessions/current');}finally{this.#session=null;this.#account=null;this.#events=[];this.#eventsLoaded=false;this.#alertStates={};this.#relayState.clear();this.#config.clear();}}
  async sample(){if(this.signedIn)return;try{return await this.authenticate(DEFAULT_CLOUD_URL,SAMPLE_ACCOUNT,SAMPLE_PASSWORD,false);}catch(e){if(e.code!=='INVALID_LOGIN')throw e;return this.authenticate(DEFAULT_CLOUD_URL,SAMPLE_ACCOUNT,SAMPLE_PASSWORD,true);}}
  claim(id,code){const x=this.#request('POST','/relay-claims',{relayId:id,ownershipCode:code});this.#account=x.account;this.#adoptClaim(x.claim);}
  owned(id){const r=this.#registered.get(id);return this.signedIn&&r?.owner===this.active&&r.url===this.account.url;}
@@ -63,7 +63,13 @@ export class DemoCloud {
  relayState(id){return this.owned(id)?this.#relayState.get(id)??null:null;}
  checkRelayFirmware(){return this.#request('GET','/firmware/relay').manifest;}
  queueRelayUpdate(id,version){const {job}=this.#request('POST','/relays/'+id+'/firmware',{version});this.refreshRelays();return job;}
- pull(){if(!this.signedIn)return {};try{return this.#request('GET','/readings/latest').readings;}catch(e){if(e.status===503)return {};throw e;}}
- refreshEvents(){if(this.signedIn&&this.online)this.#events=this.#request('GET','/notifications/events').events;}
+ pull(){if(!this.signedIn)return {};try{const data=this.#request('GET','/readings/latest');this.#alertStates=data.alertStates??{};return data.readings;}catch(e){if(e.status===503)return {};throw e;}}
+ alertState(tankId){return this.#alertStates[tankId]??null;}
+ refreshEvents(){
+  if(!this.signedIn||!this.online)return [];
+  const previous=new Set(this.#events.map(e=>e.id)),events=this.#request('GET','/notifications/events').events;
+  const fresh=this.#eventsLoaded?events.filter(e=>!previous.has(e.id)).reverse():[];
+  this.#events=events;this.#eventsLoaded=true;return fresh;
+ }
  visibleEvents(){return this.#events;}
 }
