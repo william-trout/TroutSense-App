@@ -104,7 +104,8 @@ by its authenticated owner without reusing its consumed code.
 Manufacturing plan (revised v0.1.45): generate a batch of unique high-entropy
 one-time claim codes and print one per package. Store a protected digest of each
 code and a nullable claimed MAC in the cloud. No MAC-to-code association is
-required at initial flashing or packaging. In one transaction, authenticate or
+required at initial flashing or packaging. See [CLOUD-ADMIN.md](CLOUD-ADMIN.md)
+for on-demand label/QR issuance and user group permissions. In one transaction, authenticate or
 create the account, consume an unused code by assigning the discovered MAC, and
 register the relay to the account with a separate issued credential. A rejected
 request consumes nothing. Secure physical relay pairing and private package

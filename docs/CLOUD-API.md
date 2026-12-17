@@ -25,6 +25,10 @@ body as the proposed HTTP interface. It never connects to the selected URL.
   session expiry, throttling, account recovery, device transfer/revocation and audit
   logging. These are not implemented by the mock.
 
+The planned administrative issuance/QR-label workflow and group-based security
+are specified separately in [CLOUD-ADMIN.md](CLOUD-ADMIN.md). These endpoints
+are not implemented by the in-browser mock.
+
 ## Endpoints
 
 | Method and path | Credential | Request JSON | Success response |
