@@ -55,6 +55,7 @@ test('cloud receives relay data while phone signed out, with independent alert d
 });
 test('cloud cooldown starts only when an alert has a delivery channel',async()=>{
  const c=new DemoCloud();await c.sample();c.claim(r.id,DEMO_CLAIM_CODE);c.syncConfiguration(r,[t]);
+ c.saveAlerts({enableEmail:false,email:'',enablePush:false},[r]);
  upload(c,1);c.pull();c.refreshEvents();
  assert.equal(c.alertState(t.id).active,true);assert.equal(c.alertState(t.id).lastSent,null);assert.equal(c.visibleEvents().length,0);
  c.saveAlerts({enableEmail:false,email:'',enablePush:true},[r]);upload(c,11);c.pull();
@@ -150,4 +151,30 @@ test('account-only configuration backup is isolated, revisioned and contains no 
  assert.deepEqual(other.readAccountConfiguration(),{tanks:null,revision:0});
  first.signOut();
  assert.throws(()=>first.readAccountConfiguration(),/Sign in/);
+});
+
+test('new account defaults to phone push, not email, and preserves explicit opt-out after sign in',async()=>{
+ const c=new DemoCloud();await c.sample();
+ assert.deepEqual(c.account.alerts,{enableEmail:false,email:'',enablePush:true});
+ c.claim(r.id,DEMO_CLAIM_CODE);c.syncConfiguration(r,[t]);
+ assert.equal(c.account.alerts.enablePush,true);
+ c.saveAlerts({enableEmail:false,email:'',enablePush:false},[r]);
+ c.signOut();await c.sample();
+ assert.equal(c.account.alerts.enablePush,false);
+ c.claim(r.id,DEMO_CLAIM_CODE);
+ assert.equal(c.account.alerts.enablePush,false);
+});
+test('switching accounts preserves the current session on failure and protects relay ownership',async()=>{
+ const api=new MockCloudApi(),c=new DemoCloud(api);
+ await c.authenticate(DEFAULT_CLOUD_URL,'first','fake-password',true);c.claim(r.id,DEMO_CLAIM_CODE);
+ const first=c.active;
+ await assert.rejects(c.authenticate(DEFAULT_CLOUD_URL,'first','wrong-password',false),/Invalid/);
+ assert.equal(c.active,first);
+ await c.authenticate(DEFAULT_CLOUD_URL,'second','fake-password',true);
+ const second=c.active;
+ assert.notEqual(first,second);assert.equal(c.owned(r.id),false);
+ await assert.rejects(c.authenticate(DEFAULT_CLOUD_URL,'second','fake-password',false,r.id),/different account/);
+ assert.equal(c.active,second);
+ await c.authenticate(DEFAULT_CLOUD_URL,'first','fake-password',false,r.id);
+ assert.equal(c.active,first);assert.equal(c.owned(r.id),true);
 });

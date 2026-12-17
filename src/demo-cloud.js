@@ -27,7 +27,16 @@ export class DemoCloud {
   this.#registered.set(relayId,{url:this.#account.url,owner:this.#account.id});
   if(deviceToken)this.#devices.set(relayId,{url:this.#account.url,bearer:deviceToken});
  }
- async authenticate(url,name,password,create){const data=await this.#request('POST',create?'/accounts':'/sessions',{username:name,password},{url:cloudUrl(url),bearer:''});this.#adopt(data);return this.account;}
+ async authenticate(url,name,password,create,requiredRelayId=null){
+  const target=cloudUrl(url),data=await this.#request('POST',create?'/accounts':'/sessions',{username:name,password},{url:target,bearer:''});
+  if(requiredRelayId&&!data.account.relayIds.includes(requiredRelayId)){
+   this.#request('DELETE','/sessions/current',null,{url:target,bearer:data.sessionToken});
+   throw Object.assign(Error('This relay is registered to a different account. Sign in as its owner.'),{field:'account'});
+  }
+  // Only replace the current session after new credentials have been verified.
+  if(this.signedIn)this.#request('DELETE','/sessions/current');
+  this.#adopt(data);return this.account;
+ }
  async provision(url,name,password,relayId,ownershipCode){
   const data=await this.#request('POST','/provision',{username:name,password,relayId,ownershipCode},{url:cloudUrl(url),bearer:''});
   this.#adopt(data);this.#adoptClaim(data.claim);return this.account;

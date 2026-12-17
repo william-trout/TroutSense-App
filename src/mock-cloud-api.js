@@ -7,7 +7,7 @@ export const DEMO_CLAIM_CODE='DEMO-0010';
 const ownershipCodes=new Set([DEMO_CLAIM_CODE,'DEMO-0011','DEMO-0012']);
 export const API_PREFIX='/api/v1';
 const clone=x=>JSON.parse(JSON.stringify(x));
-const blankAlerts=()=>({enableEmail:false,email:'',enablePush:false});
+const blankAlerts=()=>({enableEmail:false,email:'',enablePush:true});
 const token=()=>crypto.randomUUID()+crypto.randomUUID();
 const reject=(status,code,message,field)=>{throw Object.assign(Error(message),{status,code,field});};
 const passwordDigest=async p=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(p)))).join(',');
