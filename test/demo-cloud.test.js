@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DemoCloud,DEFAULT_CLOUD_URL,cloudUrl,DEMO_CLAIM_CODE,SAMPLE_ACCOUNT} from '../src/demo-cloud.js';
-const r={id:'virtual',provisioned:true,tankIds:['t']};
+import {DEMO_RELAY_ID} from '../src/demo-hardware.js';
+const r={id:DEMO_RELAY_ID,provisioned:true,tankIds:['t']};
 const t={id:'t',name:'Tank',fullMm:30,emptyMm:330,alert:{enabled:true,direction:'over',threshold:80,confirm:1,repeatMinutes:60,hysteresis:2}};
 const reading=(n)=>({observedAt:n*60000,packetId:n,fingerprint:n.toString(16),distanceMm:30});
 test('cloud URL and mock account sign-in/registration',async()=>{
@@ -21,6 +22,7 @@ test('relay ownership requires an account, correct code, and cannot be stolen',a
  assert.throws(()=>c.claim(r.id,DEMO_CLAIM_CODE),/Sign in/);
  await c.sample();assert.equal(c.account.name,SAMPLE_ACCOUNT);
  assert.throws(()=>c.claim(r.id,'wrong'),/Invalid ownership/);
+ assert.throws(()=>c.claim('010203040506',DEMO_CLAIM_CODE),/factory registry/);
  c.claim(r.id,DEMO_CLAIM_CODE);
  assert.equal(c.covered([r]),true);assert.equal(c.covered([{...r,tankIds:[]}]),false);
  assert.equal(c.covered([{...r,provisioned:false}]),false);

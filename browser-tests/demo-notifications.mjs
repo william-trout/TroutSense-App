@@ -70,6 +70,12 @@ try{
  await toggle.click();
  await page.waitForFunction(()=>document.getElementById('notification').textContent==='Disable Phone Notifications');
  await page.locator('#demoSampleRelay').click();
+ await page.locator('#cloudAccountDialog').waitFor();
+ await page.locator('#relayClaimCode').fill('DEMO-0010');
+ await page.locator('#cloud input[name="account"]').fill('notify-demo');
+ await page.locator('#cloud input[name="password"]').fill('demo-only');
+ await page.locator('#cloud').getByRole('button',{name:'Create Account & Provision'}).click();
+ await page.locator('#cloudAccountDialog').waitFor({state:'hidden'});
  await page.locator('#demoPhoneRange').uncheck();
  for(let i=0;i<8;i++)await step();
  assert.equal((await calls()).length,total);

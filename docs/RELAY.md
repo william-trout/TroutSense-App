@@ -6,18 +6,18 @@ App v0.1.19 supports discovery, locally persistent named relay records, and many
 Future: continuous passive XM126 scanning; deduplicate bursts by sensor identity and measurement identity; shared site-level alert state; local authenticated REST API; TLS cloud reporting; Wi-Fi OTA with verified image and automatic reboot/rollback. Cloud email first; SMS optional. Phone-local notifications continue when app is active. Do not promise background phone notifications without a separately implemented and tested push service.
 
 
-## Virtual hardware laboratory (MyTanks 0.1.38)
+## Virtual hardware laboratory (MyTanks 0.1.39)
 
 Open Demo from the main page or append ?demo=1. The same Nearby Devices, Tank Setup,
 Alerts, Diagnostics, and My Relays screens are used; a virtual transport emits three
 BTHome XM126 advertisements and one TankRelay advertisement. Virtual sensor addresses
 are 02:00:00:00:00:01 through :03 and relay ID is 020000000010. They initially have no
 tank assignments. The Demo Settings accordion contains sample setup and phone range controls. Load Sample Sensors creates three tanks without a relay. Load Sample
-Relay then configures the virtual relay, assigns the three tanks, connects Wi-Fi, and registers the relay to a demo account. Synthetic readings go
+Relay then configures the virtual relay, assigns the three tanks, connects Wi-Fi, and opens the required cloud provisioning form. Synthetic readings go
 through the production BTHome decoder and alert evaluator. Calibration is applied in
 the app, not to the simulated physical water distance.
 
-For manual setup, add the virtual relay, choose Demo RV Wi-Fi and assign tanks. After saving, create or sign in to a fictitious account, then enter demo ownership code DEMO-0010 in Relay Setup. Only a registered relay unlocks the Remote Monitoring / Cloud Notifications section.
+For manual setup, add the virtual relay, choose Demo RV Wi-Fi and assign tanks. After saving, the Provision Relay dialog requires demo ownership code DEMO-0010, cloud URL, username, and password; create or sign in to a fictitious account. Only a registered relay unlocks the Remote Monitoring / Cloud Notifications section.
 The My Relays Wi-Fi status and Pause Wi-Fi / Restart Wi-Fi link are separate from
 the Bluetooth controls in My Tanks. Wi-Fi starts online when a relay is newly configured.
 Removing or unconfiguring the relay disconnects and disables the control. The status
@@ -92,3 +92,23 @@ implementation calls persistent service-worker notifications, not browser dialog
 Actual Android notification visibility depends on browser site/OS permissions
 and browser mode; private browsing is not a supported notification environment.
 The browser cannot guarantee or inspect Android's notification shade.
+
+## Relay provisioning form (v0.1.39)
+Load Sample Relay and manual Relay Setup both require entering the issued demo
+ownership code, URL, username, and password before a new relay can be registered.
+The sample relay shortcut only preassigns tanks and simulates connecting Wi-Fi.
+Cancellation or an invalid code leaves the relay Wi-Fi configured but not cloud
+provisioned. Cloud Notifications remains separate, collapsed, and unavailable
+until a relay has been claimed. An already registered relay can be reattached
+by its authenticated owner without reusing its consumed code.
+
+Manufacturing plan: reserve the stable factory relay identity and generate an
+independent high-entropy random one-time claim code at initial factory programming
+or packaging, binding the label to the specific relay before shipping. Record the
+device identity, a keyed digest of the code, issue date, and unclaimed/claimed
+state in the server-side factory registry; atomically bind it to an authenticated
+account and consume the code on claim. This must not run during ordinary OTA or
+service reflashing. Keep account passwords out of relay firmware and out of
+manufacturing records. The demo only allows its known virtual relay ID; the
+fictional code and account store do not implement production manufacturing or
+authentication.

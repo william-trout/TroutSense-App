@@ -63,19 +63,21 @@ try{
  await page.locator('#relayForm').getByRole('button',{name:'Save',exact:true}).click();
  await page.locator('#cloudAccountDialog').waitFor();
  assert.equal(await page.locator('#cloudSetup').isHidden(),true);
+ assert.equal(await page.locator('#cloudAccountTitle').innerText(),'Provision Relay');
+ assert.equal(await page.locator('#cloud input[name="url"]').inputValue(),'https://tank-monitor.troutfin.com');
  await page.locator('#cloud input[name="account"]').fill('owner-test');
  await page.locator('#cloud input[name="password"]').fill('fake-password');
- await page.locator('#cloud').getByRole('button',{name:'Create Account'}).click();
- await page.locator('#relayDialog').waitFor();
- assert.equal(await page.locator('#cloudSetup').isHidden(),true);
- assert.equal(await page.locator('#cloud input[name="password"]').inputValue(),'');
  await page.locator('#relayClaimCode').fill('wrong-code');
- await page.locator('#relayForm').getByRole('button',{name:'Save',exact:true}).click();
- await page.locator('#relayDialog .dialog-status').getByText('Invalid ownership code.',{exact:true}).waitFor();
+ await page.locator('#cloud').getByRole('button',{name:'Create Account & Provision'}).click();
+ await page.locator('#cloudAccountDialog .dialog-status').getByText('Invalid ownership code.',{exact:true}).waitFor();
  assert.equal(await page.locator('#cloudSetup').isHidden(),true);
  await page.locator('#relayClaimCode').fill('DEMO-0010');
- await page.locator('#relayForm').getByRole('button',{name:'Save',exact:true}).click();
+ await page.locator('#cloud').getByRole('button',{name:'Create Account & Provision'}).click();
  await page.locator('#relays').getByText('Cloud: Registered',{exact:true}).waitFor();
+ assert.equal(await page.locator('#cloudAccountDialog').isHidden(),true);
+ assert.equal(await page.locator('#cloud input[name="password"]').inputValue(),'');
+ assert.equal(await page.locator('#cloudAlerts').isHidden(),true);
+ await page.locator('#cloudDetails summary').click();
  await page.locator('#cloudAlerts').waitFor();
  await page.locator('#cloudAlerts input[name="enableEmail"]').check();
  await page.locator('#cloudAlerts input[name="email"]').fill('demo@example.invalid');
@@ -131,6 +133,18 @@ try{
  assert.equal(await page.locator('#cloudAlerts input[name="enableEmail"]').isChecked(),true);
  assert.notDeepEqual(await page.locator('#tanks .last-reading').allTextContents(),signedOutReadings);
  
+ const provisionSample=async()=>{
+  await page.locator('#demoSampleRelay').click();
+  if(await page.locator('#cloudAccountDialog').isVisible()){
+   assert.equal(await page.locator('#cloudSetup').isHidden(),true);
+   await page.locator('#relayClaimCode').fill('DEMO-0010');
+   await page.locator('#cloud input[name="account"]').fill('demo-account');
+   await page.locator('#cloud input[name="password"]').fill('demo-only');
+   await page.locator('#cloud').getByRole('button',{name:'Create Account & Provision'}).click();
+   await page.locator('#relays').getByText('Cloud: Registered',{exact:true}).waitFor();
+   await page.locator('#cloudAccountDialog').waitFor({state:'hidden'});
+  }
+ };
  // Loading sample tanks and adding the sample relay are two independent actions.
  await page.reload();
  await page.getByText('4 Qualified Devices Found',{exact:true}).waitFor();
@@ -143,6 +157,14 @@ try{
  assert.equal(await page.locator('#demoRelayWiFi').isDisabled(),true);
  assert.equal(await page.locator('#demoRelayWiFi').innerText(),'Restart Wi-Fi');
  await page.locator('#demoSampleRelay').click();
+ await page.locator('#cloudAccountDialog').waitFor();
+ assert.equal(await page.locator('#cloudSetup').isHidden(),true);
+ await page.locator('#cancelCloudAccount').click();
+ await page.locator('#cloudAccountDialog').waitFor({state:'hidden'});
+ assert.equal(await page.locator('#cloudSetup').isHidden(),true);
+ assert.match(await page.locator('#demoRelayStatus').innerText(),/provisioning incomplete/);
+ assert.equal(await page.locator('#demoSampleRelay').isEnabled(),true);
+ await provisionSample();
  assert.equal(await page.locator('#relays article').count(),1);
  assert.match(await page.locator('#cloudStatus').textContent(),/demo-account.*Relay registered/);
  assert.equal(await page.locator('#demoSampleRelay').isDisabled(),true);
@@ -177,7 +199,7 @@ try{
  await page.locator('#relayDialog').waitFor({state:'hidden'});
  assert.equal(await page.locator('#demoRelayWiFi').isDisabled(),true);
  assert.equal(await page.locator('#demoRelayWiFi').innerText(),'Restart Wi-Fi');
- await page.locator('#demoSampleRelay').click();
+ await provisionSample();
  assert.equal(await page.locator('#demoRelayWiFi').isEnabled(),true);
  assert.equal(await page.locator('#demoRelayWiFi').innerText(),'Pause Wi-Fi');
  // Verify independent transport controls, including while the settings are collapsed.
@@ -241,7 +263,7 @@ try{
  await page.locator('#demoPause').click();
  assert.equal(await page.locator('#dashboardScanState').innerText(),'Bluetooth Simulation Active');
  assert.equal(await page.locator('#tanks').getByText('Last Known • Stale',{exact:true}).count(),0);
- await page.locator('#demoSampleRelay').click();
+ await provisionSample();
  const beforeRelayBackground=await getMinute();
  await switchAway(25);
  assert.equal(await getMinute(),beforeRelayBackground+50);

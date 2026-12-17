@@ -1,4 +1,5 @@
 import {evaluate,alertText,resetAlertState,sameBurst} from './model.js';
+import {DEMO_RELAY_ID} from './demo-hardware.js';
 export const DEFAULT_CLOUD_URL='https://tank-monitor.troutfin.com';
 export const DEMO_CLAIM_CODE='DEMO-0010';
 export const SAMPLE_ACCOUNT='demo-account';
@@ -34,12 +35,17 @@ export class DemoCloud{
   if(this.accounts.has(key)){this.active=key;return;}
   await this.authenticate(DEFAULT_CLOUD_URL,SAMPLE_ACCOUNT,SAMPLE_PASSWORD,true);
  }
+ validateClaim(id,code){
+  if(id!==DEMO_RELAY_ID)throw Error('Relay not in the factory registry.');
+  if(this.registered(id))throw Error('This relay has already been registered. Sign in as the owner.');
+  if(String(code??'').trim().toUpperCase()!==DEMO_CLAIM_CODE)throw Error('Invalid ownership code.');
+ }
  claim(id,code){
   if(!this.signedIn)throw Error('Sign in to a cloud account first.');
   const owner=this.owners.get(id);
   if(owner===this.active)return;
   if(owner)throw Error('This relay is already registered to another demo account.');
-  if(code.trim().toUpperCase()!==DEMO_CLAIM_CODE)throw Error('Invalid ownership code.');
+  this.validateClaim(id,code);
   this.owners.set(id,this.active);
  }
  owned(id){return this.signedIn&&this.owners.get(id)===this.active;}
