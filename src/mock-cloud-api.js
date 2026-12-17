@@ -1,5 +1,6 @@
 import {evaluate,alertText,resetAlertState,sameBurst,validTank} from './model.js';
 import {DEMO_RELAY_ID,DEMO_SENSORS} from './demo-hardware.js';
+import {RELAY_MANIFEST,relayUpdateBusy} from './virtual-relay.js';
 export const DEMO_CLAIM_CODE='DEMO-0010';
 export const API_PREFIX='/api/v1';
 const clone=x=>JSON.parse(JSON.stringify(x));
@@ -10,6 +11,18 @@ const passwordDigest=async p=>Array.from(new Uint8Array(await crypto.subtle.dige
 function validReading(r,now){return r&&Number.isInteger(r.packetId)&&r.packetId>=0&&r.packetId<=255&&typeof r.fingerprint==='string'&&/^[0-9a-f]{2,64}$/i.test(r.fingerprint)&&(r.distanceMm===null||Number.isInteger(r.distanceMm)&&r.distanceMm>=0&&r.distanceMm<=65535)&&Number.isFinite(r.observedAt)&&r.observedAt<=now+5000&&r.observedAt>=now-86400000;}
 const safeReading=r=>({packetId:r.packetId,fingerprint:r.fingerprint,observedAt:r.observedAt,distanceMm:r.distanceMm,...Object.fromEntries(['batteryPct','voltageV','temperatureC','rssi'].map(k=>[k,Number.isFinite(r[k])?r[k]:null]))});
 
+const healthStates=new Set(['idle','downloading','verifying','restarting','checking','confirmed','failed','rolledBack']);
+function safeHealth(h,now){
+ const time=x=>x===null||(Number.isFinite(x)&&x>=0&&x<=now+5000);
+ const rssi=x=>x===null||(Number.isFinite(x)&&x>=-127&&x<=0);
+ const u=h?.update;
+ if(!h||!Number.isFinite(h.observedAt)||!time(h.observedAt)||!Number.isInteger(h.uptimeSeconds)||h.uptimeSeconds<0||!/^\d+\.\d+\.\d+$/.test(h.firmwareVersion??'')||typeof h.network!=='string'||h.network.length>80||typeof h.wifiConnected!=='boolean'||!rssi(h.wifiRssi)||!time(h.lastUpload)||!Number.isInteger(h.queuedReadings)||h.queuedReadings<0||h.queuedReadings>50||!u||!healthStates.has(u.state)||!Number.isFinite(u.progress)||u.progress<0||u.progress>100||typeof u.message!=='string'||u.message.length>200||(u.target!==null&&u.target!==RELAY_MANIFEST.version)||(u.jobId!==null&&(typeof u.jobId!=='string'||u.jobId.length>80))||!h.sensors||typeof h.sensors!=='object'||Array.isArray(h.sensors))reject(400,'INVALID_HEALTH','Invalid relay health report.');
+ const sensors={};for(const [mac,s] of Object.entries(h.sensors)){
+  if(!DEMO_SENSORS.some(x=>x.mac===mac)||!s||!Number.isFinite(s.observedAt)||!time(s.observedAt)||!rssi(s.rssi))reject(400,'INVALID_HEALTH','Invalid sensor reception report.');
+  sensors[mac]={observedAt:s.observedAt,rssi:s.rssi};
+ }
+ return {observedAt:h.observedAt,firmwareVersion:h.firmwareVersion,uptimeSeconds:h.uptimeSeconds,network:h.network,wifiConnected:h.wifiConnected,wifiRssi:h.wifiRssi,lastUpload:h.lastUpload,lastCloudContact:now,queuedReadings:h.queuedReadings,sensors,update:{state:u.state,progress:u.progress,target:u.target,jobId:u.jobId,message:u.message}};
+}
 // In-memory HTTP contract emulator only. No requests leave the browser.
 // No handler exposes account stores, passwords, or device keys in read responses.
 export class MockCloudApi {
@@ -39,7 +52,7 @@ export class MockCloudApi {
   if(d?.owner===a)return {relayId:id,alreadyOwned:true};
   if(d)reject(409,'RELAY_CLAIMED','This relay is already registered to another demo account.');
   this.#checkClaim(a.url,id,code);
-  const deviceToken=token(),device={id,url:a.url,owner:a,tanks:new Map(),lastSeen:null};
+  const deviceToken=token(),device={id,url:a.url,owner:a,tanks:new Map(),lastSeen:null,health:null,job:null};
   this.#relays.set(JSON.stringify([a.url,id]),device);this.#keys.set(deviceToken,device);
   return {relayId:id,deviceToken};
  }
@@ -64,7 +77,7 @@ export class MockCloudApi {
   if(method==='POST'&&p==='/accounts')return this.#authenticate(url,b??{},true);
   if(method==='POST'&&p==='/sessions')return this.#authenticate(url,b??{},false);
   if(method==='POST'&&p==='/provision')return this.#authenticate(url,b??{},b?.createAccount===true,true);
-  const match=/^\/relays\/([0-9A-F]{12})\/(configuration|readings)$/.exec(p);
+  const match=/^\/relays\/([0-9A-F]{12})\/(configuration|readings|health|firmware)$/.exec(p);
   if(match&&method==='POST'&&match[2]==='readings'){
    const d=this.#device(url,bearer,match[1]),a=d.owner,t=d.tanks.get(b?.tankId),r=b?.reading;
    if(!t||t.sensorMac!==b.sensorMac)reject(403,'UNASSIGNED_SENSOR','Sensor is not assigned to this relay.');
@@ -79,9 +92,25 @@ export class MockCloudApi {
    }
    return [200,{accepted:true}];
   }
+  if(match&&method==='POST'&&match[2]==='health'){
+   const d=this.#device(url,bearer,match[1]),h=b?.health;
+   d.health=safeHealth(h,now);d.lastSeen=now;
+   if(d.job&&h.update.jobId===d.job.id){d.job={...d.job,state:h.update.state,progress:h.update.progress,message:h.update.message};}
+   if(d.job?.state==='queued'&&h.firmwareVersion===d.job.version&&h.update.state==='confirmed')d.job={...d.job,state:'confirmed',progress:100,message:'Firmware installed and confirmed.'};
+   const command=d.job?.state==='queued'?{id:d.job.id,version:d.job.version}:null;
+   return [200,{ok:true,command}];
+  }
   const a=this.#account(url,bearer);
   if(method==='DELETE'&&p==='/sessions/current'){this.#sessions.delete(bearer);return [200,{ok:true}];}
   if(method==='POST'&&p==='/relay-claims'){const claim=this.#claim(a,b?.relayId,b?.ownershipCode);return [200,{claim,account:this.#public(a)}];}
+  if(method==='GET'&&p==='/firmware/relay')return [200,{manifest:RELAY_MANIFEST}];
+  if(match&&method==='POST'&&match[2]==='firmware'){
+   const d=this.#owner(url,match[1]);if(d?.owner!==a)reject(403,'NOT_OWNER','This relay belongs to another account.');
+   if(b?.version!==RELAY_MANIFEST.version||d.health?.firmwareVersion===b.version)reject(400,'NO_UPDATE','No newer supported firmware is available.');
+   if(relayUpdateBusy(d.job?.state)||relayUpdateBusy(d.health?.update?.state))reject(409,'UPDATE_BUSY','A relay firmware update is already running.');
+   d.job={id:crypto.randomUUID(),version:b.version,state:'queued',progress:0,message:'Waiting for relay to connect.'};
+   return [202,{job:d.job}];
+  }
   if(match&&method==='PUT'&&match[2]==='configuration'){
    const d=this.#owner(url,match[1]);if(d?.owner!==a)reject(403,'NOT_OWNER','This relay belongs to another account.');
    const tanks=b?.tanks;
@@ -92,7 +121,7 @@ export class MockCloudApi {
    return [200,{ok:true}];
   }
   if(method==='GET'&&p==='/readings/latest')return [200,{readings:Object.fromEntries(a.readings)}];
-  if(method==='GET'&&p==='/relays')return [200,{relays:[...this.#relays.values()].filter(d=>d.owner===a).map(d=>({relayId:d.id,lastSeen:d.lastSeen,tankIds:[...d.tanks.keys()]}))}];
+  if(method==='GET'&&p==='/relays')return [200,{relays:[...this.#relays.values()].filter(d=>d.owner===a).map(d=>({relayId:d.id,lastSeen:d.lastSeen,tankIds:[...d.tanks.keys()],health:d.health,job:d.job}))}];
   if(method==='PUT'&&p==='/notifications'){
    if(![...this.#relays.values()].some(d=>d.owner===a&&d.tanks.size))reject(409,'NO_COVERAGE','Register a relay with assigned tanks first.');
    const email=b?.enableEmail?String(b.email??'').trim():'';

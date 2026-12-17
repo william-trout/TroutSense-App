@@ -21,6 +21,7 @@ jobs:
       - run: node browser-tests/tank-color.mjs
       - run: node browser-tests/demo-hardware.mjs
       - run: node browser-tests/demo-notifications.mjs
+      - run: node browser-tests/demo-relay-management.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: tank-monitor-web

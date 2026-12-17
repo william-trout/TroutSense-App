@@ -162,3 +162,13 @@ local fallback. Demo Settings exposes the optional Bluetooth simulation controls
 while Next Reading stays on the dashboard. Partial coverage, removing a relay,
 or signing out restores the Bluetooth monitoring controls because the phone
 cannot rely exclusively on authenticated cloud data.
+
+## Virtual relay management (v0.1.43)
+
+Relay cards now offer Health, covering firmware, uptime, Wi-Fi, cloud contact,
+last measurement upload and independent sensor reception. The virtual relay can
+switch networks, restart, and emulate cloud-command or local Wi-Fi firmware
+updates, including verification failure, failed boot and rollback. Demo Settings
+> Relay Simulation exposes local-network access, sensor reception and the next
+update failure mode. See [Relay management contract](RELAY-MANAGEMENT.md) and
+[Cloud API](CLOUD-API.md) for the behavior and proposed transport details.

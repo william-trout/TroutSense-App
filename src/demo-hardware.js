@@ -2,6 +2,8 @@ import {decodeBTHome,hex,configBytes} from './protocol.js';
 import {defaults,encodeDetector} from './detector.js';
 import {DEMO_MINUTES_PER_STEP} from './demo.js';
 import {MINUTE} from './model.js';
+import {VirtualRelay,DEMO_NETWORK,demoNetworkValid} from './virtual-relay.js';
+export {DEMO_NETWORK};
 
 // Locally administered addresses; no overlap with real device handles.
 export const DEMO_SENSORS=Object.freeze([
@@ -10,7 +12,6 @@ export const DEMO_SENSORS=Object.freeze([
  Object.freeze({id:'demo-sensor-3',mac:'02:00:00:00:00:03',name:'Black Water',initial:60,direction:'over',step:6,battery:71,temp:27.2,rssi:-65})
 ]);
 export const DEMO_RELAY_ID='020000000010';
-export const DEMO_NETWORK='Demo RV Wi-Fi';
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 function samplePercent(s,step){
  const span=100,hold=s.step*8,offset=s.direction==='under'?100-s.initial:s.initial;
@@ -33,7 +34,7 @@ export class DemoHardware{
  native=true; // Use the app's in-page device selector instead of opening a real OS chooser.
  constructor(now=Date.now()){
   this.start=now;this.now=now;this.step=0;this.active=false;this.phoneInRange=true;this.phonePaused=false;this.relayOnline=false;
-  this.events=[];this.queue=new Map();this.delivered=new Map();this.configs=new Map();
+  this.relay=new VirtualRelay(now);this.events=[];this.queue=new Map();this.delivered=new Map();this.configs=new Map();
  }
  capabilities(){return {native:true,secure:true,bluetooth:true,direct:true,pair:true};}
  isScanning(){return this.active;}
@@ -66,17 +67,19 @@ export class DemoHardware{
  // The virtual relay reads independently of phone scan state. Buffer only the latest
  // reading per assigned tank while offline; never route unassigned or removed devices.
  relayDeliveries(relays,tankMacs){
-  const provisioned=relays.find(r=>r.id===DEMO_RELAY_ID&&r.provisioned&&r.network===DEMO_NETWORK);
+  const provisioned=relays.find(r=>r.id===DEMO_RELAY_ID&&r.provisioned&&demoNetworkValid(r.network));
   if(!provisioned)this.relayOnline=false;
   const allowed=new Map();
   for(const id of provisioned?.tankIds??[]){const sensor=DEMO_SENSORS.find(s=>s.mac===tankMacs[id]);if(sensor)allowed.set(id,sensor);}
   for(const id of this.queue.keys())if(!allowed.has(id))this.queue.delete(id);
   for(const id of this.delivered.keys())if(!allowed.has(id))this.delivered.delete(id);
   for(const [id,s] of allowed){
+   if(this.relay.restarting||this.relay.sensorBlocked.has(s.mac))continue;
    const reading=demoAdvertisement(s,this.step,this.now).reading;
+   this.relay.receive(s.mac,reading);
    if(this.delivered.get(id)!==reading.observedAt)this.queue.set(id,{tankId:id,reading,relayId:DEMO_RELAY_ID});
   }
-  if(!this.relayOnline)return [];
+  if(!this.relayOnline||this.relay.restarting)return [];
   const deliveries=[...this.queue.values()];
   this.queue.clear();for(const item of deliveries)this.delivered.set(item.tankId,item.reading.observedAt);
   return deliveries;

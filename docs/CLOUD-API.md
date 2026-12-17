@@ -136,3 +136,35 @@ synchronous in-memory transport for simulation timing; real clients will need
 asynchronous HTTP and reconnection/retry handling. All state disappears on
 demo reload. No real credentials should be entered. API v1 is a working draft
 to iterate on before implementing the production server.
+
+## Relay management extension (v0.1.43)
+
+The executable demo extends the same versioned API. Requests are mock JSON,
+never actual network requests.
+
+| Method and path | Credential | Request | Response |
+| --- | --- | --- | --- |
+| POST /relays/{relayId}/health | Device | health (below) | 200: ok, command (null or id, version) |
+| GET /relays | User | — | 200: each owned relay includes lastSeen, tankIds, last health report, firmware job |
+| GET /firmware/relay | User | — | 200: manifest (version, notes) |
+| POST /relays/{relayId}/firmware | Owner | version | 202: queued job (id, version, state, progress, message) |
+
+Health: observedAt (epoch ms), firmwareVersion, uptimeSeconds, network (SSID,
+no password), wifiConnected, wifiRssi (dBm or null), lastUpload (epoch ms or null),
+queuedReadings, sensors (MAC-keyed observedAt and RSSI), and update
+(state, progress 0..100, target version or null, jobId or null, message).
+The service records lastCloudContact on receiving an authenticated health report,
+and exposes the last report to that relay's authenticated owner. Health can be
+fresh even when one or all sensors are not reporting. A stale health report is
+not evidence of a live connection.
+
+A cloud update request queues an allowed target version. The relay initiates
+outbound health requests and receives its pending command in the response. The
+job ID correlates subsequent progress, failure, rollback and confirmation
+reports. No inbound public relay endpoint is needed. A production implementation
+must verify a signed manifest, image signature, compatibility, authorization,
+anti-rollback policy, idempotency, and durable command/job state; the mock has
+no real firmware payload or cryptographic verification. Device credentials cannot
+queue their own remote update, and other accounts cannot manage an owned relay.
+
+Local firmware management is modeled separately (see RELAY-MANAGEMENT.md).
