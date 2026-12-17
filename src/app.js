@@ -129,10 +129,10 @@ function acceptReading(t,r,source){
  const old=readings[t.id];if(sameBurst(old,r)||(demoMode&&old&&r.observedAt<old.observedAt))return;
  readings[t.id]={...r,source};const prior=states[t.id],x=evaluate(t,r,prior,demoMode?demo.now:Date.now(),true);states[t.id]=x.state;persist();if(!demoCatchingUp)renderTanks();
  if(demoMode){
-  if(x.event||prior?.active&&!x.state.active){const kind=x.event??'cleared',message=kind==='cleared'?t.name+': alert cleared':alertText(t,x.percent);demo.events.unshift({kind,minute:demo.step*DEMO_MINUTES_PER_STEP,text:message,source});demo.events=demo.events.slice(0,30);if(x.event){showAlertNotice(message,true,kind);if(source==='Bluetooth (Simulated)'&&!document.hidden&&!demoCatchingUp)sendLocalAlert(message,kind);}}
+  if(x.event||prior?.active&&!x.state.active){const kind=x.event??'cleared',message=kind==='cleared'?t.name+': alert cleared':alertText(t,x.percent);demo.events.unshift({kind,minute:demo.step*DEMO_MINUTES_PER_STEP,text:message,source});demo.events=demo.events.slice(0,30);if(x.event){if(source==='Bluetooth (Simulated)'&&!document.hidden&&!demoCatchingUp)sendLocalAlert(message,kind);else if(!localNotificationEnabled)showAlertNotice(message,true,kind);}}
   return;
  }
- if(x.event){showAlertNotice(alertText(t,x.percent),false,x.event);status(alertText(t,x.percent));sendLocalAlert(alertText(t,x.percent),x.event);}
+ if(x.event)sendLocalAlert(alertText(t,x.percent),x.event);
 }
 const flagAddress=(/Edg/i.test(navigator.userAgent)?'edge':'chrome')+'://flags/#enable-experimental-web-platform-features';
 function bluetoothUI(){const c=ble.capabilities();$('scan').disabled=$('resumeScan').disabled=!c.native&&!c.direct;$('browserHelp').hidden=c.native;$('addBluetooth').hidden=c.native||c.direct;$('diagTargetLabel').hidden=!c.native;$('openDiag').textContent=c.native?'Open Diagnostics':'Pair Sensor';$('diagChooserHelp').hidden=c.native;
@@ -200,14 +200,16 @@ updateScanButton();
 window.addEventListener('pagehide',()=>{if(demoMode)backgroundDemo();else void ble.stop().catch(()=>{});});
 if(demoMode||!ble.native)$('permissions').hidden=true;else $('permissions').onclick=()=>run(ble.settings);
 localNotificationEnabled=load('localNotifications',false);
+function phoneNotificationResult(message){$('phoneNotificationResult').textContent=message;}
 function sendLocalAlert(message,kind){
- if(!localNotificationEnabled)return;
+ if(!localNotificationEnabled){showAlertNotice(message,demoMode,kind);return;}
  const title=(demoMode?'DEMO · ':'')+(kind==='repeat'?'Repeat Tank Alert':'Tank Alert');
- // Demo remains explicitly opted-in and uses only direct, foreground simulated readings.
- // Cloud alerts and background replay never generate real demo system notifications.
+ // A device notification is the only popup when enabled. The tank card and
+ // simulated event log still show alert status without duplicating the notification.
  void realBle.notify(message,title).then(delivered=>{
-  if(!delivered)status('Phone notification unavailable. Check browser or app notification permissions.');
- }).catch(e=>status('Phone notification failed: '+e.message));
+  if(!delivered){phoneNotificationResult('Phone notification not sent. Check browser and Android notification permissions.');status('Phone notification not sent: '+message);}
+  else phoneNotificationResult('Last phone notification submitted: '+message);
+ }).catch(e=>{phoneNotificationResult('Phone notification failed: '+e.message);status('Phone notification failed: '+message);});
 }
 function renderPhoneNotification(){
  $('notification').textContent=localNotificationEnabled?'Disable Phone Notifications':'Enable Phone Notifications';
@@ -216,12 +218,12 @@ function renderPhoneNotification(){
 $('notification').onclick=()=>run(async()=>{
  const b=$('notification');b.disabled=true;
  try{
-  if(localNotificationEnabled){localNotificationEnabled=false;status('Phone notifications disabled.');}
+  if(localNotificationEnabled){localNotificationEnabled=false;phoneNotificationResult('');status('Phone notifications disabled.');}
   else{
    localNotificationEnabled=await realBle.notificationsPermission();
    if(!localNotificationEnabled)status('Notifications not allowed or supported. Check site and device permissions.');
    else if(!await realBle.notificationsReady()){localNotificationEnabled=false;status('Phone notifications are not ready. Reload the app and try again.');}
-   else status(demoMode?'Real phone notifications enabled for simulated Bluetooth alerts.':'Phone notifications enabled.');
+   else{clearNotices();phoneNotificationResult('Ready. Send a test notification and swipe down from the top of your phone.');status(demoMode?'Real phone notifications enabled for simulated Bluetooth alerts.':'Phone notifications enabled.');}
   }
  }catch(e){localNotificationEnabled=false;throw e;}
  finally{save('localNotifications',localNotificationEnabled);renderPhoneNotification();b.disabled=false;}
@@ -369,7 +371,24 @@ $('demoSampleRelay').onclick=()=>run(async()=>{
  demo.relayOnline=true;save('relays',relays);
  deliverDemoRelay();drawDemo();renderDevices();
 });
-$('demoNotify').onclick=()=>run(async()=>{if(!demoMode)return;const b=$('demoNotify');b.disabled=true;try{if(!await realBle.notificationsPermission()){status('Notifications are not allowed or supported. Check browser or app notification permissions.');return;}const delivered=await realBle.notify('Sample Tank Alert: Black Water is 92% full (Over 85%). This is a demonstration.','DEMO · Tank Monitor');if(!delivered){status('System notification unavailable. Check notification permissions and reload the app if needed.');return;}status('Sample notification submitted to your device. Check the notification tray.');}finally{b.disabled=false;}});
+async function testPhoneNotification(b){
+ b.disabled=true;
+ try{
+  if(!await realBle.notificationsPermission()){
+   const message='Notifications not allowed. Check browser site permission and Android notification settings. Do not use private browsing.';phoneNotificationResult(message);status(message);return;
+  }
+  const title=demoMode?'DEMO · Tank Monitor':'Tank Monitor · Test';
+  const message=demoMode?'Sample Tank Alert: Black Water is 92% full (Over 85%). This is a demonstration.':'This is a test phone notification from My Tanks.';
+  const delivered=await realBle.notify(message,title);
+  if(!delivered){const error='System notification unavailable. Check notification permissions and reload the app.';phoneNotificationResult(error);status(error);return;}
+  const result='System notification submitted. Swipe down from the top of your phone to check Android notifications.';
+  phoneNotificationResult(result);status(result);
+ }catch(e){phoneNotificationResult('Test notification failed: '+e.message);throw e;}
+ finally{b.disabled=false;}
+}
+$('demoNotify').onclick=()=>run(()=>testPhoneNotification($('demoNotify')));
+$('testPhoneNotification').onclick=()=>run(()=>testPhoneNotification($('testPhoneNotification')));
+
 
 let colorEdited=false;
 function setColorChoice(key){const selected=Object.hasOwn(TANK_COLORS,key)?key:'blue';$('tankColorValue').value=selected;for(const b of $('tankColorChoices').querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.color===selected));}

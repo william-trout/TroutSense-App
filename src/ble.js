@@ -61,7 +61,7 @@ export async function notify(body,title='Tank Alert'){
  if(native){if((await LocalNotifications.checkPermissions()).display!=='granted')return false;await LocalNotifications.schedule({notifications:[{id:Math.floor(Math.random()*2147483646)+1,title,body}]});return true;}
  if(!('Notification'in window)||Notification.permission!=='granted')return false;
  const reg=await notificationRegistration();if(!reg?.active)return false;
- await reg.showNotification(title,{body});return true;
+ await reg.showNotification(title,{body,icon:new URL('./icon-192.png',reg.scope).href,tag:'mytanks-'+crypto.randomUUID()});return true;
 }
 async function session(id,fn){await initialize();await stop();try{await BleClient.connect(id,()=>{}, {timeout:35000});return await fn();}finally{try{await BleClient.disconnect(id);}catch{}}}
 export async function geometry(id,floor){return session(id,async()=>{if(floor!==undefined){if(!Number.isInteger(floor)||floor<50||floor>15000)throw Error('Floor outside firmware range');await BleClient.write(id,GATT.geometry,GATT.floor,u32(floor));}return {floorMm:view(await BleClient.read(id,GATT.geometry,GATT.floor)).getUint32(0,true),diameterMm:view(await BleClient.read(id,GATT.geometry,GATT.diameter)).getUint32(0,true)};});}

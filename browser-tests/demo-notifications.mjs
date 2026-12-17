@@ -18,7 +18,7 @@ try{
   // the last device-delivery boundary because headless cannot display Android's tray.
   ServiceWorkerRegistration.prototype.showNotification=async function(title,options){
    if(!this.active)throw Error('Missing active service worker');
-   window.notificationCalls.push({title,body:options.body});
+   window.notificationCalls.push({title,body:options.body,tag:options.tag,icon:options.icon});
   };
  });
  // Open the demo directly on a fresh origin, not via an already registered live page.
@@ -42,11 +42,13 @@ try{
  await page.locator('#alertForm').getByRole('button',{name:'Save',exact:true}).click();
  await step();
  assert.deepEqual(await calls(),[]);
+ assert.equal(await page.locator('#alertNotices').isVisible(),true);
  await page.evaluate(()=>{window.denyDemoPermission=false;});
  await toggle.click();
  await page.waitForFunction(()=>document.getElementById('notification').textContent==='Disable Phone Notifications');
  assert.match(await page.locator('#phoneNotificationStatus').innerText(),/Real phone notifications/);
  assert.equal(await page.evaluate(()=>window.permissionRequests),2);
+ assert.equal(await page.locator('#alertNotices').isHidden(),true);
  // Cooldown has not been reset by opting in. No fresh-water alert until +70 min.
  for(let i=0;i<5;i++)await step();
  assert.equal((await calls()).filter(x=>/Fresh water/i.test(x.body)).length,0);
@@ -54,13 +56,16 @@ try{
  await page.waitForFunction(()=>window.notificationCalls.some(x=>/Fresh water/i.test(x.body)&&x.title==='DEMO · Repeat Tank Alert'));
  const freshCount=(await calls()).filter(x=>/Fresh water/i.test(x.body)).length;
  assert.equal(freshCount,1);
- assert.ok((await calls()).every(x=>x.title.startsWith('DEMO · ')));
+ assert.ok((await calls()).every(x=>x.title.startsWith('DEMO · ')&&x.tag.startsWith('mytanks-')&&x.icon.endsWith('/icon-192.png')));
+ assert.equal(await page.locator('#alertNotices').isHidden(),true);
+ assert.match(await page.locator('#phoneNotificationResult').textContent(),/Last phone notification submitted/);
  // Opting out stops future real notifications but simulated alerts continue.
  await toggle.click();
  const total=(await calls()).length;
  for(let i=0;i<6;i++)await step();
  assert.equal((await calls()).length,total);
  assert.match(await page.locator('#demoEvents').innerText(),/\+130 min · REPEAT · Fresh water/i);
+ assert.equal(await page.locator('#alertNotices').isVisible(),true);
  // Even when opt-in is enabled, simulated cloud readings do not send real messages.
  await toggle.click();
  await page.waitForFunction(()=>document.getElementById('notification').textContent==='Disable Phone Notifications');
@@ -73,11 +78,14 @@ try{
  await page.locator('#demoNotify').click();
  await page.waitForFunction(n=>window.notificationCalls.length===n+1,total);
  assert.match((await calls()).at(-1).body,/demonstration/i);
+ await page.locator('#testPhoneNotification').click();
+ await page.waitForFunction(n=>window.notificationCalls.length===n+2,total);
+ assert.match(await page.locator('#phoneNotificationResult').textContent(),/swipe down/i);
  // Demo never sets live opt-in; reload also revokes the in-memory demo opt-in.
  assert.equal(await page.evaluate(()=>localStorage.getItem('localNotifications')),null);
  await page.reload();
  await page.waitForFunction(()=>document.getElementById('notification')?.textContent==='Enable Phone Notifications'&&document.getElementById('phoneNotificationStatus')?.textContent==='Not enabled.');
  assert.equal(await toggle.textContent(),'Enable Phone Notifications');
  assert.deepEqual(errors,[]);
- console.log('Demo notification browser regression passed: permission denial, explicit opt-in, cooldown, opt-out, no real cloud push, sample, reset and direct-page service worker.');
+ console.log('Demo notification browser regression passed: permission denial, explicit opt-in, cooldown, opt-out, no real cloud push, sample, no duplicate in-page alert, reset and direct-page service worker.');
 }finally{await browser?.close();server.kill();}

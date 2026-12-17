@@ -6,7 +6,7 @@ App v0.1.19 supports discovery, locally persistent named relay records, and many
 Future: continuous passive XM126 scanning; deduplicate bursts by sensor identity and measurement identity; shared site-level alert state; local authenticated REST API; TLS cloud reporting; Wi-Fi OTA with verified image and automatic reboot/rollback. Cloud email first; SMS optional. Phone-local notifications continue when app is active. Do not promise background phone notifications without a separately implemented and tested push service.
 
 
-## Virtual hardware laboratory (MyTanks 0.1.37)
+## Virtual hardware laboratory (MyTanks 0.1.38)
 
 Open Demo from the main page or append ?demo=1. The same Nearby Devices, Tank Setup,
 Alerts, Diagnostics, and My Relays screens are used; a virtual transport emits three
@@ -83,3 +83,12 @@ Never send customer passwords to a relay. User-session authentication and device
 authentication must be independently scoped to the account and device. Push delivery
 and remote sign-in from a new installation are future work. The old single-household
 prototype server is not a public multi-tenant production backend.
+
+
+In v0.1.38, enabled local device notifications no longer also show an in-page
+popup. Tank cards and demo event history remain available. The Phone Notifications
+panel offers a test and reports accepted notification requests or errors. The web
+implementation calls persistent service-worker notifications, not browser dialogs.
+Actual Android notification visibility depends on browser site/OS permissions
+and browser mode; private browsing is not a supported notification environment.
+The browser cannot guarantee or inspect Android's notification shade.
