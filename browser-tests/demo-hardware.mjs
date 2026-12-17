@@ -56,6 +56,10 @@ try{
  for(const box of await page.locator('#relayTankChoices input').all())await box.check();
  await page.locator('#relayNetwork').selectOption('Demo RV Wi-Fi');
  await page.locator('#relayForm').getByRole('button',{name:'Save',exact:true}).click();
+ await page.locator('#relays').getByText('Offline · Simulated Wi-Fi',{exact:true}).waitFor();
+ assert.equal(await page.locator('#demoRelayWiFi').isEnabled(),true);
+ assert.equal(await page.locator('#demoRelayWiFi').isChecked(),false);
+ await page.locator('#demoRelayWiFi').check();
  await page.locator('#relays').getByText('Online · Simulated Wi-Fi',{exact:true}).waitFor();
  // A virtual connection uses the existing diagnostics dialog.
  await page.locator('summary').filter({hasText:/^Diagnostics$/}).click();
@@ -89,12 +93,28 @@ try{
  assert.equal(await first.locator('.alert-cooldown').innerText(),'Next Alert Eligible In: 60 min');
  assert.match(await page.locator('#demoEvents').innerText(),/\+70 min · REPEAT · Fresh Water/);
  assert.equal(await page.locator('#firmwareUpdates').isHidden(),true);
- // The sample shortcut must establish actual coverage, not merely show Wi-Fi checked.
+ // Loading sample tanks and adding the sample relay are two independent actions.
  await page.reload();
  await page.getByText('4 Qualified Devices Found',{exact:true}).waitFor();
  await page.locator('#demoPause').click();
+ assert.equal(await page.locator('#demoSampleRelay').isDisabled(),true);
  await page.locator('#demoSamples').click();
  assert.equal(await page.locator('#tanks article').count(),3);
+ assert.equal(await page.locator('#relays article').count(),0);
+ assert.equal(await page.locator('#demoRelayWiFi').isDisabled(),true);
+ assert.equal(await page.locator('#demoRelayWiFi').isChecked(),false);
+ await page.locator('#demoSampleRelay').click();
+ assert.equal(await page.locator('#relays article').count(),1);
+ assert.equal(await page.locator('#demoSampleRelay').isDisabled(),true);
+ assert.equal(await page.locator('#demoRelayWiFi').isEnabled(),true);
+ assert.equal(await page.locator('#demoRelayWiFi').isChecked(),false);
+ assert.equal(await page.locator('#tanks').getByText(/Relay Assignment: My RV/).count(),3);
+ await page.getByText('Demo Settings',{exact:true}).and(page.locator('summary')).click();
+ assert.equal(await page.locator('#demoSampleRelay').isHidden(),true);
+ assert.equal(await page.locator('#demoRelayWiFi').isHidden(),true);
+ assert.equal(await page.locator('#tanks article').count(),3);
+ await page.getByText('Demo Settings',{exact:true}).and(page.locator('summary')).click();
+ await page.locator('#demoRelayWiFi').check();
  assert.match(await page.locator('#demoRelayStatus').innerText(),/Monitoring 3 of 3 tanks/);
  assert.equal(await page.locator('#demoRelayWiFi').isChecked(),true);
  await page.locator('#demoPhoneRange').uncheck();
@@ -108,6 +128,17 @@ try{
  assert.deepEqual(await page.locator('#tanks .last-reading').allTextContents(),lastReadings);
  await page.locator('#demoRelayWiFi').check();
  assert.equal(await page.locator('#tanks').getByText('Last Known • Stale',{exact:true}).count(),0);
+ // Removal must clear and protect Wi-Fi; re-adding must start disconnected.
+ await page.locator('#demoPhoneRange').check();
+ await page.locator('#relays').getByRole('button',{name:'Setup'}).click();
+ page.once('dialog',d=>d.accept());
+ await page.locator('#removeRelay').click();
+ await page.locator('#relayDialog').waitFor({state:'hidden'});
+ assert.equal(await page.locator('#demoRelayWiFi').isDisabled(),true);
+ assert.equal(await page.locator('#demoRelayWiFi').isChecked(),false);
+ await page.locator('#demoSampleRelay').click();
+ assert.equal(await page.locator('#demoRelayWiFi').isEnabled(),true);
+ assert.equal(await page.locator('#demoRelayWiFi').isChecked(),false);
  const isolated=await page.evaluate(keys=>({data:Object.fromEntries(keys.map(k=>[k,localStorage.getItem(k)])),token:sessionStorage.getItem('cloudToken')}),Object.keys(sentinel));
  assert.deepEqual(isolated.data,sentinel);assert.equal(isolated.token,'real-token-sentinel');
  assert.deepEqual(externalRequests,[]);

@@ -32,7 +32,7 @@ export function demoAdvertisement(s,step,now){
 export class DemoHardware{
  native=true; // Use the app's in-page device selector instead of opening a real OS chooser.
  constructor(now=Date.now()){
-  this.start=now;this.now=now;this.step=0;this.active=false;this.phoneInRange=true;this.relayOnline=true;
+  this.start=now;this.now=now;this.step=0;this.active=false;this.phoneInRange=true;this.relayOnline=false;
   this.events=[];this.queue=new Map();this.delivered=new Map();this.configs=new Map();
  }
  capabilities(){return {native:true,secure:true,bluetooth:true,direct:true,pair:true};}
@@ -67,6 +67,7 @@ export class DemoHardware{
  // reading per assigned tank while offline; never route unassigned or removed devices.
  relayDeliveries(relays,tankMacs){
   const provisioned=relays.find(r=>r.id===DEMO_RELAY_ID&&r.provisioned&&r.network===DEMO_NETWORK);
+  if(!provisioned)this.relayOnline=false;
   const allowed=new Map();
   for(const id of provisioned?.tankIds??[]){const sensor=DEMO_SENSORS.find(s=>s.mac===tankMacs[id]);if(sensor)allowed.set(id,sensor);}
   for(const id of this.queue.keys())if(!allowed.has(id))this.queue.delete(id);

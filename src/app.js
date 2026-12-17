@@ -228,20 +228,25 @@ function deliverDemoRelay(){
  if(!demoMode)return;
  for(const item of demo.relayDeliveries(relays,tankMacs)){const tank=tanks.find(t=>t.id===item.tankId);if(tank)acceptReading(tank,item.reading,'Gateway/cloud (Simulated)');}
 }
+function demoRelayConfigured(){return relays.find(r=>r.id===DEMO_RELAY_ID&&r.provisioned&&r.network===DEMO_NETWORK);}
+function demoRelayTargets(){return tanks.filter(t=>DEMO_SENSORS.some(s=>s.mac===tankMacs[t.id]));}
+function demoHasThreeTanks(){return DEMO_SENSORS.every(s=>tanks.some(t=>tankMacs[t.id]===s.mac));}
 function drawDemo(){
  if(!demoMode)return;
  $('demoClock').textContent='Simulated time: +'+demo.step*DEMO_MINUTES_PER_STEP+' min · 5 seconds = 10 simulated minutes';
  $('demoPhoneRange').checked=demo.phoneInRange;
- const configured=relays.find(r=>r.id===DEMO_RELAY_ID&&r.provisioned&&r.network===DEMO_NETWORK);
+ const configured=demoRelayConfigured();
+ if(!configured)demo.relayOnline=false;
  const covered=tanks.filter(t=>configured?.tankIds.includes(t.id)&&DEMO_SENSORS.some(s=>s.mac===tankMacs[t.id]));
  const uncovered=tanks.filter(t=>!covered.includes(t));
  $('demoRelayWiFi').disabled=!configured;$('demoRelayWiFi').checked=!!configured&&demo.relayOnline;
- $('demoRelayStatus').textContent=configured?(demo.relayOnline?'Virtual relay online · Monitoring '+covered.length+' of '+tanks.length+' tanks':'Virtual relay offline · '+demo.queue.size+' latest readings queued')+(uncovered.length?' · No relay coverage: '+uncovered.map(t=>t.name).join(', '):''):'Virtual relay not configured. Use Add Relay in Nearby Devices, or Load Sample Tanks + Relay.';
+ $('demoRelayStatus').textContent=configured?(demo.relayOnline?'Virtual relay online · Monitoring '+covered.length+' of '+tanks.length+' tanks':'Virtual relay offline · '+demo.queue.size+' latest readings queued')+(uncovered.length?' · No relay coverage: '+uncovered.map(t=>t.name).join(', '):''):'Virtual relay not configured. Use Load Sample Relay after loading the three tanks, or Add Relay in Nearby Devices.';
  const root=$('demoEvents');root.replaceChildren();
  if(!demo.events.length)root.append(el('p','No simulated alerts yet.'));
  for(const e of demo.events){const item=el('div','+'+e.minute+' min · '+(e.kind==='initial'?'ALERT':e.kind==='repeat'?'REPEAT':'CLEARED')+' · '+e.text+' · '+e.source,'demo-event '+(e.kind==='cleared'?'cleared':'demo-alert'));root.append(item);}
  $('demoPause').textContent=demoTimer?'Pause':'Resume';
  $('demoSamples').disabled=tanks.length>0;
+ $('demoSampleRelay').disabled=!demoHasThreeTanks()||!!configured;
  renderTanks();renderRelays();
 }
 function stepDemo(){if(!demoMode)return;demo.advance();deliverDemoRelay();drawDemo();}
@@ -253,17 +258,19 @@ $('demoPause').onclick=()=>{if(!demoMode)return;if(demoTimer)pauseDemo();else pl
 $('demoStep').onclick=()=>{pauseDemo();stepDemo();};
 $('demoReset').onclick=()=>{if(demoMode&&confirm('Reset virtual devices, tanks and relay settings? Live settings will not change.'))location.reload();};
 $('demoPhoneRange').onchange=()=>{if(!demoMode)return;demo.phoneInRange=$('demoPhoneRange').checked;if(!demo.phoneInRange){devices.clear();nearbyRelays.clear();rawSeen.clear();qualifiedSeen.clear();lastTelemetryAt=0;renderDevices();}else demo.emit();drawDemo();updateScanButton();};
-$('demoRelayWiFi').onchange=()=>{if(!demoMode)return;demo.relayOnline=$('demoRelayWiFi').checked;deliverDemoRelay();drawDemo();};
+$('demoRelayWiFi').onchange=()=>{if(!demoMode)return;demo.relayOnline=!!demoRelayConfigured()&&$('demoRelayWiFi').checked;deliverDemoRelay();drawDemo();};
 $('demoSamples').onclick=()=>run(()=>{
  if(!demoMode||tanks.length)return;
  tanks=createDemo(demo.now).tanks;
  for(let i=0;i<tanks.length;i++){const t=tanks[i],s=DEMO_SENSORS[i];aliases[t.id]=s.id;tankMacs[t.id]=s.mac;sensorNames[s.id]={advertisedName:'XM126 - '+s.mac};const d=devices.get(s.id);if(d?.reading)readings[t.id]={...d.reading,source:'Bluetooth (Simulated)'};}
- // The sample shortcut is a complete, ready-to-monitor system. Manual discovery
- // remains available when entering the demo without using the sample shortcut.
- const existing=relays.find(r=>r.id===DEMO_RELAY_ID);
- relays=[...relays.filter(r=>r.id!==DEMO_RELAY_ID),{id:DEMO_RELAY_ID,name:existing?.name??'My RV',tankIds:tanks.map(t=>t.id),network:DEMO_NETWORK,provisioned:true}];
- demo.relayOnline=true;save('relays',relays);
  persist();demo.emit();deliverDemoRelay();drawDemo();renderDevices();
+});
+$('demoSampleRelay').onclick=()=>run(()=>{
+ if(!demoMode||!demoHasThreeTanks()||demoRelayConfigured())return;
+ const existing=relays.find(r=>r.id===DEMO_RELAY_ID);
+ relays=[...relays.filter(r=>r.id!==DEMO_RELAY_ID),{id:DEMO_RELAY_ID,name:existing?.name??'My RV',tankIds:demoRelayTargets().map(t=>t.id),network:DEMO_NETWORK,provisioned:true}];
+ demo.relayOnline=false;save('relays',relays);
+ deliverDemoRelay();drawDemo();renderDevices();
 });
 $('demoNotify').onclick=()=>run(async()=>{if(!demoMode)return;const b=$('demoNotify');b.disabled=true;try{if(!await realBle.notificationsPermission()){status('Notifications are not allowed or supported. Check browser or app notification permissions.');return;}const delivered=await realBle.notify('Sample Tank Alert: Black Water is 92% full (Over 85%). This is a demonstration.','DEMO · Tank Monitor');if(!delivered){status('System notification unavailable. Check notification permissions and reload the app if needed.');return;}status('Sample notification submitted to your device. Check the notification tray.');}finally{b.disabled=false;}});
 

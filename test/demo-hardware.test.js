@@ -19,10 +19,22 @@ test('relay only delivers configured assigned sensor readings, even with phone o
  const d=new DemoHardware(100000000);d.phoneInRange=false;
  assert.deepEqual(d.relayDeliveries([],macs),[]);
  assert.deepEqual(d.relayDeliveries([{...configured,provisioned:false}],macs),[]);
+ assert.equal(d.relayOnline,false);
+ assert.deepEqual(d.relayDeliveries([configured],macs),[]);
+ d.relayOnline=true;
  const rows=d.relayDeliveries([configured],macs);
  assert.deepEqual(rows.map(x=>x.tankId),['fresh','gray']);assert.equal(rows[0].reading.distanceMm,demoAdvertisement(DEMO_SENSORS[0],0,d.now).reading.distanceMm);
  assert.deepEqual(d.relayDeliveries([configured],macs),[]);
  d.advance();assert.equal(d.relayDeliveries([configured],macs).length,2);
+});
+test('removing or unconfiguring a relay disconnects Wi-Fi',()=>{
+ const d=new DemoHardware(100000000);
+ d.relayOnline=true;d.relayDeliveries([configured],macs);
+ assert.equal(d.relayOnline,true);
+ d.relayDeliveries([],macs);assert.equal(d.relayOnline,false);
+ assert.deepEqual(d.relayDeliveries([configured],macs),[]);
+ d.relayOnline=true;d.relayDeliveries([{...configured,network:''}],macs);
+ assert.equal(d.relayOnline,false);
 });
 test('offline relay buffers the latest assigned readings and drops removed assignments',()=>{
  const d=new DemoHardware(100000000);d.relayOnline=false;d.relayDeliveries([configured],macs);d.advance();d.relayDeliveries([configured],macs);assert.equal(d.queue.size,2);
