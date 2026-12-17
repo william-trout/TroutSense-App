@@ -127,3 +127,27 @@ test('one-time pool binds a code to the first successful MAC, not a factory-know
  const invalid=await provision('FEDCBA987654','invalid');
  assert.equal(invalid.status,403);assert.equal(invalid.body.error.field,'code');
 });
+
+test('account-only configuration backup is isolated, revisioned and contains no readings',async()=>{
+ const api=new MockCloudApi(),first=new DemoCloud(api),second=new DemoCloud(api),other=new DemoCloud(api);
+ await first.authenticate(DEFAULT_CLOUD_URL,'shared','fake-password',true);
+ assert.deepEqual(first.readAccountConfiguration(),{tanks:null,revision:0});
+ const definition={...t,color:'purple',reading:reading(1),browserId:'private'};
+ const saved=first.saveAccountConfiguration([definition],0);
+ assert.equal(saved.revision,1);
+ assert.equal(saved.tanks[0].color,'purple');
+ assert.equal(saved.tanks[0].sensorMac,t.sensorMac);
+ assert.equal(saved.tanks[0].reading,undefined);
+ assert.equal(saved.tanks[0].browserId,undefined);
+ assert.deepEqual(first.pull(),{});
+ await second.authenticate(DEFAULT_CLOUD_URL,'shared','fake-password',false);
+ assert.deepEqual(second.readAccountConfiguration(),saved);
+ const changed=second.saveAccountConfiguration([{...definition,name:'Renamed'}],1);
+ assert.equal(changed.revision,2);
+ assert.throws(()=>first.saveAccountConfiguration([definition],1),/changed/);
+ assert.equal(first.readAccountConfiguration().tanks[0].name,'Renamed');
+ await other.authenticate(DEFAULT_CLOUD_URL,'other','fake-password',true);
+ assert.deepEqual(other.readAccountConfiguration(),{tanks:null,revision:0});
+ first.signOut();
+ assert.throws(()=>first.readAccountConfiguration(),/Sign in/);
+});

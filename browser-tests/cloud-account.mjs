@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict';
+import {chromium} from 'playwright';
+import {spawn} from 'node:child_process';
+const base=process.env.DEMO_TEST_URL??'http://127.0.0.1:4187/';
+const server=process.env.DEMO_TEST_URL?null:spawn(process.execPath,['node_modules/vite/bin/vite.js','preview','--host','127.0.0.1','--port','4187','--strictPort'],{stdio:'inherit'});
+let browser;
+try{
+ for(let i=0;i<60;i++){try{if((await fetch(base)).ok)break;}catch{}await new Promise(r=>setTimeout(r,250));}
+ browser=await chromium.launch({headless:true,...(process.env.DEMO_CHROMIUM?{executablePath:process.env.DEMO_CHROMIUM,args:['--no-sandbox']}:{})});
+ const page=await browser.newPage({viewport:{width:384,height:832},isMobile:true,hasTouch:true});
+ const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.goto(base+'?demo=1');
+ const settings=page.locator('#cloudAccountSettings');
+ assert.equal(await settings.getAttribute('open'),null);
+ await page.locator('#demoSamples').click();
+ await page.locator('#tanks article').first().getByRole('button',{name:'Setup'}).click();
+ const tankPanel=page.locator('#tankCloudAccount');
+ assert.equal(await tankPanel.getAttribute('open'),null);
+ await tankPanel.locator('summary').click();
+ await tankPanel.getByRole('button',{name:'Sign In / Create Account'}).click();
+ await page.locator('#cloudAccountDialog').waitFor();
+ await page.locator('#cloud input[name=account]').fill('shared-demo');
+ await page.locator('#cloud input[name=password]').fill('example-demo-password');
+ await page.locator('#createCloudAccount').click();
+ await page.locator('#cloudAccountDialog').waitFor({state:'hidden'});
+ assert.equal(await tankPanel.getAttribute('open'),null);
+ assert.match(await tankPanel.locator('summary').innerText(),/shared-demo/);
+ assert.equal(await page.locator('#cloud input[name=password]').inputValue(),'');
+ assert.equal(await page.locator('#editor').isVisible(),true);
+ await page.locator('#cancel').click();
+ assert.match(await settings.locator('summary').innerText(),/shared-demo/);
+ assert.equal(await page.locator('#cloudSetup').isHidden(),true);
+ // Account-only setup stores configuration, not measurements.
+ await page.locator('#demoSettings details').filter({hasText:'Cloud API Simulation'}).first().locator('summary').click();
+ assert.match(await page.locator('#demoApiLog').innerText(),/PUT \/api\/v1\/configuration → 200/);
+ assert.doesNotMatch(await page.locator('#demoApiLog').innerText(),/POST .*\/readings/);
+ await page.locator('#demoSampleRelay').click();
+ assert.equal(await page.locator('#relayCloudDetails').getAttribute('open'),null);
+ assert.match(await page.locator('#relayAccountSummary').innerText(),/shared-demo/);
+ assert.equal(await page.locator('#relayCloudPassword').isHidden(),true);
+ assert.equal(await page.locator('#relayCloudPassword').inputValue(),'');
+ assert.equal(await page.locator('#relayClaimCode').isVisible(),true);
+ await page.locator('#provisionRelay').click();
+ await page.locator('#relayDialog').waitFor({state:'hidden'});
+ assert.match(await page.locator('#cloudStatus').textContent(),/shared-demo/);
+ assert.equal(await page.locator('#relayCloudPassword').inputValue(),'');
+ assert.equal(await page.evaluate(()=>[...Object.values(localStorage),...Object.values(sessionStorage)].some(x=>x.includes('example-demo-password')||x.includes('shared-demo'))),false);
+ assert.deepEqual(errors,[]);
+ console.log('Cloud account browser checks passed');
+}finally{await browser?.close();server?.kill();}

@@ -41,6 +41,8 @@ export class DemoCloud {
  owned(id){const r=this.#registered.get(id);return this.signedIn&&r?.owner===this.active&&r.url===this.account.url;}
  registered(id){return this.#registered.has(id);}
  covered(relays){return relays.some(r=>this.owned(r.id)&&r.provisioned&&r.tankIds.length);}
+ readAccountConfiguration(){return this.#request('GET','/configuration');}
+ saveAccountConfiguration(tanks,revision){return this.#request('PUT','/configuration',{tanks,revision});}
  syncConfiguration(relay, tanks){
   if(!this.owned(relay.id)||!this.online)return;
   const signature=JSON.stringify(tanks);

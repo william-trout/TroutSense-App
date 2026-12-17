@@ -8,8 +8,10 @@ body as the proposed HTTP interface. It never connects to the selected URL.
 
 ## Clients and trust boundaries
 
-- My Tanks uses a user session returned by account creation/sign-in/provisioning.
-  It can configure its own relay, read its account's latest data and configure notifications.
+- Accounts are optional for direct Bluetooth monitoring. My Tanks uses a single in-memory user session returned by account creation/sign-in/provisioning. Account names, passwords and session tokens are never saved in browser storage.
+- The Cloud Account panel is collapsed by default in Settings and Tank Setup; relay provisioning expands it when sign-in is needed. An already signed-in user claims the relay using the existing session and package ownership code.
+- Account configuration backup is available even without a relay. It contains tank settings and stable sensor MACs only; no telemetry, browser device handles or alert history. The simulated cloud exposes revision-checked GET/PUT configuration endpoints. Existing different cloud settings require user confirmation before local replacement.
+- The user session can configure its own relay, read its account's latest data and configure notifications.
 - The relay uses a different, issued device credential for uploading observations.
   It cannot authenticate as the user or read account information. Its token is never
   derived from a public MAC address. The mock transfers this into an isolated
@@ -38,6 +40,8 @@ are not implemented by the in-browser mock.
 | POST /provision | None | username, password, relayId, ownershipCode | 201 (new account) or 200: sessionToken, account, claim |
 | DELETE /sessions/current | User | — | 200: ok |
 | POST /relay-claims | User | relayId, ownershipCode | 200: claim, account |
+| GET /configuration | User | — | 200: tanks (null if never saved), revision |
+| PUT /configuration | User | tanks, revision | 200: tanks, new revision (409 if revision differs) |
 | PUT /relays/{relayId}/configuration | Owner | tanks (array of Tank objects) | 200: ok |
 | POST /relays/{relayId}/readings | That relay | tankId, sensorMac, reading | 200: accepted (boolean) |
 | GET /readings/latest | User | — | 200: readings, alertStates (objects keyed by tank ID) |

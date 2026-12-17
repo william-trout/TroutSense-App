@@ -41,3 +41,12 @@ body.demo-mode{background:#956641;min-height:100vh}.demo-mode header{background:
 #relayForm .relay-password-toggle{display:block;margin:-7px 0 9px;min-height:36px;padding:5px 0}#relaySubmitStatus{font-size:.9rem;font-weight:600;margin:8px 0 0;overflow-wrap:anywhere;color:#124c52}#relaySubmitStatus.relay-submit-error{color:#b42318}
 
 #noUpdatesDialog{width:min(94%,400px)}#noUpdatesDialog .actions{margin-bottom:0}
+
+/* Compact account disclosure: status visible without taking up form space. */
+.cloud-account-panel{margin:8px 0}
+section>.cloud-account-panel{margin:0}
+.cloud-account-panel summary small{display:inline-block;margin-left:6px;font-size:.78rem;font-weight:400;overflow-wrap:anywhere;max-width:100%;vertical-align:middle}
+.cloud-account-panel p{font-size:.87rem;margin:8px 0}
+.cloud-account-panel .actions{margin:4px 0}
+dialog .cloud-account-panel{padding:9px;border:1px solid #d5e1e3;border-radius:7px}
+#relayCloud .cloud-account-panel{border:0;padding:0;margin:6px 0}

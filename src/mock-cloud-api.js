@@ -1,4 +1,5 @@
 import {evaluate,alertText,resetAlertState,sameBurst,validTank} from './model.js';
+import {tankColorKey} from './tank-colors.js';
 import {DEMO_SENSORS} from './demo-hardware.js';
 import {RELAY_MANIFEST,relayUpdateBusy} from './virtual-relay.js';
 export const DEMO_CLAIM_CODE='DEMO-0010';
@@ -75,7 +76,7 @@ export class MockCloudApi {
   if(create&&old)reject(409,'ACCOUNT_EXISTS','Demo account already exists. Sign in instead.');
   if(!create&&(!old||old.digest!==digest))reject(401,'INVALID_LOGIN','Invalid demo account or password.','password');
   if(provision)this.#checkClaim(url,body.relayId,body.ownershipCode);
-  const a=old??{id:crypto.randomUUID(),url,name,digest,alerts:blankAlerts(),readings:new Map(),states:new Map(),rules:new Map(),events:[]};
+  const a=old??{id:crypto.randomUUID(),url,name,digest,configuration:null,configurationRevision:0,alerts:blankAlerts(),readings:new Map(),states:new Map(),rules:new Map(),events:[]};
   const claim=provision?this.#claim(a,body.relayId,body.ownershipCode):null;
   if(!old)this.#accounts.set(key,a);
   return [create?201:200,{...this.#session(a),...(claim?{claim}:{})}];
@@ -115,6 +116,15 @@ export class MockCloudApi {
   const a=this.#account(url,bearer);
   if(method==='DELETE'&&p==='/sessions/current'){this.#sessions.delete(bearer);return [200,{ok:true}];}
   if(method==='POST'&&p==='/relay-claims'){const claim=this.#claim(a,b?.relayId,b?.ownershipCode);return [200,{claim,account:this.#public(a)}];}
+  if(method==='GET'&&p==='/configuration')return [200,{tanks:a.configuration,revision:a.configurationRevision}];
+  if(method==='PUT'&&p==='/configuration'){
+   const tanks=b?.tanks;
+   if(!Array.isArray(tanks)||tanks.length>50||!tanks.every(t=>validTank(t)&&DEMO_SENSORS.some(s=>s.mac===t.sensorMac))||new Set(tanks.map(t=>t.id)).size!==tanks.length||new Set(tanks.map(t=>t.sensorMac)).size!==tanks.length)reject(400,'INVALID_CONFIGURATION','Invalid tank or sensor configuration.');
+   if(b.revision!==a.configurationRevision)reject(409,'CONFIGURATION_CHANGED','Cloud tank settings have changed. Sign in again to review them.');
+   // Explicitly allowlist configuration only: no readings, device IDs, or alert history.
+   a.configuration=tanks.map(t=>({id:t.id,name:t.name,color:tankColorKey(t),fullMm:t.fullMm,emptyMm:t.emptyMm,sensorMac:t.sensorMac,alert:{enabled:t.alert.enabled,direction:t.alert.direction,threshold:t.alert.threshold,confirm:t.alert.confirm,repeatMinutes:t.alert.repeatMinutes,hysteresis:t.alert.hysteresis}}));
+   return [200,{tanks:a.configuration,revision:++a.configurationRevision}];
+  }
   if(method==='GET'&&p==='/firmware/relay')return [200,{manifest:RELAY_MANIFEST}];
   if(match&&method==='POST'&&match[2]==='firmware'){
    const d=this.#owner(url,match[1]);if(d?.owner!==a)reject(403,'NOT_OWNER','This relay belongs to another account.');
