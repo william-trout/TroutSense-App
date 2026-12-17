@@ -70,6 +70,8 @@ try{
  await page.locator('#demoStep').click();
  assert.equal(await page.locator('#tanks').getByText('Gateway/cloud (Simulated)',{exact:false}).count(),3);
  assert.match(await page.locator('#demoEvents').innerText(),/Fresh Water/);
+ assert.equal(await first.locator('.alert-cooldown').innerText(),'Next Alert Eligible In: 60 min');
+ assert.match(await page.locator('#demoEvents').innerText(),/\+10 min · ALERT · Fresh Water/);
  const last=await first.locator('.last-reading').innerText();
  await page.locator('#demoRelayWiFi').uncheck();
  await page.locator('#demoStep').click();await page.locator('#demoStep').click();
@@ -77,6 +79,13 @@ try{
  assert.match(await page.locator('#demoRelayStatus').innerText(),/3 latest readings queued/);
  await page.locator('#demoRelayWiFi').check();
  assert.notEqual(await first.locator('.last-reading').innerText(),last);
+ assert.equal(await first.locator('.alert-cooldown').innerText(),'Next Alert Eligible In: 40 min');
+ for(let i=0;i<3;i++)await page.locator('#demoStep').click();
+ assert.equal(await first.locator('.alert-cooldown').innerText(),'Next Alert Eligible In: 10 min');
+ assert.equal((await page.locator('#demoEvents').innerText()).match(/ · (?:ALERT|REPEAT) · Fresh Water/g)?.length,1);
+ await page.locator('#demoStep').click();
+ assert.equal(await first.locator('.alert-cooldown').innerText(),'Next Alert Eligible In: 60 min');
+ assert.match(await page.locator('#demoEvents').innerText(),/\+70 min · REPEAT · Fresh Water/);
  assert.equal(await page.locator('#firmwareUpdates').isHidden(),true);
  const isolated=await page.evaluate(keys=>({data:Object.fromEntries(keys.map(k=>[k,localStorage.getItem(k)])),token:sessionStorage.getItem('cloudToken')}),Object.keys(sentinel));
  assert.deepEqual(isolated.data,sentinel);assert.equal(isolated.token,'real-token-sentinel');
