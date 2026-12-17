@@ -6,13 +6,13 @@ App v0.1.19 supports discovery, locally persistent named relay records, and many
 Future: continuous passive XM126 scanning; deduplicate bursts by sensor identity and measurement identity; shared site-level alert state; local authenticated REST API; TLS cloud reporting; Wi-Fi OTA with verified image and automatic reboot/rollback. Cloud email first; SMS optional. Phone-local notifications continue when app is active. Do not promise background phone notifications without a separately implemented and tested push service.
 
 
-## Virtual hardware laboratory (MyTanks 0.1.32)
+## Virtual hardware laboratory (MyTanks 0.1.33)
 
 Open Demo from the main page or append ?demo=1. The same Nearby Devices, Tank Setup,
 Alerts, Diagnostics, and MyRelays screens are used; a virtual transport emits three
 BTHome XM126 advertisements and one TankRelay advertisement. Virtual sensor addresses
 are 02:00:00:00:00:01 through :03 and relay ID is 020000000010. They initially have no
-tank assignments. The Demo Settings accordion contains all simulation controls. Load Sample Tanks creates three tanks without a relay. Load Sample
+tank assignments. The Demo Settings accordion contains the sample setup and connectivity controls. Load Sample Sensors creates three tanks without a relay. Load Sample
 Relay then configures the virtual relay and assigns the three tanks, but leaves Wi-Fi
 disconnected. Synthetic readings go
 through the production BTHome decoder and alert evaluator. Calibration is applied in
@@ -27,7 +27,11 @@ measurements. Uncheck Relay Wi-Fi Connected to hold the latest reading per assig
 tank, then restore it to deliver the queued measurements. The mock gateway and phone
 readings use identical identity/fingerprint, so duplicate deliveries do not count
 twice toward alerts. Simulated time advances ten minutes every five seconds, or
-manually with Next Reading. Pause freezes the clock.
+manually with Next Reading under the MyTanks Bluetooth Simulation status. Pause freezes
+the simulation clock and stops automatic phone and relay measurements; virtual discovery
+remains available for setup. Next Reading advances exactly one step and stays in manual mode.
+Restart Bluetooth Readings resumes automatic steps. The controls remain accessible even
+with Demo Settings collapsed.
 
 The mode uses an isolated in-memory session and never reads/writes live local storage,
 claims physical devices, flashes firmware, uses real Wi-Fi credentials, uploads to

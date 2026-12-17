@@ -27,6 +27,8 @@ try{
  await page.getByText('Demo',{exact:true}).and(page.locator('summary')).click();
  await page.locator('#demoToggle').click();await page.waitForURL(u=>u.searchParams.get('demo')==='1');
  await page.locator('#demoPause').click();
+ assert.equal(await page.locator('#demoPause').innerText(),'Restart Bluetooth Readings');
+ assert.equal(await page.locator('#dashboardScanState').innerText(),'Bluetooth Simulation Paused');
  await page.getByText('4 Qualified Devices Found',{exact:true}).waitFor();
  assert.equal(await page.locator('#tanks article').count(),0);
  assert.equal(await page.locator('#demoRelayWiFi').isDisabled(),true);
@@ -112,6 +114,8 @@ try{
  await page.getByText('Demo Settings',{exact:true}).and(page.locator('summary')).click();
  assert.equal(await page.locator('#demoSampleRelay').isHidden(),true);
  assert.equal(await page.locator('#demoRelayWiFi').isHidden(),true);
+ assert.equal(await page.locator('#demoStep').isVisible(),true);
+ assert.equal(await page.locator('#demoPause').isVisible(),true);
  assert.equal(await page.locator('#tanks article').count(),3);
  await page.getByText('Demo Settings',{exact:true}).and(page.locator('summary')).click();
  await page.locator('#demoRelayWiFi').check();
@@ -139,6 +143,23 @@ try{
  await page.locator('#demoSampleRelay').click();
  assert.equal(await page.locator('#demoRelayWiFi').isEnabled(),true);
  assert.equal(await page.locator('#demoRelayWiFi').isChecked(),false);
+ // Manual and automatic readings remain controllable with the settings collapsed.
+ await page.getByText('Demo Settings',{exact:true}).and(page.locator('summary')).click();
+ const getMinute=async()=>Number((await page.locator('#demoClock').innerText()).match(/\+(\d+) min/)[1]);
+ const startingMinute=await getMinute();
+ await page.locator('#demoStep').click();
+ assert.equal(await getMinute(),startingMinute+10);
+ assert.equal(await page.locator('#dashboardScanState').innerText(),'Bluetooth Simulation Paused');
+ const pausedMinute=await getMinute();
+ await page.waitForTimeout(5200);
+ assert.equal(await getMinute(),pausedMinute);
+ await page.locator('#demoPause').click();
+ assert.equal(await page.locator('#demoPause').innerText(),'Pause');
+ assert.equal(await page.locator('#dashboardScanState').innerText(),'Bluetooth Simulation Active');
+ await page.waitForFunction(n=>Number(document.getElementById('demoClock').textContent.match(/\+(\d+) min/)[1])>n,pausedMinute,{timeout:8000});
+ await page.locator('#demoPause').click();
+ assert.equal(await page.locator('#dashboardScanState').innerText(),'Bluetooth Simulation Paused');
+ await page.getByText('Demo Settings',{exact:true}).and(page.locator('summary')).click();
  const isolated=await page.evaluate(keys=>({data:Object.fromEntries(keys.map(k=>[k,localStorage.getItem(k)])),token:sessionStorage.getItem('cloudToken')}),Object.keys(sentinel));
  assert.deepEqual(isolated.data,sentinel);assert.equal(isolated.token,'real-token-sentinel');
  assert.deepEqual(externalRequests,[]);
