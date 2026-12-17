@@ -135,7 +135,8 @@ writes the live app's notification preference.
 
 Add Relay and Load Sample Relay open the same complete setup dialog with Wi-Fi,
 ownership code, cloud URL, username, password, and tank assignments. New
-registration requires either Create Account & Provision or Sign In & Provision.
+registration uses one Provision button: the cloud authenticates an existing
+account or creates a new one atomically with a successful claim.
 Cancel or invalid credentials leave a new relay unconfigured; only successful
 registration saves the relay. Previously claimed relays can be edited or
 reattached by the signed-in owner without reusing the ownership code. Cloud

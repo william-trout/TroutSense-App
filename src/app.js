@@ -56,11 +56,11 @@ function openRelay(id,{sample=false}={}){
  const needsCloud=demoMode&&!demoCloud.owned(id),claiming=needsCloud&&!demoCloud.registered(id);
  if(demoMode){$('relayNetwork').value=r?.network??DEMO_NETWORK;$('relayNetwork').required=needsCloud;$('relayNetwork').dataset.selected=$('relayNetwork').value;const wifi=$('relayWifiPassword');wifi.value=r?'':DEMO_WIFI_PASSWORD;wifi.required=!r&&!!$('relayNetwork').value;} 
  $('relayCloud').hidden=!demoMode;$('relayCloudFields').hidden=!needsCloud;$('relayOwnershipFields').hidden=!claiming;
- $('relayCloudStatus').textContent=needsCloud?(claiming?'Enter the code from the relay packaging and your cloud account details. Use fictitious credentials in Demo Mode.':'Sign in as the registered owner.'):(demoMode?'Registered to '+demoCloud.account.name+' · '+demoCloud.account.url:'');
+ $('relayCloudStatus').textContent=needsCloud?(claiming?'Enter the package code and your cloud account details. Provision signs in to an existing account or creates a new one. Use fictitious credentials in Demo Mode.':'Sign in as the registered owner.'):(demoMode?'Registered to '+demoCloud.account.name+' · '+demoCloud.account.url:'');
  f.code.required=claiming;f.url.required=f.account.required=f.password.required=needsCloud;
  f.code.value='';f.password.value='';f.account.value=demoCloud?.account?.name??'';f.url.value=demoCloud?.account?.url??DEFAULT_CLOUD_URL;
- $('saveRelay').hidden=needsCloud;$('createRelayAccount').hidden=!claiming;$('signInRelayAccount').hidden=!needsCloud;
- $('signInRelayAccount').textContent=claiming?'Sign In & Provision':'Sign In & Save';
+ $('saveRelay').hidden=needsCloud;$('provisionRelay').hidden=!needsCloud;
+ $('provisionRelay').textContent=claiming?'Provision':'Sign In & Save';
  const selected=sample?demoRelayTargets().map(t=>t.id):r?.tankIds??[];
  const root=$('relayTankChoices');root.replaceChildren();if(!tanks.length)root.append(el('p','No tanks configured yet.','muted'));
  for(const t of tanks){const label=el('label'),input=el('input');input.type='checkbox';input.value=t.id;input.checked=selected.includes(t.id);label.append(input,document.createTextNode(' '+t.name));root.append(label);}
@@ -80,7 +80,7 @@ $('relayNetwork').onchange=()=>{const select=$('relayNetwork');if(select.dataset
 $('relayForm').onsubmit=e=>{e.preventDefault();if(relaySetupBusy)return;
  const f=e.currentTarget.elements,name=f.name.value.trim(),id=editingRelay,
   tankIds=assignTanks([...$('relayTankChoices').querySelectorAll('input:checked')].map(x=>x.value),tanks),
-  network=$('relayNetwork').value,create=e.submitter?.value==='create';
+  network=$('relayNetwork').value;
  run(async()=>{
   if(!name)throw Error('Enter a relay name.');
   if(demoMode&&!demo.phoneInRange)throw Error('Move the simulated phone into Bluetooth range to save relay configuration.');
@@ -93,7 +93,7 @@ $('relayForm').onsubmit=e=>{e.preventDefault();if(relaySetupBusy)return;
     const claiming=!demoCloud.registered(id);
     if(!demoCloud.owned(id)){
      if(!demoNetworkValid(network))throw Error('Select a Wi-Fi network to provision the relay.');
-     if(claiming){await demoCloud.provision(f.url.value,f.account.value,f.password.value,create,id,f.code.value);demo.delivered.clear();}
+     if(claiming){await demoCloud.provision(f.url.value,f.account.value,f.password.value,id,f.code.value);demo.delivered.clear();}
      else{await demoCloud.authenticate(f.url.value,f.account.value,f.password.value,false);if(!demoCloud.owned(id))throw Error('This relay is registered to a different account. Sign in as its owner.');}
     }
     // Do not create an incomplete new relay on cancel or failed registration.
@@ -623,7 +623,7 @@ if(demoMode){
  $('demoPanel').hidden=false;$('demoReadingControls').hidden=false;$('demoRelayControls').hidden=false;$('demoLogPanel').hidden=false;$('demoControlsSection').hidden=true;
  $('firmwareUpdates').hidden=true;$('directMonitoringNotice').hidden=true;
  $('diagChooserHelp').hidden=false;$('diagChooserHelp').textContent='Select a virtual sensor to connect and test diagnostics.';
- document.title='Tank Monitor · Demo';document.body.classList.add('demo-mode');drawDemo();
+ document.title='Tank Monitor · Demo';document.body.classList.add('demo-mode');document.querySelector('meta[name=theme-color]').content='#624026';drawDemo();
 }
 // After all UI and operation state has initialized, use the same path as manual scanning.
 for(const id of ['diagDialog','fwDialog'])$(id).addEventListener('close',foregroundMonitoring);

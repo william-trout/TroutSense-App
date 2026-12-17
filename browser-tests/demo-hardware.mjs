@@ -17,6 +17,7 @@ try{
   Object.defineProperty(navigator,'bluetooth',{value:bt,configurable:true});
  });
  await page.goto(base);
+ assert.equal(await page.locator('body').evaluate(e=>getComputedStyle(e).backgroundColor),'rgb(237, 243, 244)');
  const sentinel=await page.evaluate(()=>{
   const tank={id:'real-sentinel',name:'REAL TANK',fullMm:30,emptyMm:330,alert:{enabled:false,direction:'under',threshold:20,confirm:3,repeatMinutes:60,hysteresis:2}};
   const data={tanks:[tank],relays:[{id:'112233445566',name:'REAL RELAY',tankIds:['real-sentinel']}],aliases:{'real-sentinel':'real-sensor'},tankSensorMacs:{'real-sentinel':'AA:BB:CC:DD:EE:FF'},readings:{},alerts:{},sensorNames:{},cloud:{url:'https://example.invalid',email:'no@example.invalid'},monitoringWanted:false,pilotFirmwarePending:{marker:'unchanged'}};
@@ -27,6 +28,7 @@ try{
  await page.getByText('Demo',{exact:true}).and(page.locator('summary')).click();
  await page.locator('#demoToggle').click();await page.waitForURL(u=>u.searchParams.get('demo')==='1');
  await page.locator('#demoPause').click();
+ assert.equal(await page.locator('body').evaluate(e=>getComputedStyle(e).backgroundColor),'rgb(149, 102, 65)');
  assert.equal(await page.locator('#demoPause').innerText(),'Restart Bluetooth Readings');
  assert.equal(await page.locator('#dashboardScanState').textContent(),'Bluetooth Simulation Paused');
  await page.getByText('4 Qualified Devices Found',{exact:true}).waitFor();
@@ -64,18 +66,20 @@ try{
  assert.equal(await page.locator('#relayForm input[name="password"]').isVisible(),true);
  assert.equal(await page.locator('#cloudSetup').isHidden(),true);
  assert.equal(await page.locator('#relayForm #saveRelay').isHidden(),true);
+ assert.equal(await page.locator('#relayForm button[type=submit]:visible').count(),1);
+ assert.equal(await page.locator('#provisionRelay').innerText(),'Provision');
  await page.locator('#relayForm input[name="name"]').fill('Virtual RV');
  for(const box of await page.locator('#relayTankChoices input').all())await box.check();
  await page.locator('#relayNetwork').selectOption('Demo RV Wi-Fi');
  await page.locator('#relayForm input[name="account"]').fill('owner-test');
  await page.locator('#relayForm input[name="password"]').fill('fake-password');
  await page.locator('#relayClaimCode').fill('wrong-code');
- await page.locator('#relayForm').getByRole('button',{name:'Create Account & Provision'}).click();
+ await page.locator('#relayForm').getByRole('button',{name:'Provision'}).click();
  await page.locator('#relayDialog .dialog-status').getByText('Invalid ownership code.',{exact:true}).waitFor();
  assert.equal(await page.locator('#cloudSetup').isHidden(),true);
  assert.equal(await page.locator('#relays article').count(),0);
  await page.locator('#relayClaimCode').fill('DEMO-0010');
- await page.locator('#relayForm').getByRole('button',{name:'Create Account & Provision'}).click();
+ await page.locator('#relayForm').getByRole('button',{name:'Provision'}).click();
  await page.locator('#relays').getByText('Cloud: Registered',{exact:true}).waitFor();
  assert.equal(await page.locator('#relayDialog').isHidden(),true);
  assert.equal(await page.locator('#relayForm input[name="password"]').inputValue(),'');
@@ -148,7 +152,7 @@ try{
    await page.locator('#relayClaimCode').fill('DEMO-0010');
    await page.locator('#relayForm input[name="account"]').fill('demo-account');
    await page.locator('#relayForm input[name="password"]').fill('demo-only');
-   await page.locator('#relayForm').getByRole('button',{name:'Create Account & Provision'}).click();
+   await page.locator('#relayForm').getByRole('button',{name:'Provision'}).click();
   }else await page.locator('#relayForm').getByRole('button',{name:'Save',exact:true}).click();
   await page.locator('#relays').getByText('Cloud: Registered',{exact:true}).waitFor();
   await page.locator('#relayDialog').waitFor({state:'hidden'});

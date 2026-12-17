@@ -14,7 +14,7 @@ try{
  await page.locator('#relayClaimCode').fill('DEMO-0010');
  await page.locator('#relayForm input[name="account"]').fill('owner');
  await page.locator('#relayForm input[name="password"]').fill('demo-only');
- await page.locator('#createRelayAccount').click();await page.locator('#relayDialog').waitFor({state:'hidden'});
+ await page.locator('#provisionRelay').click();await page.locator('#relayDialog').waitFor({state:'hidden'});
  const health=async()=>{await page.locator('#relays').getByRole('button',{name:'Health',exact:true}).click();await page.locator('#relayHealthDialog').waitFor();};
  const close=async()=>{await page.locator('#relayHealthClose').click();await page.locator('#relayHealthDialog').waitFor({state:'hidden'});};
  const step=async n=>{for(let i=0;i<n;i++)await page.locator('#demoStep').click();};

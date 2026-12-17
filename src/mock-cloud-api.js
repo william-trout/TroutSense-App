@@ -63,6 +63,8 @@ export class MockCloudApi {
   // Fast digest and short-lived memory are MOCK only, not a production password KDF.
   const digest=await passwordDigest(password);
   const old=this.#accounts.get(key);
+  // Provisioning chooses create or authenticate inside the same atomic claim.
+  if(provision)create=!old;
   if(create&&old)reject(409,'ACCOUNT_EXISTS','Demo account already exists. Sign in instead.');
   if(!create&&(!old||old.digest!==digest))reject(401,'INVALID_LOGIN','Invalid demo account or password.');
   if(provision)this.#checkClaim(url,body.relayId,body.ownershipCode);
@@ -76,7 +78,7 @@ export class MockCloudApi {
   if(!path.startsWith(API_PREFIX+'/'))reject(404,'NOT_FOUND','Unknown API endpoint.');
   if(method==='POST'&&p==='/accounts')return this.#authenticate(url,b??{},true);
   if(method==='POST'&&p==='/sessions')return this.#authenticate(url,b??{},false);
-  if(method==='POST'&&p==='/provision')return this.#authenticate(url,b??{},b?.createAccount===true,true);
+  if(method==='POST'&&p==='/provision')return this.#authenticate(url,b??{},false,true);
   const match=/^\/relays\/([0-9A-F]{12})\/(configuration|readings|health|firmware)$/.exec(p);
   if(match&&method==='POST'&&match[2]==='readings'){
    const d=this.#device(url,bearer,match[1]),a=d.owner,t=d.tanks.get(b?.tankId),r=b?.reading;

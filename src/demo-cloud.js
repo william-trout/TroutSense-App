@@ -27,8 +27,8 @@ export class DemoCloud {
   if(deviceToken)this.#devices.set(relayId,{url:this.#account.url,bearer:deviceToken});
  }
  async authenticate(url,name,password,create){const data=await this.#request('POST',create?'/accounts':'/sessions',{username:name,password},{url:cloudUrl(url),bearer:''});this.#adopt(data);return this.account;}
- async provision(url,name,password,create,relayId,ownershipCode){
-  const data=await this.#request('POST','/provision',{username:name,password,createAccount:create,relayId,ownershipCode},{url:cloudUrl(url),bearer:''});
+ async provision(url,name,password,relayId,ownershipCode){
+  const data=await this.#request('POST','/provision',{username:name,password,relayId,ownershipCode},{url:cloudUrl(url),bearer:''});
   this.#adopt(data);this.#adoptClaim(data.claim);return this.account;
  }
  get account(){return this.#account;}

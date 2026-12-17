@@ -48,7 +48,7 @@ test('individual relay sensor reception can fail independently of Wi-Fi and phon
 });
 test('cloud command is owner-scoped; device reports health and picks up a queued remote update',async()=>{
  const api=new MockCloudApi(),c=new DemoCloud(api);
- await c.provision(DEFAULT_CLOUD_URL,'owner','demo-password',true,DEMO_RELAY_ID,DEMO_CLAIM_CODE);
+ await c.provision(DEFAULT_CLOUD_URL,'owner','demo-password',DEMO_RELAY_ID,DEMO_CLAIM_CODE);
  const r=new VirtualRelay(start);r.setNetwork(DEMO_NETWORK);
  c.reportRelayHealth(DEMO_RELAY_ID,r.health(start,true),start);c.refreshRelays();
  assert.equal(c.relayState(DEMO_RELAY_ID).health.firmwareVersion,RELAY_FACTORY_VERSION);

@@ -28,7 +28,7 @@ body as the proposed HTTP interface. It never connects to the selected URL.
 | --- | --- | --- | --- |
 | POST /accounts | None | username, password | 201: sessionToken, account |
 | POST /sessions | None | username, password | 200: sessionToken, account |
-| POST /provision | None | username, password, createAccount (boolean), relayId, ownershipCode | 201 (new account) or 200: sessionToken, account, claim |
+| POST /provision | None | username, password, relayId, ownershipCode | 201 (new account) or 200: sessionToken, account, claim |
 | DELETE /sessions/current | User | — | 200: ok |
 | POST /relay-claims | User | relayId, ownershipCode | 200: claim, account |
 | PUT /relays/{relayId}/configuration | Owner | tanks (array of Tank objects) | 200: ok |
@@ -40,8 +40,13 @@ body as the proposed HTTP interface. It never connects to the selected URL.
 
 `Authorization: Bearer <sessionToken or deviceToken>` is populated according to
 the credential column. User sign-out does not revoke the relay credential.
-Account registration plus claim is atomic in the combined provision endpoint.
-A rejected claim does not create an account. Same-owner reattachment via
+The combined provision endpoint signs in if the account already exists (correct
+password required), or creates the account if it does not. Account registration
+and relay claim are atomic: a rejected claim does not create an account, and an
+incorrect password cannot replace an existing account. The demo code DEMO-0010
+is accepted only for relay 020000000010 (case-insensitive, surrounding whitespace
+ignored). In production, the factory registers a unique random one-time package
+code for each stable relay ID and the server validates and consumes it on claim. Same-owner reattachment via
 /relay-claims does not reissue an already-issued device token.
 
 ### Models

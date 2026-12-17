@@ -53,12 +53,12 @@ test('cloud receives relay data while phone signed out, with independent alert d
 });
 test('atomic provisioning does not create an account for an invalid claim; outage can recover',async()=>{
  const c=new DemoCloud();
- await assert.rejects(c.provision(DEFAULT_CLOUD_URL,'new','fake-password',true,r.id,'bad'),/Invalid ownership/);
+ await assert.rejects(c.provision(DEFAULT_CLOUD_URL,'new','fake-password',r.id,'bad'),/Invalid ownership/);
  await assert.rejects(c.authenticate(DEFAULT_CLOUD_URL,'new','fake-password',false),/Invalid demo account/);
  c.online=false;
- await assert.rejects(c.provision(DEFAULT_CLOUD_URL,'new','fake-password',true,r.id,DEMO_CLAIM_CODE),/unavailable/);
+ await assert.rejects(c.provision(DEFAULT_CLOUD_URL,'new','fake-password',r.id,DEMO_CLAIM_CODE),/unavailable/);
  c.online=true;
- await c.provision(DEFAULT_CLOUD_URL,'new','fake-password',true,r.id,DEMO_CLAIM_CODE);
+ await c.provision(DEFAULT_CLOUD_URL,'new','fake-password',r.id,DEMO_CLAIM_CODE);
  c.syncConfiguration(r,[t]);assert.equal(upload(c,1),true);
  c.online=false;assert.deepEqual(c.pull(),{});assert.throws(()=>upload(c,2),/unavailable/);
  c.online=true;assert.equal(upload(c,2),true);assert.equal(c.pull().t.observedAt,120000);
@@ -67,7 +67,7 @@ test('atomic provisioning does not create an account for an invalid claim; outag
 test('wire API enforces user versus device authorization, assignment, account isolation and logout',async()=>{
  const api=new MockCloudApi();
  const req=(method,path,body=null,bearer='',now=60000)=>api.request({url:DEFAULT_CLOUD_URL,method,path:API_PREFIX+path,body,bearer,now});
- const a=await req('POST','/provision',{username:'owner',password:'fake-password',createAccount:true,relayId:r.id,ownershipCode:DEMO_CLAIM_CODE});
+ const a=await req('POST','/provision',{username:'owner',password:'fake-password',relayId:r.id,ownershipCode:DEMO_CLAIM_CODE});
  assert.equal(a.status,201);
  const user=a.body.sessionToken,device=a.body.claim.deviceToken;
  assert.notEqual(user,device);assert.equal(a.body.account.digest,undefined);
@@ -86,4 +86,20 @@ test('wire API enforces user versus device authorization, assignment, account is
  assert.equal(req('DELETE','/sessions/current',null,user).status,200);
  assert.equal(req('GET','/readings/latest',null,user).status,401);
  assert.equal(req('POST',path+'/readings',{...payload,reading:reading(2)},device,120000).body.accepted,true);
+});
+test('single provisioning route signs in to an existing account and never overwrites its password',async()=>{
+ const api=new MockCloudApi();
+ const req=(path,body)=>api.request({url:DEFAULT_CLOUD_URL,method:'POST',path:API_PREFIX+path,body});
+ const existing=await req('/accounts',{username:'Existing',password:'fake-password'});
+ const claim={username:'existing',password:'wrong-password',relayId:r.id,ownershipCode:DEMO_CLAIM_CODE};
+ assert.equal((await req('/provision',claim)).status,401);
+ assert.equal((await req('/provision',{...claim,password:'fake-password',ownershipCode:'incorrect'})).status,403);
+ const result=await req('/provision',{...claim,password:'fake-password',ownershipCode:'  demo-0010  '});
+ assert.equal(result.status,200);
+ assert.equal(result.body.account.id,existing.body.account.id);
+ assert.ok(result.body.claim.deviceToken);
+ assert.equal((await req('/sessions',{username:'Existing',password:'wrong-password'})).status,401);
+ const stolen=await req('/provision',{...claim,username:'other',password:'other-password'});
+ assert.equal(stolen.status,409);
+ assert.equal((await req('/sessions',{username:'other',password:'other-password'})).status,401);
 });

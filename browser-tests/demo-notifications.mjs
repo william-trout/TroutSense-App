@@ -83,7 +83,7 @@ try{
  await page.locator('#relayClaimCode').fill('DEMO-0010');
  await page.locator('#relayForm input[name="account"]').fill('notify-demo');
  await page.locator('#relayForm input[name="password"]').fill('demo-only');
- await page.locator('#relayForm').getByRole('button',{name:'Create Account & Provision'}).click();
+ await page.locator('#relayForm').getByRole('button',{name:'Provision'}).click();
  await page.locator('#relayDialog').waitFor({state:'hidden'});
  await page.locator('#demoPhoneRange').uncheck();
  assert.equal(await page.locator('#dashboardScanState').isHidden(),true);
