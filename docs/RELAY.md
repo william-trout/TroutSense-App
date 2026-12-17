@@ -6,17 +6,20 @@ App v0.1.19 supports discovery, locally persistent named relay records, and many
 Future: continuous passive XM126 scanning; deduplicate bursts by sensor identity and measurement identity; shared site-level alert state; local authenticated REST API; TLS cloud reporting; Wi-Fi OTA with verified image and automatic reboot/rollback. Cloud email first; SMS optional. Phone-local notifications continue when app is active. Do not promise background phone notifications without a separately implemented and tested push service.
 
 
-## Virtual hardware laboratory (MyTanks 0.1.29)
+## Virtual hardware laboratory (MyTanks 0.1.31)
 
 Open Demo from the main page or append ?demo=1. The same Nearby Devices, Tank Setup,
 Alerts, Diagnostics, and MyRelays screens are used; a virtual transport emits three
 BTHome XM126 advertisements and one TankRelay advertisement. Virtual sensor addresses
 are 02:00:00:00:00:01 through :03 and relay ID is 020000000010. They initially have no
-tank assignments; Load Sample Tanks is an optional shortcut. Synthetic readings go
+tank assignments; Load Sample Tanks + Relay is an optional shortcut that configures
+all three tanks and assigns them to the online virtual relay. Synthetic readings go
 through the production BTHome decoder and alert evaluator. Calibration is applied in
 the app, not to the simulated physical water distance.
 
-Add the virtual relay, choose Demo RV Wi-Fi and assign tanks. Uncheck Phone in Bluetooth
+For manual setup, add the virtual relay, choose Demo RV Wi-Fi and assign tanks.
+The Demo Wi-Fi control is disabled until the relay is configured, and its status
+reports coverage of the defined tanks. Uncheck Phone in Bluetooth
 Range to stop phone advertisements while the relay continues to deliver assigned
 measurements. Uncheck Relay Wi-Fi Connected to hold the latest reading per assigned
 tank, then restore it to deliver the queued measurements. The mock gateway and phone
