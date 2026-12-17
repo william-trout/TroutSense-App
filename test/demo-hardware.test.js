@@ -25,6 +25,15 @@ test('paused phone keeps virtual discovery but manual steps still request a read
  assert.equal(d.phonePaused,true);
  d.phonePaused=false;d.advance();assert.equal(frames.slice(12,15).every(frame=>!!frame.reading),true);
 });
+test('background elapsed steps advance sensor time without emitting phone advertisements',async()=>{
+ const d=new DemoHardware(100000000),frames=[];
+ await d.scan(x=>frames.push(x));
+ d.advance({steps:5,emit:false});
+ assert.equal(d.step,5);assert.equal(d.now,103000000);assert.equal(frames.length,4);
+ assert.deepEqual(d.relayDeliveries([configured],macs),[]);
+ d.relayOnline=true;const rows=d.relayDeliveries([configured],macs);
+ assert.equal(rows.length,2);assert.equal(rows[0].reading.observedAt,d.now);
+});
 test('relay only delivers configured assigned sensor readings, even with phone out of range',()=>{
  const d=new DemoHardware(100000000);d.phoneInRange=false;
  assert.deepEqual(d.relayDeliveries([],macs),[]);

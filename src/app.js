@@ -13,7 +13,7 @@ import {DEFAULT_ALERT,validTank,level,fresh,sameBurst,evaluate,alertText,resetAl
 // Navigation deliberately creates a fresh app instance for each mode. No shared
 // local storage, cloud credentials, pending firmware records or live device handles.
 const demoMode=new URLSearchParams(location.search).get('demo')==='1';
-let demo=demoMode?new DemoHardware():null,demoTimer=null;
+let demo=demoMode?new DemoHardware():null,demoTimer=null,demoHiddenAt=null,demoBrowserInterrupted=false,demoCatchingUp=false;
 const ble=demoMode?demo:realBle;
 const sandboxStorage=new Map();
 const $=id=>document.getElementById(id),load=(k,f)=>{try{return JSON.parse(demoMode?sandboxStorage.get(k)??'null':localStorage.getItem(k))??f;}catch{return f;}},save=(k,v)=>{const json=JSON.stringify(v);if(demoMode)sandboxStorage.set(k,json);else localStorage.setItem(k,json);};
@@ -121,7 +121,7 @@ function onDevice(d){
  acceptReading(t,r,demoMode?'Bluetooth (Simulated)':'Bluetooth');}
 function acceptReading(t,r,source){
  const old=readings[t.id];if(sameBurst(old,r)||(demoMode&&old&&r.observedAt<old.observedAt))return;
- readings[t.id]={...r,source};const prior=states[t.id],x=evaluate(t,r,prior,demoMode?demo.now:Date.now(),true);states[t.id]=x.state;persist();renderTanks();
+ readings[t.id]={...r,source};const prior=states[t.id],x=evaluate(t,r,prior,demoMode?demo.now:Date.now(),true);states[t.id]=x.state;persist();if(!demoCatchingUp)renderTanks();
  if(demoMode){
   if(x.event||prior?.active&&!x.state.active){const kind=x.event??'cleared',message=kind==='cleared'?t.name+': alert cleared':alertText(t,x.percent);demo.events.unshift({kind,minute:demo.step*DEMO_MINUTES_PER_STEP,text:message,source});demo.events=demo.events.slice(0,30);if(x.event)showAlertNotice(message,true,kind);}
   return;
@@ -147,10 +147,10 @@ function renderScanStatus(){
  const age=lastTelemetryAt?Math.floor((Date.now()-lastTelemetryAt)/1000):null;
  const label=scanStarting?'Starting Bluetooth Monitoring…':active?(age===null?'Bluetooth Monitoring Active · Waiting for Readings':age<=20?'Bluetooth Monitoring Active · Receiving Readings':'Bluetooth Monitoring Active · No Recent Readings'):scanError?'Enable Bluetooth Monitoring':wantsMonitoring()?'Bluetooth Monitoring Not Active':'Bluetooth Monitoring Off';
  if(demoMode){
-  $('dashboardScanState').textContent=demo.phonePaused?'Bluetooth Simulation Paused':!active?'Bluetooth Simulation Active · Bluetooth Scan Stopped':!demo.phoneInRange?'Bluetooth Simulation Active · Phone Out of Range':'Bluetooth Simulation Active';
-  $('dashboardScanState').classList.toggle('warn',demo.phonePaused||!active||!demo.phoneInRange);
-  $('demoPause').textContent=demo.phonePaused?'Restart Bluetooth Readings':'Pause';
-  $('browserReadingHelp').hidden=true;$('resumeScan').hidden=true;
+  $('dashboardScanState').textContent=demoBrowserInterrupted?'Bluetooth Simulation Paused · Browser Inactive':demo.phonePaused?'Bluetooth Simulation Paused':!active?'Bluetooth Simulation Active · Bluetooth Scan Stopped':!demo.phoneInRange?'Bluetooth Simulation Active · Phone Out of Range':'Bluetooth Simulation Active';
+  $('dashboardScanState').classList.toggle('warn',demoBrowserInterrupted||demo.phonePaused||!active||!demo.phoneInRange);
+  $('demoPause').textContent=demoBrowserInterrupted||demo.phonePaused||!active?'Restart Bluetooth Readings':'Pause';
+  $('browserReadingHelp').hidden=!demoBrowserInterrupted;$('resumeScan').hidden=true;
   $('scanState').textContent='● Virtual Device Discovery Active';
   return;
  }
@@ -163,7 +163,8 @@ function renderScanStatus(){
 }
 function updateScanButton(){scanActive=ble.isScanning();$('scan').hidden=scanActive;$('scanState').hidden=!scanActive;$('scan').disabled=scanStarting||!ble.native&&!ble.capabilities().direct;$('stopMonitoring').disabled=!scanActive;renderScanStatus();}
 async function startMonitoring({manual=false,restart=false}={}){
- if(scanStarting||!canMonitor()||(!restart&&ble.isScanning()))return;
+ if(scanStarting||!canMonitor()||(!restart&&ble.isScanning())||(demoMode&&demoBrowserInterrupted&&!manual))return;
+ if(demoMode&&manual)demoBrowserInterrupted=false;
  if(manual){monitoringWanted=true;save('monitoringWanted',true);}
  scanStarting=true;scanError='';scanStartedAt=0;lastTelemetryAt=0;rawSeen.clear();qualifiedSeen.clear();devices.clear();nearbyRelays.clear();renderDevices();updateScanButton();
  try{
@@ -175,14 +176,14 @@ async function startMonitoring({manual=false,restart=false}={}){
  }catch(e){scanError='Tap Start Bluetooth Readings or Start Bluetooth Scan, then Allow if prompted.';if(!['NotAllowedError','SecurityError'].includes(e.name))scanError+=' '+(e.message??String(e));}
  finally{scanStarting=false;updateScanButton();}
 }
-function autoMonitor(){if(!wantsMonitoring()||!canMonitor()||scanStarting||autoAttempted||ble.isScanning())return;autoAttempted=true;void startMonitoring();}
+function autoMonitor(){if(demoMode&&demoBrowserInterrupted)return;if(!wantsMonitoring()||!canMonitor()||scanStarting||autoAttempted||ble.isScanning())return;autoAttempted=true;void startMonitoring();}
 function foregroundMonitoring(){if(document.hidden||scanStarting)return;foregroundAt=Date.now();foregroundRetry=false;autoAttempted=false;autoMonitor();updateScanButton();}
 $('scan').onclick=()=>startMonitoring({manual:true});
 $('resumeScan').onclick=()=>startMonitoring({manual:true,restart:ble.isScanning()});
 $('stopMonitoring').onclick=()=>run(async()=>{if(!ble.isScanning())return;if(!confirm('Stop receiving Bluetooth readings and local tank alerts on this device?'))return;monitoringWanted=false;save('monitoringWanted',false);await ble.stop();scanError='';updateScanButton();status('Bluetooth monitoring stopped. Last readings retained.');});
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)foregroundMonitoring();else updateScanButton();});
+document.addEventListener('visibilitychange',()=>{if(demoMode){if(document.hidden)backgroundDemo();else resumeDemo();}if(!document.hidden)foregroundMonitoring();else updateScanButton();});
 window.addEventListener('focus',()=>{if(!document.hidden&&!scanStarting){if(!ble.isScanning())autoMonitor();updateScanButton();}});
-window.addEventListener('pageshow',()=>{if(!document.hidden)foregroundMonitoring();});
+window.addEventListener('pageshow',()=>{if(!document.hidden){if(demoMode)resumeDemo();foregroundMonitoring();}});
 setInterval(()=>{
  updateScanButton();
  if(!wantsMonitoring()||!canMonitor()||scanStarting)return;
@@ -191,7 +192,7 @@ setInterval(()=>{
  if(!demoMode&&foregroundAt&&!foregroundRetry&&tanks.length&&Date.now()-foregroundAt>=20000&&lastTelemetryAt<foregroundAt){foregroundRetry=true;autoAttempted=true;void startMonitoring({restart:true});}
 },2000);
 updateScanButton();
-window.addEventListener('pagehide',()=>{void ble.stop().catch(()=>{});});
+window.addEventListener('pagehide',()=>{if(demoMode)backgroundDemo();else void ble.stop().catch(()=>{});});
 if(demoMode||!ble.native)$('permissions').hidden=true;else $('permissions').onclick=()=>run(ble.settings);$('notification').onclick=()=>run(async()=>status(await ble.notificationsPermission()?'Notifications allowed':'Notifications not allowed'));
 const cf=$('cloud');cf.elements.url.value=cloud.url;cf.elements.email.value=cloud.email;cf.elements.token.value=token;
 cf.onsubmit=e=>{e.preventDefault();if(demoMode)return;run(async()=>{const u=cf.elements.url.value.trim();if(u&&new URL(u).protocol!=='https:'&&!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/.test(u))throw Error('Use HTTPS for cloud credentials');cloud={url:u.replace(/\/$/,''),email:cf.elements.email.value.trim()};token=cf.elements.token.value.trim();sessionStorage.setItem('cloudToken',token);save('cloud',cloud);status('Cloud settings saved. Access token lasts for this session.');});};
@@ -259,13 +260,36 @@ function drawDemo(){
  $('demoSampleRelay').disabled=!demoHasThreeTanks()||!!configured;
  renderTanks();renderRelays();
 }
-function stepDemo(manual=false){if(!demoMode)return;demo.advance({manual});deliverDemoRelay();drawDemo();}
+function stepDemo(manual=false){if(!demoMode||demoHiddenAt!==null||document.hidden)return;demo.advance({manual});deliverDemoRelay();drawDemo();}
 function playDemo(){if(!demoTimer)demoTimer=setInterval(()=>stepDemo(false),DEMO_INTERVAL);}
 function pauseDemo(){if(demoTimer)clearInterval(demoTimer);demoTimer=null;}
-function syncDemoTimer(){if(!demoMode)return;if(!demo.phonePaused||demo.relayOnline)playDemo();else pauseDemo();}
+function syncDemoTimer(){if(!demoMode)return;if(demoHiddenAt!==null||document.hidden)pauseDemo();else if(!demo.phonePaused||demo.relayOnline)playDemo();else pauseDemo();}
+function backgroundDemo(){
+ if(!demoMode||demoHiddenAt!==null)return;
+ demoHiddenAt=Date.now();pauseDemo();
+ if(ble.isScanning()||wantsMonitoring())demoBrowserInterrupted=true;
+ void demo.stop();
+ // Nearby advertisements and browser-assigned connections are no longer current.
+ devices.clear();nearbyRelays.clear();rawSeen.clear();qualifiedSeen.clear();lastTelemetryAt=0;
+}
+function resumeDemo(){
+ if(!demoMode||demoHiddenAt===null)return;
+ const elapsedSteps=Math.max(0,Math.floor((Date.now()-demoHiddenAt)/DEMO_INTERVAL));
+ demoHiddenAt=null;
+ // Simulated cloud service keeps receiving measurements while the page is frozen.
+ // Replay recent readings/alert events, while bounding catch-up time for long absences.
+ const replay=demo.relayOnline?Math.min(elapsedSteps,120):0,skip=elapsedSteps-replay;
+ demoCatchingUp=true;
+ try{
+  if(skip)demo.advance({steps:skip,emit:false});
+  for(let i=0;i<replay;i++){demo.advance({emit:false});deliverDemoRelay();}
+  if(skip&&!replay)deliverDemoRelay();
+ }finally{demoCatchingUp=false;}
+ renderDevices();drawDemo();
+}
 function navigateMode(sim){const url=new URL(location.href);if(sim)url.searchParams.set('demo','1');else url.searchParams.delete('demo');location.assign(url.href);}
 $('demoToggle').onclick=$('demoExit').onclick=()=>run(async()=>{pauseDemo();await ble.stop();navigateMode(!demoMode);});
-$('demoPause').onclick=()=>run(async()=>{if(!demoMode)return;demo.phonePaused=!demo.phonePaused;if(!demo.phonePaused&&!ble.isScanning())await startMonitoring({manual:true});drawDemo();});
+$('demoPause').onclick=()=>run(async()=>{if(!demoMode)return;if(demoBrowserInterrupted||!ble.isScanning()){demo.phonePaused=false;await startMonitoring({manual:true});}else demo.phonePaused=!demo.phonePaused;drawDemo();});
 $('demoStep').onclick=()=>{if(!demoMode)return;pauseDemo();stepDemo(true);};
 $('demoReset').onclick=()=>{if(demoMode&&confirm('Reset virtual devices, tanks and relay settings? Live settings will not change.'))location.reload();};
 $('demoPhoneRange').onchange=()=>{if(!demoMode)return;demo.phoneInRange=$('demoPhoneRange').checked;if(!demo.phoneInRange){devices.clear();nearbyRelays.clear();rawSeen.clear();qualifiedSeen.clear();lastTelemetryAt=0;renderDevices();}else demo.emit();drawDemo();updateScanButton();};

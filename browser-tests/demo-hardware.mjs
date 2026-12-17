@@ -174,6 +174,49 @@ try{
  await page.locator('#demoPause').click();
  assert.equal(await page.locator('#dashboardScanState').innerText(),'Bluetooth Simulation Paused');
  await page.getByText('Demo Settings',{exact:true}).and(page.locator('summary')).click();
+ // A mobile browser can suspend timers after the visibility event. Replay from elapsed
+ // wall time on return, but do not silently restart the virtual Bluetooth scan.
+ await page.reload();
+ await page.getByText('4 Qualified Devices Found',{exact:true}).waitFor();
+ await page.locator('#demoSamples').click();
+ const switchAway=async(seconds)=>page.evaluate(seconds=>{
+  const originalNow=Date.now;
+  let hidden=true;
+  Object.defineProperty(document,'hidden',{configurable:true,get:()=>hidden});
+  try{
+   document.dispatchEvent(new Event('visibilitychange'));
+   Date.now=()=>originalNow()+seconds*1000;
+   hidden=false;document.dispatchEvent(new Event('visibilitychange'));
+  }finally{Date.now=originalNow;delete document.hidden;}
+ },seconds);
+ const beforeBackground=await getMinute();
+ const beforeBackgroundReadings=await page.locator('#tanks .last-reading').allTextContents();
+ await switchAway(25);
+ assert.equal(await getMinute(),beforeBackground+50);
+ assert.equal(await page.locator('#dashboardScanState').innerText(),'Bluetooth Simulation Paused · Browser Inactive');
+ assert.equal(await page.locator('#demoPause').innerText(),'Restart Bluetooth Readings');
+ assert.equal(await page.locator('#browserReadingHelp').isVisible(),true);
+ assert.deepEqual(await page.locator('#tanks .last-reading').allTextContents(),beforeBackgroundReadings);
+ assert.equal(await page.locator('#tanks').getByText('Last Known • Stale',{exact:true}).count(),3);
+ await page.locator('#demoStep').click();
+ assert.deepEqual(await page.locator('#tanks .last-reading').allTextContents(),beforeBackgroundReadings);
+ await page.locator('#demoPause').click();
+ assert.equal(await page.locator('#dashboardScanState').innerText(),'Bluetooth Simulation Active');
+ assert.equal(await page.locator('#tanks').getByText('Last Known • Stale',{exact:true}).count(),0);
+ await page.locator('#demoSampleRelay').click();
+ const beforeRelayBackground=await getMinute();
+ await switchAway(25);
+ assert.equal(await getMinute(),beforeRelayBackground+50);
+ assert.equal(await page.locator('#tanks').getByText('Gateway/cloud (Simulated)',{exact:false}).count(),3);
+ assert.equal(await page.locator('#tanks').getByText('Last Known • Stale',{exact:true}).count(),0);
+ assert.equal(await page.locator('#demoPause').innerText(),'Restart Bluetooth Readings');
+ assert.equal(await page.locator('#demoRelayWiFi').innerText(),'Pause Wi-Fi');
+ // Explicit Wi-Fi loss while the browser is interrupted also ages all readings.
+ await page.locator('#demoRelayWiFi').click();
+ await switchAway(25);
+ assert.equal(await page.locator('#tanks').getByText('Last Known • Stale',{exact:true}).count(),3);
+ await page.locator('#demoRelayWiFi').click();
+ assert.equal(await page.locator('#tanks').getByText('Last Known • Stale',{exact:true}).count(),0);
  const isolated=await page.evaluate(keys=>({data:Object.fromEntries(keys.map(k=>[k,localStorage.getItem(k)])),token:sessionStorage.getItem('cloudToken')}),Object.keys(sentinel));
  assert.deepEqual(isolated.data,sentinel);assert.equal(isolated.token,'real-token-sentinel');
  assert.deepEqual(externalRequests,[]);

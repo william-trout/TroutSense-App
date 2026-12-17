@@ -6,7 +6,7 @@ App v0.1.19 supports discovery, locally persistent named relay records, and many
 Future: continuous passive XM126 scanning; deduplicate bursts by sensor identity and measurement identity; shared site-level alert state; local authenticated REST API; TLS cloud reporting; Wi-Fi OTA with verified image and automatic reboot/rollback. Cloud email first; SMS optional. Phone-local notifications continue when app is active. Do not promise background phone notifications without a separately implemented and tested push service.
 
 
-## Virtual hardware laboratory (MyTanks 0.1.34)
+## Virtual hardware laboratory (MyTanks 0.1.35)
 
 Open Demo from the main page or append ?demo=1. The same Nearby Devices, Tank Setup,
 Alerts, Diagnostics, and My Relays screens are used; a virtual transport emits three
@@ -32,6 +32,16 @@ are paused the clock waits for manual steps. Next Reading advances one step with
 changing either control, and requests one manual Bluetooth reading if the phone is in
 range and scanning. Virtual discovery remains available while automatic phone readings
 are paused. Restart Bluetooth Readings resumes automatic phone measurements.
+
+Switching away from the browser interrupts the virtual Bluetooth scan, just as in
+a browser that stops Web Bluetooth scans on visibility loss. On returning to the same
+page, elapsed wall time (five seconds per ten simulated minutes) is applied to the
+virtual clock; an online relay catches up with the latest reading and recent alert
+evaluations even if the browser suspended timers. Bluetooth remains stopped until
+the user selects Restart Bluetooth Readings or Start Bluetooth Scan. The most recent
+120 steps of relay/alert activity are replayed for very long absences; earlier steps
+advance the clock without replaying individual alerts. A completely unloaded or
+reloaded page starts a fresh demo session.
 
 The mode uses an isolated in-memory session and never reads/writes live local storage,
 claims physical devices, flashes firmware, uses real Wi-Fi credentials, uploads to

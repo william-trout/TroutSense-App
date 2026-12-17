@@ -44,7 +44,7 @@ export class DemoHardware{
   for(const s of DEMO_SENSORS){this.onRaw?.(s.id);const frame=demoAdvertisement(s,this.step,this.now);if(this.phonePaused&&!manual)delete frame.reading;this.cb?.(frame);}
   this.onRaw?.(DEMO_RELAY_ID);this.cb?.({id:DEMO_RELAY_ID,kind:'relay',name:'TankRelay-'+DEMO_RELAY_ID,rssi:-43,simulated:true});
  }
- advance({manual=false}={}){this.step++;this.now+=DEMO_MINUTES_PER_STEP*MINUTE;this.emit({manual});}
+ advance({manual=false,steps=1,emit=true}={}){this.step+=steps;this.now+=steps*DEMO_MINUTES_PER_STEP*MINUTE;if(emit)this.emit({manual});}
  sensor(id){const s=DEMO_SENSORS.find(x=>x.id===id);if(!s)throw Error('Unknown virtual sensor');if(!this.phoneInRange)throw Error('Simulated phone is out of Bluetooth range');return s;}
  async readDetector(id){this.sensor(id);return this.configs.get(id)??{activeConfig:encodeDetector(defaults),state:0,revision:0};}
  async applyDetector(id,config,onStatus=()=>{}){
