@@ -32,19 +32,19 @@ export function demoAdvertisement(s,step,now){
 export class DemoHardware{
  native=true; // Use the app's in-page device selector instead of opening a real OS chooser.
  constructor(now=Date.now()){
-  this.start=now;this.now=now;this.step=0;this.active=false;this.phoneInRange=true;this.relayOnline=false;
+  this.start=now;this.now=now;this.step=0;this.active=false;this.phoneInRange=true;this.phonePaused=false;this.relayOnline=false;
   this.events=[];this.queue=new Map();this.delivered=new Map();this.configs=new Map();
  }
  capabilities(){return {native:true,secure:true,bluetooth:true,direct:true,pair:true};}
  isScanning(){return this.active;}
  async scan(cb,onRaw=()=>{}){this.cb=cb;this.onRaw=onRaw;this.active=true;this.emit();}
  async stop(){this.active=false;this.cb=null;this.onRaw=null;}
- emit(){
+ emit({manual=false}={}){
   if(!this.active||!this.phoneInRange)return;
-  for(const s of DEMO_SENSORS){this.onRaw?.(s.id);this.cb?.(demoAdvertisement(s,this.step,this.now));}
+  for(const s of DEMO_SENSORS){this.onRaw?.(s.id);const frame=demoAdvertisement(s,this.step,this.now);if(this.phonePaused&&!manual)delete frame.reading;this.cb?.(frame);}
   this.onRaw?.(DEMO_RELAY_ID);this.cb?.({id:DEMO_RELAY_ID,kind:'relay',name:'TankRelay-'+DEMO_RELAY_ID,rssi:-43,simulated:true});
  }
- advance(){this.step++;this.now+=DEMO_MINUTES_PER_STEP*MINUTE;this.emit();}
+ advance({manual=false}={}){this.step++;this.now+=DEMO_MINUTES_PER_STEP*MINUTE;this.emit({manual});}
  sensor(id){const s=DEMO_SENSORS.find(x=>x.id===id);if(!s)throw Error('Unknown virtual sensor');if(!this.phoneInRange)throw Error('Simulated phone is out of Bluetooth range');return s;}
  async readDetector(id){this.sensor(id);return this.configs.get(id)??{activeConfig:encodeDetector(defaults),state:0,revision:0};}
  async applyDetector(id,config,onStatus=()=>{}){

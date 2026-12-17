@@ -15,6 +15,16 @@ test('virtual scan emits three real-format BTHome packets and one relay',async()
  d.phoneInRange=false;d.advance();assert.equal(events.length,8);
  await d.stop();d.phoneInRange=true;d.advance();assert.equal(events.length,8);
 });
+test('paused phone keeps virtual discovery but manual steps still request a reading',async()=>{
+ const d=new DemoHardware(100000000),frames=[];
+ await d.scan(x=>frames.push(x));
+ d.phonePaused=true;d.advance();
+ assert.equal(frames.slice(4,7).every(frame=>!frame.reading),true);
+ d.advance({manual:true});
+ assert.equal(frames.slice(8,11).every(frame=>!!frame.reading),true);
+ assert.equal(d.phonePaused,true);
+ d.phonePaused=false;d.advance();assert.equal(frames.slice(12,15).every(frame=>!!frame.reading),true);
+});
 test('relay only delivers configured assigned sensor readings, even with phone out of range',()=>{
  const d=new DemoHardware(100000000);d.phoneInRange=false;
  assert.deepEqual(d.relayDeliveries([],macs),[]);
