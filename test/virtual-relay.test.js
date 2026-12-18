@@ -1,15 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {VirtualRelay,checkDemoWiFi,DEMO_NETWORKS,DEMO_WIFI_PASSWORD,RELAY_AVAILABLE_VERSION,RELAY_FACTORY_VERSION} from '../src/virtual-relay.js';
+import {VirtualRelay,checkDemoWiFi,DEMO_NETWORKS,RELAY_AVAILABLE_VERSION,RELAY_FACTORY_VERSION} from '../src/virtual-relay.js';
 import {DemoHardware,DEMO_RELAY_ID,DEMO_SENSORS,DEMO_NETWORK} from '../src/demo-hardware.js';
-import {DemoCloud,DEFAULT_CLOUD_URL,DEMO_CLAIM_CODE} from '../src/demo-cloud.js';
+import {DemoCloud,DEFAULT_CLOUD_URL,DEMO_CLAIM_CODE,SAMPLE_ACCOUNT,SAMPLE_PASSWORD,SAMPLE_EMAIL} from '../src/demo-cloud.js';
 import {MockCloudApi,API_PREFIX} from '../src/mock-cloud-api.js';
 const start=100000;
-test('Wi-Fi reconfiguration validates new network without changing existing selection',()=>{
- assert.doesNotThrow(()=>checkDemoWiFi(DEMO_NETWORKS[0],'',DEMO_NETWORKS[0]));
- assert.throws(()=>checkDemoWiFi(DEMO_NETWORKS[1],'wrong',DEMO_NETWORKS[0]),/authentication failed/);
- assert.doesNotThrow(()=>checkDemoWiFi(DEMO_NETWORKS[1],DEMO_WIFI_PASSWORD,DEMO_NETWORKS[0]));
- assert.throws(()=>checkDemoWiFi('Unknown',DEMO_WIFI_PASSWORD),/known simulated/);
+test('virtual Wi-Fi needs no credentials; deliberate failure preserves the existing selection',()=>{
+ assert.doesNotThrow(()=>checkDemoWiFi(DEMO_NETWORKS[0],DEMO_NETWORKS[0],true));
+ assert.throws(()=>checkDemoWiFi(DEMO_NETWORKS[1],DEMO_NETWORKS[0],true),/authentication failed/);
+ assert.doesNotThrow(()=>checkDemoWiFi(DEMO_NETWORKS[1],DEMO_NETWORKS[0]));
+ assert.throws(()=>checkDemoWiFi('Unknown'),/known simulated/);
+ assert.doesNotThrow(()=>checkDemoWiFi(DEMO_NETWORKS[0]));
 });
 test('virtual firmware pauses download without Wi-Fi, verifies, reboots and confirms',()=>{
  const r=new VirtualRelay(start);r.setNetwork(DEMO_NETWORK);
@@ -68,4 +69,15 @@ test('cloud command is owner-scoped; device reports health and picks up a queued
  assert.throws(()=>c.queueRelayUpdate(DEMO_RELAY_ID,RELAY_AVAILABLE_VERSION),/another account/);
  const path=API_PREFIX+'/relays/'+DEMO_RELAY_ID+'/health';
  assert.equal(api.request({url:DEFAULT_CLOUD_URL,method:'POST',path,body:{health:r.health(start,true)},now:start}).status,401);
+});
+
+test('default emulated relay provisioning succeeds without physical hardware, a Wi-Fi password or fetch',async t=>{
+ const blockedFetch=t.mock.method(globalThis,'fetch',()=>{throw Error('Emulation must not contact the network');});
+ const d=new DemoHardware(start),cloud=new DemoCloud();
+ checkDemoWiFi(DEMO_NETWORK);
+ await cloud.provision(DEFAULT_CLOUD_URL,SAMPLE_ACCOUNT,SAMPLE_PASSWORD,d.relayId,DEMO_CLAIM_CODE,SAMPLE_EMAIL);
+ d.relay.setNetwork(DEMO_NETWORK);
+ assert.equal(cloud.owned(d.relayId),true);
+ assert.equal(d.relay.network,DEMO_NETWORK);
+ assert.equal(blockedFetch.mock.callCount(),0);
 });

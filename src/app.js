@@ -5,7 +5,7 @@ import {relayName,assignTanks} from './relay.js';
 import {LiveDemoApi} from './live-demo-api.js';
 import {resolveDeployment,resolveDemoMode} from './deployment.js';
 import {DemoCloud,DEFAULT_CLOUD_URL,DEMO_CLAIM_CODE,SAMPLE_ACCOUNT,SAMPLE_PASSWORD,SAMPLE_EMAIL} from './demo-cloud.js';
-import {DEMO_NETWORKS,DEMO_WIFI_PASSWORD,RELAY_MANIFEST,checkDemoWiFi,demoNetworkValid,relayUpdateBusy} from './virtual-relay.js';
+import {DEMO_NETWORKS,RELAY_MANIFEST,checkDemoWiFi,demoNetworkValid,relayUpdateBusy} from './virtual-relay.js';
 import {TANK_COLORS,defaultTankColor,tankColorKey,tankColor} from './tank-colors.js';
 import './style.css';
 import {submitSupportMessage} from './support-message.js';
@@ -76,7 +76,7 @@ function openRelay(id,{sample=false}={}){
  $('relayIdentity').textContent=relayName(id);f.name.value=r?.name??'My Relay';$('removeRelay').hidden=!r;
  $('relayDemoWifi').hidden=!demoMode;$('relayLiveHelp').hidden=demoMode;
  const needsCloud=demoMode&&!demoCloud.owned(id);
- if(demoMode){$('relayNetwork').value=r?.network??DEMO_NETWORK;$('relayNetwork').required=needsCloud;$('relayNetwork').dataset.selected=$('relayNetwork').value;const wifi=$('relayWifiPassword');wifi.value=r?'':DEMO_WIFI_PASSWORD;wifi.required=!r&&!!$('relayNetwork').value;}
+ if(demoMode){$('relayNetwork').value=r?.network??DEMO_NETWORK;$('relayNetwork').required=needsCloud;}
  updateRelayAccountControls({initial:true});
  const selected=sample?demoRelayTargets().map(t=>t.id):r?.tankIds??[];
  const root=$('relayTankChoices');root.replaceChildren();if(!tanks.length)root.append(el('p','No tanks configured yet.','muted'));
@@ -100,6 +100,7 @@ function updateRelayAccountControls({initial=false}={}){
  $('verifyRelayEmail').hidden=!(liveDemo&&newRegistration);
  $('relayEmailStatus').hidden=!newRegistration;
  if(initial)$('relayEmailStatus').textContent=liveDemo?'Enter an email address. Use an address ending in .invalid for simulation, or verify a real email address.':'';
+ if(demoMode&&!liveDemo)f.password.autocomplete='new-password';
  if(liveDemo){f.url.readOnly=true;$('relayAccountCreate').hidden=true;if(claiming)$('relayCloudStatus').textContent='Get a one-time ownership code from Cloud Admin. Create an account with a username, password and email address.';}
  setPasswordVisibility($('relayShowCloudPassword'),false);
  for(const control of $('relayCloudFields').querySelectorAll('input,button'))control.disabled=!demoMode;
@@ -126,7 +127,7 @@ function relaySubmitStatus(message='',error=false){
  const line=$('relaySubmitStatus');line.textContent=message;line.hidden=!message;line.classList.toggle('relay-submit-error',error);
 }
 function setPasswordVisibility(control,visible){
- const input=$(control.getAttribute('aria-controls')),label=input.id==='relayWifiPassword'?'Wi-Fi Password':'Password';
+ const input=$(control.getAttribute('aria-controls')),label='Password';
  input.type=visible?'text':'password';const action=(visible?'Hide ':'Show ')+label;
  control.setAttribute('aria-label',action);control.title=action;control.setAttribute('aria-pressed',String(visible));
 }
@@ -155,7 +156,6 @@ function validateRelayForm(f){
  if(!f.name.validity.valid)return fail(f.name,'Relay Name is too long');
  if(!demoMode)return true;
  if($('relayNetwork').required&&!$('relayNetwork').value)return fail($('relayNetwork'),'Select a Wi-Fi Network');
- if($('relayWifiPassword').required&&!$('relayWifiPassword').value)return fail($('relayWifiPassword'),'Enter the Wi-Fi Password');
  if(f.code.required&&!f.code.value.trim())return fail(f.code,'Enter the Ownership Code');
  if(f.url.required&&!f.url.value.trim())return fail(f.url,'Enter the Cloud URL');
  if(f.account.required&&!validUsername(f.account.value))return fail(f.account,USERNAME_RULE);
@@ -170,8 +170,7 @@ async function verifyRelayRegistration(){
  $('relayEmailStatus').textContent=result.simulated?'Email verification simulated for staging.':'Check your email, open the verification link, then return here and tap Provision.';return result;
 }
 $('verifyRelayEmail').onclick=async()=>{const b=$('verifyRelayEmail');b.disabled=true;try{await verifyRelayRegistration();}catch(e){showRelayError(e);}finally{b.disabled=false;}};
-function clearRelaySecrets(){registrationProof=null;resetRelayPasswordVisibility();relaySubmitStatus();const f=$('relayForm').elements;f.password.value='';f.code.value='';$('relayWifiPassword').value='';}
-$('relayNetwork').onchange=()=>{const select=$('relayNetwork');if(select.dataset.selected===select.value)return;select.dataset.selected=select.value;const prior=relays.find(r=>r.id===editingRelay)?.network??'';const changed=select.value!==prior;$('relayWifiPassword').value='';$('relayWifiPassword').required=changed&&!!select.value;};
+function clearRelaySecrets(){registrationProof=null;resetRelayPasswordVisibility();relaySubmitStatus();const f=$('relayForm').elements;f.password.value='';f.code.value='';}
 $('relayForm').onsubmit=async e=>{e.preventDefault();if(relaySetupBusy||cloudAccountBusy)return;
  const buttons=[...$('relayForm').querySelectorAll('button')];
  relaySetupBusy=true;
@@ -186,7 +185,9 @@ $('relayForm').onsubmit=async e=>{e.preventDefault();if(relaySetupBusy||cloudAcc
    if(demoMode){
     if(demo.relay.busy)throw Error('Wait for the relay firmware update to finish.');
     const prior=relays.find(r=>r.id===id);
-    checkDemoWiFi(network,$('relayWifiPassword').value,prior?.network??'');
+    const simulateFailure=$('demoWifiFailure').checked&&network!==prior?.network&&!!network;
+    if(simulateFailure)$('demoWifiFailure').checked=false;
+    checkDemoWiFi(network,prior?.network??'',simulateFailure);
     const claiming=!demoCloud.registered(id);
     if(!demoCloud.owned(id)){
      if(!demoNetworkValid(network))throw Object.assign(Error('Select a Wi-Fi network to provision the relay.'),{field:'relayNetwork'});
@@ -838,8 +839,8 @@ function drawDemo(){
  syncDemoTimer();
  $('demoRelayStatus').textContent=configured?(demo.relayOnline?'Relay Wi-Fi Connected · Monitoring '+covered.length+' of '+tanks.length+' tanks':'Relay Wi-Fi Disconnected · '+demo.queue.size+' latest readings queued')+(uncovered.length?' · No relay coverage: '+uncovered.map(t=>t.name).join(', '):''):'Relay Wi-Fi Not Configured';
  if(configured&&!demoCloud.registered(configured.id))$('demoRelayStatus').textContent=(demo.relayOnline?'Relay Wi-Fi Connected':'Relay Wi-Fi Disconnected')+' · Cloud provisioning incomplete';
- $('demoCloudOnline').checked=demoCloud.online;$('demoRelayFailure').value=demo.relay.failNext;
- $('demoApiStatus').textContent=(liveDemo?'Live Demo API · ':'Emulated API · ')+(demoCloud.online?'Enabled':'Paused');
+ $('demoCloudOutage').checked=!demoCloud.online;$('demoRelayFailure').value=demo.relay.failNext;
+ $('demoApiStatus').textContent=(liveDemo?'Live Demo API · ':'Emulated API · ')+(demoCloud.online?'Available':'Simulated Outage');
  const log=$('demoApiLog');log.replaceChildren();
  for(const entry of demoCloud.activity.slice(0,15))log.append(el('div',entry.method+' '+entry.path+' → '+entry.status,'tank-meta'));
  if(!log.children.length)log.append(el('small','No API requests yet.','muted'));
@@ -884,7 +885,7 @@ function resumeDemo(){
 }
 function navigateMode(sim){const url=new URL(location.href);if(sim)url.searchParams.set('demo','1');else {url.searchParams.delete('demo');url.searchParams.delete('demoApi');}location.assign(url.href);}
 $('demoApiMode').value=liveDemo?'live':'mock';
-$('demoApiHelp').textContent=liveDemo?'Real '+deployment.environment+' API · '+deployment.cloudUrl+' · Virtual relay uploads while this demo is active. No real email or background push.':'Emulated API · '+DEFAULT_CLOUD_URL+' · no network requests or database writes.';
+$('demoApiHelp').textContent=liveDemo?'Real '+deployment.environment+' API · '+deployment.cloudUrl+' · Virtual hardware and Wi-Fi remain simulated. No real email or background push.':'Emulated API · Virtual hardware and Wi-Fi. No cloud network requests or database writes.';
 if(liveDemo){$('cloudAlerts').elements.email.placeholder='test@example.invalid';$('demoBannerText').textContent=deployment.environment==='staging'?'Virtual hardware, real staging database. Use fictional credentials. Staging data survives reload; no production data or hardware is affected.':'Virtual hardware, REAL PRODUCTION database. This deployment explicitly permits Live Demo API; test data will be stored in production.';}
 if(!deployment.allowLiveDemoApi)$('demoApiMode').querySelector('option[value=live]').remove();
 $('demoApiMode').onchange=()=>{if($('demoApiMode').value==='live'&&!deployment.allowLiveDemoApi){$('demoApiMode').value='mock';return;}if((tanks.length||relays.length||demoCloud?.signedIn)&&!confirm('Switch API mode and restart the virtual demo? Saved cloud data will remain.')){$('demoApiMode').value=liveDemo?'live':'mock';return;}const url=new URL(location.href);if($('demoApiMode').value==='live')url.searchParams.set('demoApi','live');else url.searchParams.delete('demoApi');location.assign(url.href);};
@@ -900,7 +901,7 @@ if(demoMode)for(const sensor of DEMO_SENSORS){
  input.onchange=()=>{if(input.checked)demo.relay.sensorBlocked.delete(sensor.mac);else demo.relay.sensorBlocked.add(sensor.mac);deliverDemoRelay();drawDemo();};
  label.append(input,document.createTextNode(' '+sensor.name));$('demoRelaySensorRange').append(label);
 }
-$('demoCloudOnline').onchange=()=>{if(!demoMode)return;demoCloud.online=$('demoCloudOnline').checked;deliverDemoRelay();drawDemo();};
+$('demoCloudOutage').onchange=()=>{if(!demoMode)return;demoCloud.online=!$('demoCloudOutage').checked;deliverDemoRelay();drawDemo();};
 $('demoRelayWiFi').onclick=()=>{if(!demoMode||!demoRelayConfigured())return;demo.relayOnline=!demo.relayOnline;deliverDemoRelay();drawDemo();};
 $('demoSamples').onclick=()=>run(()=>{
  if(!demoMode||tanks.length)return;

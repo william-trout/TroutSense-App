@@ -138,9 +138,9 @@ accepted or deduplicated; a production implementation should classify permanent
    status only. No passwords, tokens or ownership codes are displayed.
 3. Turn phone Bluetooth range off and leave relay Wi-Fi on. Fresh readings arrive
    through relay POST and phone GET requests.
-4. Turn Cloud API Available off, independently of relay Wi-Fi. Requests receive
+4. Enable Simulate Cloud API Outage, independently of relay Wi-Fi. Requests receive
    503; with no Bluetooth, the displayed readings eventually become stale.
-   Restore the API; queued latest observations are uploaded and pulled.
+   Clear the simulated outage; queued latest observations are uploaded and pulled.
 5. Sign out of the phone. Relay uploads continue; phone GETs stop. Sign in as
    owner; account readings and preferences return.
 6. Configure an alert and verify its server-side confirmation/cooldown and

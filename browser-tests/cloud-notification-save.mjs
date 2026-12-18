@@ -48,13 +48,13 @@ try{
  await open();assert.equal(await push.isChecked(),true);
  // An unavailable cloud API must not collapse or claim successful persistence.
  await page.locator('#demoSettings details').filter({hasText:'Cloud API Activity'}).first().locator('summary').click();
- await page.locator('#demoCloudOnline').uncheck();
+ await page.locator('#demoCloudOutage').check();
  await push.uncheck();await save();
  await page.waitForFunction(()=>!document.getElementById('saveCloudAlerts').disabled);
  assert.notEqual(await panel.getAttribute('open'),null);
  assert.match(await result.innerText(),/Alert settings not saved.*unavailable/);
  assert.equal(await requests(),2);
- await page.locator('#demoCloudOnline').check();
+ await page.locator('#demoCloudOutage').uncheck();
  await save();await closed();assert.match(await result.innerText(),/Alert settings saved.*Cloud Push: Off · Email: On/);
  // Both controls operate on the same saved push setting; email is independent.
  const toggle=page.locator('#notification');
@@ -90,12 +90,12 @@ try{
  await closeAlerts();await verifySaved(false);await open();
  await signBackIn();await verifySaved(false);await open();
  // A failed cloud update must report the mismatch, not silently change the saved checkbox.
- await page.locator('#demoCloudOnline').uncheck();
+ await page.locator('#demoCloudOutage').check();
  await openAlerts();await toggle.click();await waitToggle();
  assert.equal(await phonePref(),'true');
  assert.match(await alerts.locator('.dialog-status').innerText(),/Cloud push setting not saved.*unavailable/);
  await closeAlerts();await verifySaved(false);
- await page.locator('#demoCloudOnline').check();
+ await page.locator('#demoCloudOutage').uncheck();
  await push.check();await save();await closed();
  assert.equal(await phonePref(),'true');
  assert.deepEqual(errors,[]);

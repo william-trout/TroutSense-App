@@ -37,6 +37,8 @@ try{
  assert.equal(await page.locator('#relayForm input[name=url]').inputValue(),deployment.cloudUrl);
  assert.equal(await page.locator('#relayForm input[name=url]').getAttribute('readonly'),'');
  assert.equal(await page.locator('#relayClaimCode').inputValue(),'');
+ assert.equal(await page.locator('#relayNetwork').inputValue(),'Demo RV Wi-Fi');
+ assert.equal(await page.locator('#relayWifiPassword').count(),0);
  await page.locator('#cancelRelay').click();await page.locator('#relayDialog').waitFor({state:'hidden'});
  // Changing a configured virtual demo restarts it only after confirmation.
  page.once('dialog',dialog=>dialog.accept());
@@ -88,11 +90,9 @@ try{
  assert.equal(await page.locator('#relayShowCloudPassword').getAttribute('aria-label'),'Hide Password');
  await page.locator('#relayShowCloudPassword').tap();
  assert.equal(await page.locator('#relayCloudPassword').getAttribute('type'),'password');
- await page.locator('#relayShowWifiPassword').tap();
- assert.equal(await page.locator('#relayWifiPassword').getAttribute('type'),'text');
- assert.equal(await page.locator('#relayWifiPassword').inputValue(),'demo-wifi');
- await page.locator('#relayShowWifiPassword').tap();
- assert.equal(await page.locator('#relayWifiPassword').getAttribute('type'),'password');
+ assert.equal(await page.locator('#relayNetwork').inputValue(),'Demo RV Wi-Fi');
+ assert.equal(await page.locator('#relayWifiPassword').count(),0);
+ assert.equal(await page.locator('#demoCloudOutage').isChecked(),false);
  assert.equal(await page.locator('#relayForm input[name="url"]').inputValue(),'https://emulated-api.invalid');
  assert.equal(await page.locator('#relayForm input[name="account"]').isVisible(),true);
  assert.equal(await page.locator('#relayForm input[name="password"]').isVisible(),true);
@@ -229,7 +229,7 @@ try{
  assert.equal(await page.locator('#demoRelayWiFi').isDisabled(),true);
  assert.equal(await page.locator('#demoRelayWiFi').textContent(),'Restart Wi-Fi');
  await page.getByText('Cloud API Activity',{exact:true}).click();
- await page.locator('#demoCloudOnline').uncheck();
+ await page.locator('#demoCloudOutage').check();
  await page.locator('#demoSampleRelay').click();
  await page.locator('#relayDialog').waitFor();
  assert.equal(await page.locator('#cloudSetup').isHidden(),true);
@@ -244,7 +244,7 @@ try{
  assert.equal(await page.locator('#relays article').count(),0);
  assert.match(await page.locator('#demoRelayStatus').textContent(),/Wi-Fi Not Configured/);
  assert.equal(await page.locator('#demoSampleRelay').isEnabled(),true);
- await page.locator('#demoCloudOnline').check();
+ await page.locator('#demoCloudOutage').uncheck();
  await page.getByText('Cloud API Activity',{exact:true}).click();
  await provisionSample();
  assert.equal(await page.locator('#relays article').count(),1);
@@ -290,14 +290,14 @@ try{
  // A cloud outage is independent of relay Wi-Fi and phone Bluetooth.
  await page.locator('#demoSettings').getByText('Cloud API Activity',{exact:true}).click();
  const beforeOutage=await page.locator('#tanks .last-reading').allTextContents();
- await page.locator('#demoCloudOnline').uncheck();
+ await page.locator('#demoCloudOutage').check();
  for(let i=0;i<4;i++)await page.locator('#demoStep').click();
  assert.equal(await page.locator('#demoRelayWiFi').innerText(),'Pause Wi-Fi');
  assert.match(await page.locator('#demoRelayStatus').innerText(),/Cloud API Unavailable.*3 latest readings queued/);
  assert.equal(await page.locator('#tanks').getByText('Last Known • Stale',{exact:true}).count(),3);
  assert.deepEqual(await page.locator('#tanks .last-reading').allTextContents(),beforeOutage);
  assert.match(await page.locator('#demoApiLog').innerText(),/POST \/api\/v1\/relays\/020000000010\/readings → 503/);
- await page.locator('#demoCloudOnline').check();
+ await page.locator('#demoCloudOutage').uncheck();
  assert.equal(await page.locator('#tanks').getByText('Last Known • Stale',{exact:true}).count(),0);
  assert.match(await page.locator('#demoApiLog').innerText(),/POST \/api\/v1\/relays\/020000000010\/readings → 200/);
  assert.match(await page.locator('#demoApiLog').innerText(),/GET \/api\/v1\/readings\/latest → 200/);
