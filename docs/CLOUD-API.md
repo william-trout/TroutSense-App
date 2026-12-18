@@ -1,7 +1,7 @@
 # TroutSense Cloud API v1 — executable demo contract
 
 Status: draft implemented by the in-browser mock, not a deployed cloud service.
-Base URL selected during provisioning (default https://tank-monitor.troutfin.com).
+Base URL selected by Demo Settings: Emulated API uses https://emulated-api.invalid (never contacted); Live Demo API uses the staging Cloudflare Worker. The production URL is not enabled.
 All endpoints below have prefix `/api/v1`. JSON request and response bodies.
 The mock transport uses the same method, path, bearer credential, status and JSON
 body as the proposed HTTP interface. It never connects to the selected URL.

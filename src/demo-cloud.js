@@ -2,7 +2,7 @@
 // the in-memory mock server owns all account, configuration and reading storage.
 import {MockCloudApi,API_PREFIX,DEMO_CLAIM_CODE} from './mock-cloud-api.js';
 export {DEMO_CLAIM_CODE};
-export const DEFAULT_CLOUD_URL='https://tank-monitor.troutfin.com';
+export const DEFAULT_CLOUD_URL='https://emulated-api.invalid';
 export const SAMPLE_ACCOUNT='demo-account';
 export const SAMPLE_PASSWORD='demo-only';
 export function cloudUrl(value){

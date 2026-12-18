@@ -76,7 +76,7 @@ try{
  assert.equal(await page.locator('#relayWifiPassword').inputValue(),'demo-wifi');
  await page.locator('#relayShowWifiPassword').tap();
  assert.equal(await page.locator('#relayWifiPassword').getAttribute('type'),'password');
- assert.equal(await page.locator('#relayForm input[name="url"]').inputValue(),'https://tank-monitor.troutfin.com');
+ assert.equal(await page.locator('#relayForm input[name="url"]').inputValue(),'https://emulated-api.invalid');
  assert.equal(await page.locator('#relayForm input[name="account"]').isVisible(),true);
  assert.equal(await page.locator('#relayForm input[name="password"]').isVisible(),true);
  assert.equal(await page.locator('#cloudSetup').isHidden(),true);
@@ -88,7 +88,7 @@ try{
  await page.locator('#provisionRelay').click();
  await page.locator('#relay-error-url').getByText(/Enter an HTTPS cloud URL/).waitFor();
  assert.equal(await page.locator('#relayForm input[name=url]').getAttribute('aria-invalid'),'true');
- await page.locator('#relayForm input[name=url]').fill('https://tank-monitor.troutfin.com');
+ await page.locator('#relayForm input[name=url]').fill('https://emulated-api.invalid');
  assert.equal(await page.locator('#relay-error-url').count(),0);
  await page.locator('#relayForm input[name=password]').fill('short');
  await page.locator('#provisionRelay').click();
