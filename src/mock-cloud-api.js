@@ -125,6 +125,7 @@ export class MockCloudApi {
    return [200,{ok:true,command}];
   }
   const a=this.#account(url,bearer);
+  if(method==='GET'&&p==='/sessions/current')return [200,{account:this.#public(a)}];
   if(method==='DELETE'&&p==='/sessions/current'){this.#sessions.delete(bearer);return [200,{ok:true}];}
   if(method==='POST'&&p==='/relay-claims'){const claim=this.#claim(a,b?.relayId,b?.ownershipCode);return [200,{claim,account:this.#public(a)}];}
   if(method==='GET'&&p==='/configuration')return [200,{tanks:a.configuration,revision:a.configurationRevision}];
@@ -156,9 +157,8 @@ export class MockCloudApi {
   if(method==='GET'&&p==='/readings/latest')return [200,{readings:Object.fromEntries(a.readings),alertStates:Object.fromEntries([...a.states].filter(([id])=>a.readings.has(id)))}];
   if(method==='GET'&&p==='/relays')return [200,{relays:[...this.#relays.values()].filter(d=>d.owner===a).map(d=>({relayId:d.id,lastSeen:d.lastSeen,tankIds:[...d.tanks.keys()],health:d.health,job:d.job}))}];
   if(method==='PUT'&&p==='/notifications'){
-   if(![...this.#relays.values()].some(d=>d.owner===a&&d.tanks.size))reject(409,'NO_COVERAGE','Register a relay with assigned tanks first.');
-   const email=b?.enableEmail?String(b.email??'').trim():'';
-   if(b?.enableEmail&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))reject(400,'INVALID_EMAIL','Enter a valid alert email.');
+   const email=String(b?.email??'').trim();
+   if((b?.enableEmail||email)&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))reject(400,'INVALID_EMAIL','Enter a valid alert email.');
    a.alerts={enableEmail:!!b?.enableEmail,email,enablePush:!!b?.enablePush};return [200,{alerts:a.alerts}];
   }
   if(method==='GET'&&p==='/notifications/events')return [200,{events:a.events}];

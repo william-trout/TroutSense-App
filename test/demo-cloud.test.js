@@ -225,3 +225,22 @@ test('the fixture does not override an existing account password',async()=>{
  await assert.rejects(c.authenticate(DEFAULT_CLOUD_URL,SAMPLE_ACCOUNT,SAMPLE_PASSWORD,false),/Invalid demo account/);
  await c.authenticate(DEFAULT_CLOUD_URL,SAMPLE_ACCOUNT,'custom-password',false);
 });
+
+test('notification preferences belong to the account before and after relay registration',async()=>{
+ const api=new MockCloudApi(),a=new DemoCloud(api),b=new DemoCloud(api);
+ const login=client=>client.authenticate(DEFAULT_CLOUD_URL,'account-one','demo-password',false);
+ await a.authenticate(DEFAULT_CLOUD_URL,'account-one','demo-password',true,null,'recovery@example.invalid');
+ await login(b);
+ const prefs={enableEmail:true,email:'alerts@example.invalid',enablePush:false};
+ a.saveAlerts(prefs);assert.deepEqual(b.refreshAlerts(),prefs);
+ assert.equal(a.account.email,'recovery@example.invalid');
+ assert.equal(b.covered([]),false);
+ b.saveAlerts({...prefs,enableEmail:false});
+ assert.deepEqual(a.refreshAlerts(),{...prefs,enableEmail:false});
+ a.claim(r.id,DEMO_CLAIM_CODE);
+ assert.deepEqual(a.account.alerts,{...prefs,enableEmail:false});
+ b.signOut();assert.throws(()=>b.saveAlerts(prefs),/Sign in/);
+ await b.authenticate(DEFAULT_CLOUD_URL,'account-two','demo-password',true,null,'recovery@example.invalid');
+ assert.deepEqual(b.account.alerts,{enableEmail:false,email:'',enablePush:true});
+ b.signOut();await login(b);assert.deepEqual(b.account.alerts,{...prefs,enableEmail:false});
+});

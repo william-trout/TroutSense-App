@@ -38,7 +38,7 @@ let demo=demoMode?new DemoHardware(Date.now(),liveDemo?{relayId:'02'+Array.from(
 const ble=demoMode?demo:realBle;
 const demoCloud=demoMode?new DemoCloud(liveDemo?new LiveDemoApi(deployment):undefined):null;
 let accountConfigSync=null,accountConfigurationOwner=null;
-let cloudFormAccount=null,localNotificationEnabled=false,cloudAccountBusy=false,relaySetupBusy=false,cloudSaveBusy=false;
+let alertDraft=false,cloudFormAccount=null,localNotificationEnabled=false,cloudAccountBusy=false,relaySetupBusy=false,cloudSaveBusy=false;
 const sandboxStorage=new Map();
 const $=id=>document.getElementById(id),load=(k,f)=>{try{return JSON.parse(demoMode?sandboxStorage.get(k)??'null':localStorage.getItem(k))??f;}catch{return f;}},save=(k,v)=>{const json=JSON.stringify(v);if(demoMode)sandboxStorage.set(k,json);else localStorage.setItem(k,json);};
 let tanks=load('tanks',[]).map(({capacityLiters,...t})=>({...t,alert:{...t.alert,hysteresis:DEFAULT_ALERT.hysteresis}})),readings=load('readings',{}),aliases=load('aliases',{}),sensorNames=load('sensorNames',{}),states=load('alerts',{}),devices=new Map(),latestDiag=null,scanActive=false;
@@ -422,8 +422,10 @@ $('notification').onclick=()=>run(async()=>{
    try{
     if(demoCloud.active!==account)throw Error('Cloud account changed. Sign in to the relay account and review alert settings.');
     // Use persisted email settings, not an unfinished draft in the cloud form.
-    const settings={...demoCloud.account.alerts,enablePush:enabled};
-    await demoCloud.saveAlerts(settings,relays);
+    const savedAlerts=liveDemo?await demoCloud.refreshAlerts():demoCloud.account.alerts;
+    if(!savedAlerts||demoCloud.active!==account)throw Error('Cloud account changed. Review alert settings.');
+    const settings={...savedAlerts,enablePush:enabled};
+    await demoCloud.saveAlerts(settings);
     $('cloudAlerts').elements.enablePush.checked=demoCloud.account.alerts.enablePush;
     const saved='Cloud Push: '+(enabled?'On':'Off')+' · Email: '+(settings.enableEmail?'On':'Off');
     cloudSaveResult('Alert settings saved. '+saved+'. '+message+' Cloud delivery is simulated in Demo Mode.');
@@ -522,11 +524,31 @@ $('relayCloudDetails').addEventListener('toggle',()=>{if(!$('relayCloudDetails')
 function renderCloud(){
  renderAccountPanels();
  const account=demoCloud?.account,covered=demoCloud?.covered(relays)??false;
- $('cloudSetup').hidden=!demoMode||!relays.some(r=>demoCloud.registered(r.id));$('cloudSignIn').hidden=!!account;$('cloudSignedIn').hidden=!account;
+ $('cloudSetup').hidden=!demoMode||(!account&&!relays.some(r=>demoCloud.registered(r.id)));$('cloudSignIn').hidden=!!account;$('cloudSignedIn').hidden=!account;
  $('cloudStatus').textContent=!demoMode?'Optional · No cloud account connected.':!account?'Not Signed In · Registered relay cloud alerts continue independently.':account.name+' · '+account.url+(covered?' · Relay registered':' · No registered relay with assigned tanks')+(demoCloud?.online?'':' · Cloud API unavailable');
- $('cloudAlerts').hidden=!covered;$('pull').hidden=!covered;
- if(cloudFormAccount!==demoCloud?.active){cloudSaveResult('');cloudFormAccount=demoCloud?.active;const f=$('cloudAlerts').elements;const a=account?.alerts;f.enableEmail.checked=!!a?.enableEmail;f.email.value=a?.email??'';f.enablePush.checked=a?.enablePush??true;$('cloudEmailLabel').hidden=!f.enableEmail.checked;f.email.required=f.enableEmail.checked;}
+ $('cloudAlerts').hidden=!account;$('pull').hidden=!covered;
+ if(cloudFormAccount!==demoCloud?.active){
+  cloudSaveResult('');cloudFormAccount=demoCloud?.active;
+  loadAlertFields(account?.alerts);
+ }
 }
+function loadAlertFields(a){
+ const f=$('cloudAlerts').elements;
+ f.enableEmail.checked=!!a?.enableEmail;f.email.value=a?.email??'';
+ f.enablePush.checked=a?.enablePush??true;f.email.required=f.enableEmail.checked;
+ alertDraft=false;
+}
+$('cloudAlerts').addEventListener('input',()=>{alertDraft=true;});
+$('cloudDetails').addEventListener('toggle',async()=>{
+ if(!$('cloudDetails').open||!liveDemo||!demoCloud?.signedIn||cloudSaveBusy||alertDraft)return;
+ const account=demoCloud.active;
+ try{
+  const alerts=await demoCloud.refreshAlerts();
+  if(alerts&&account===demoCloud.active&&!alertDraft&&!cloudSaveBusy)loadAlertFields(alerts);
+ }catch{
+  if(account===demoCloud.active&&!alertDraft)cloudSaveResult('Unable to refresh Cloud Notifications. Showing the last saved settings.',true);
+ }
+});
 $('cloud').onsubmit=async e=>{
  e.preventDefault();const f=e.currentTarget.elements;
  try{if(await authenticateCloud({url:f.url.value,account:f.account.value,password:f.password.value,email:f.email.value},e.submitter?.value==='create'))$('cloudAccountDialog').close();}
@@ -554,7 +576,7 @@ $('cloudAccountDialog').addEventListener('cancel',e=>{e.preventDefault();$('canc
 function cloudSaveResult(message='',warning=false){
  const line=$('cloudSaveResult');line.textContent=message;line.hidden=!message;line.classList.toggle('warn',warning);
 }
-$('cloudAlerts').elements.enableEmail.onchange=e=>{$('cloudEmailLabel').hidden=!e.target.checked;$('cloudAlerts').elements.email.required=e.target.checked;cloudSaveResult();};
+$('cloudAlerts').elements.enableEmail.onchange=e=>{$('cloudAlerts').elements.email.required=e.target.checked;cloudSaveResult();};
 $('cloudAlerts').elements.enablePush.onchange=()=>cloudSaveResult();
 $('cloudAlerts').elements.email.oninput=()=>cloudSaveResult();
 $('cloudAlerts').onsubmit=async e=>{
@@ -562,7 +584,7 @@ $('cloudAlerts').onsubmit=async e=>{
  if(!demoMode||cloudSaveBusy||cloudAccountBusy||relaySetupBusy)return;
  const form=e.currentTarget,f=form.elements,account=demoCloud.active;
  const settings={enableEmail:f.enableEmail.checked,email:f.email.value.trim(),enablePush:f.enablePush.checked};
- if(settings.enableEmail&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(settings.email)){cloudSaveResult('Enter a valid alert email address.',true);f.email.focus();return;}
+ if((settings.enableEmail||settings.email)&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(settings.email)){cloudSaveResult('Enter a valid alert email address.',true);f.email.focus();return;}
  const controls=[...form.querySelectorAll('input,button')],phoneButton=$('notification'),phoneWasDisabled=phoneButton.disabled;
  if(phoneWasDisabled){cloudSaveResult('Wait for the phone notification operation to finish, then save again.',true);return;}
  cloudSaveBusy=true;
@@ -574,9 +596,9 @@ $('cloudAlerts').onsubmit=async e=>{
   // A saved push opt-out also disables app-level phone alerts on this device.
   if(settings.enablePush)phoneIssue=await enablePhoneNotifications();
   if(demoCloud.active!==account)throw Error('Cloud account changed. Review alert settings and try again.');
-  await demoCloud.saveAlerts(settings,relays);
+  await demoCloud.saveAlerts(settings);
   if(!settings.enablePush)disablePhoneNotifications();
-  f.email.value=demoCloud.account.alerts.email;
+  loadAlertFields(demoCloud.account.alerts);
   const channels='Cloud Push: '+(settings.enablePush?'On':'Off')+' · Email: '+(settings.enableEmail?'On':'Off');
   const phone=settings.enablePush?(phoneIssue?' '+phoneIssue:' Phone notifications enabled on this device.'):' Phone notifications disabled on this device.';
   // Cloud preference is account-wide; a denied device permission must not

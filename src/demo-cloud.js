@@ -58,9 +58,22 @@ export class DemoCloud {
   if(this.#config.get(relay.id)===signature)return;
   return map(this.#request('PUT','/relays/'+relay.id+'/configuration',{tanks}),()=>{this.#config.set(relay.id,signature);});
  }
- saveAlerts(settings,relays){
-  if(!this.covered(relays))throw Error('Register a relay with assigned tanks first.');
-  return map(this.#request('PUT','/notifications',settings),data=>{this.#account={...this.#account,...data};});
+ refreshAlerts(){
+  const current=this.#account;
+  if(!current)throw Error('Sign in to a cloud account first.');
+  return map(this.#request('GET','/sessions/current'),({account})=>{
+   if(this.#account!==current||account.id!==current.id)return null;
+   this.#account={...current,alerts:account.alerts};
+   return account.alerts;
+  });
+ }
+ saveAlerts(settings){
+  const session=this.#session;
+  if(!session)throw Error('Sign in to a cloud account first.');
+  return map(this.#request('PUT','/notifications',settings),data=>{
+   if(this.#session!==session)throw Error('Cloud account changed. Review alert settings and try again.');
+   this.#account={...this.#account,...data};
+  });
  }
  upload(relayId,tankId,sensorMac,reading,now){
   const device=this.#devices.get(relayId);if(!device)return false;

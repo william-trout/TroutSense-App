@@ -62,7 +62,13 @@ try{
  assert.match(await settings.locator('summary').innerText(),/shared-demo/);
  assert.equal(await settings.getAttribute('open'),null);
  assert.equal(await settings.getByRole('button',{name:'Sign Out',exact:true}).isVisible(),true);
- assert.equal(await page.locator('#cloudSetup').isHidden(),true);
+ assert.equal(await page.locator('#cloudSetup').isVisible(),true);
+ await page.locator('#cloudDetails > summary').click();
+ assert.equal(await page.locator('#pull').isHidden(),true);
+ assert.equal(await page.locator('#cloudAlerts input[name=enablePush]').isChecked(),true);
+ assert.equal(await page.locator('#cloudAlerts input[name=enableEmail]').isChecked(),false);
+ assert.equal(await page.locator('#cloudAlerts input[name=email]').isVisible(),true);
+ await page.locator('#cloudDetails > summary').click();
  // Account-only setup stores configuration, not measurements.
  await page.locator('#demoSettings details').filter({hasText:'Cloud API Activity'}).first().locator('summary').click();
  assert.match(await page.locator('#demoApiLog').innerText(),/PUT \/api\/v1\/configuration → 200/);
