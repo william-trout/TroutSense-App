@@ -15,11 +15,12 @@ try{
  await page.locator('#demoSamples').click();
  assert.match(await page.locator('#tanks article').first().innerText(),/Bluetooth: XM126 - 02:00:00:00:00:01/);
  assert.doesNotMatch(await page.locator('#tanks article').first().innerText(),/demo-sensor-1|Device ID:| · ID:/);
- // A fresh emulator accepts the prefilled sample credentials through Sign In.
+ // A fresh emulator creates the prefilled sample account and relay in one action.
  await page.locator('#demoSampleRelay').click();
- await page.locator('#relayAccountSignIn').click();
- await page.waitForFunction(()=>document.getElementById('relayAccountSummary').textContent==='demo-account');
- assert.equal(await page.locator('#relayAccountError').innerText(),'');
+ assert.equal(await page.locator('#relayCloudDetails button').filter({hasText:/Sign In|Create Account|Verify Email/}).count(),0);
+ await page.locator('#provisionRelay').click();
+ await page.locator('#relayDialog').waitFor({state:'hidden'});
+ assert.match(await page.locator('#cloudStatus').innerText(),/demo-account/);
  await page.reload();
  await page.locator('#demoSamples').click();
  await page.locator('#tanks article').first().getByRole('button',{name:'Setup'}).click();
@@ -85,18 +86,9 @@ try{
  assert.equal(await page.locator('#relayClaimCode').isVisible(),true);
  const relayPanel=page.locator('#relayCloudDetails');
  await relayPanel.locator('summary').click();
- assert.equal(await page.locator('#relayForm input[name=account]').inputValue(),'shared-demo');
- assert.equal(await page.locator('#relayCloudPassword').isVisible(),true);
- assert.equal(await page.locator('#relayCloudPassword').inputValue(),'');
+ assert.equal(await page.locator('#relayCloudPassword').isVisible(),false);
+ assert.equal(await relayPanel.getByRole('button',{name:/Sign In|Sign Out|Create Account|Verify Email/}).count(),0);
  await relayPanel.locator('summary').click();
- await relayPanel.getByRole('button',{name:'Sign Out',exact:true}).click();
- assert.notEqual(await relayPanel.getAttribute('open'),null);
- await page.locator('#relayForm input[name=account]').fill('shared-demo');
- await page.locator('#relayCloudPassword').fill('example-demo-password');
- await page.locator('#relayAccountSignIn').click();
- await waitCollapsed(relayPanel);
- assert.match(await page.locator('#relayAccountSummary').innerText(),/shared-demo/);
- assert.equal(await page.locator('#relayCloudPassword').inputValue(),'');
  await page.locator('#provisionRelay').click();
  await page.locator('#relayDialog').waitFor({state:'hidden'});
  assert.match(await page.locator('#cloudStatus').textContent(),/shared-demo/);

@@ -11,7 +11,7 @@ export function cloudUrl(value){
 const map=(result,fn)=>result instanceof Promise?result.then(fn):fn(result);
 function receive(r){if(r.status>=400)throw Object.assign(Error(r.body?.error?.message??'Cloud request failed.'),{status:r.status,code:r.body?.error?.code,field:r.body?.error?.field});return r.body;}
 export class DemoCloud {
- #api;#session=null;#account=null;#devices=new Map();#registered=new Map();#config=new Map();#events=[];#eventsLoaded=false;#alertStates={};#relayState=new Map();
+ #api;#session=null;#account=null;#emailVerification=null;#devices=new Map();#registered=new Map();#config=new Map();#events=[];#eventsLoaded=false;#alertStates={};#relayState=new Map();
  constructor(api=new MockCloudApi()){this.#api=api;}
  get online(){return this.#api.online;}
  set online(value){this.#api.online=!!value;}
@@ -33,17 +33,17 @@ export class DemoCloud {
   }
   // Only replace the current session after new credentials have been verified.
   if(this.signedIn)await this.#request('DELETE','/sessions/current');
-  this.#adopt(data);return this.account;
+  this.#adopt(data);this.#emailVerification=null;return this.account;
  }
- async verifyRegistrationEmail(url,name,email){return this.#request('POST','/registration-email',{username:name,email},{url:cloudUrl(url),bearer:''});}
- async provision(url,name,password,relayId,ownershipCode,email='',emailProof=''){
-  const data=await this.#request('POST','/provision',{username:name,password,relayId,ownershipCode,email,emailProof},{url:cloudUrl(url),bearer:''});
-  this.#adopt(data);this.#adoptClaim(data.claim);return this.account;
+ async provision(url,name,password,relayId,ownershipCode,email=''){
+  const data=await this.#request('POST','/provision',{username:name,password,relayId,ownershipCode,email},{url:cloudUrl(url),bearer:''});
+  this.#adopt(data);this.#adoptClaim(data.claim);this.#emailVerification=data.emailVerification??null;return this.account;
  }
+ get emailVerification(){return this.#emailVerification;}
  get account(){return this.#account;}
  get active(){return this.#account?.id??null;}
  get signedIn(){return !!this.#account;}
- signOut(){try{if(this.signedIn&&this.online){const result=this.#request('DELETE','/sessions/current');if(result instanceof Promise)result.catch(()=>{});}}finally{this.#session=null;this.#account=null;this.#events=[];this.#eventsLoaded=false;this.#alertStates={};this.#relayState.clear();this.#config.clear();}}
+ signOut(){try{if(this.signedIn&&this.online){const result=this.#request('DELETE','/sessions/current');if(result instanceof Promise)result.catch(()=>{});}}finally{this.#session=null;this.#account=null;this.#emailVerification=null;this.#events=[];this.#eventsLoaded=false;this.#alertStates={};this.#relayState.clear();this.#config.clear();}}
  async sample(){if(this.signedIn)return;try{return await this.authenticate(DEFAULT_CLOUD_URL,SAMPLE_ACCOUNT,SAMPLE_PASSWORD,false);}catch(e){if(e.code!=='INVALID_LOGIN')throw e;return this.authenticate(DEFAULT_CLOUD_URL,SAMPLE_ACCOUNT,SAMPLE_PASSWORD,true,null,SAMPLE_EMAIL);}}
  claim(id,code){return map(this.#request('POST','/relay-claims',{relayId:id,ownershipCode:code}),x=>{this.#account=x.account;this.#adoptClaim(x.claim);});}
  async ensureDemoCredential(id){if(!this.owned(id))throw Error("Sign in as the relay owner.");if(!this.#devices.has(id)){const result=await this.#request("POST","/relays/"+id+"/demo-credential",{});this.#adoptClaim({relayId:id,...result});}}
