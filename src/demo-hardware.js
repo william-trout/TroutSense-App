@@ -32,7 +32,8 @@ export function demoAdvertisement(s,step,now){
 }
 export class DemoHardware{
  native=true; // Use the app's in-page device selector instead of opening a real OS chooser.
- constructor(now=Date.now()){
+ constructor(now=Date.now(),{relayId=DEMO_RELAY_ID,realClock=false}={}){
+  this.relayId=relayId;this.realClock=realClock;
   this.start=now;this.now=now;this.step=0;this.active=false;this.phoneInRange=true;this.phonePaused=false;this.relayOnline=false;
   this.relay=new VirtualRelay(now);this.events=[];this.queue=new Map();this.delivered=new Map();this.configs=new Map();
  }
@@ -43,9 +44,9 @@ export class DemoHardware{
  emit({manual=false}={}){
   if(!this.active||!this.phoneInRange)return;
   for(const s of DEMO_SENSORS){this.onRaw?.(s.id);const frame=demoAdvertisement(s,this.step,this.now);if(this.phonePaused&&!manual)delete frame.reading;this.cb?.(frame);}
-  this.onRaw?.(DEMO_RELAY_ID);this.cb?.({id:DEMO_RELAY_ID,kind:'relay',name:'TankRelay-'+DEMO_RELAY_ID,rssi:-43,simulated:true});
+  this.onRaw?.(this.relayId);this.cb?.({id:this.relayId,kind:'relay',name:'TankRelay-'+this.relayId,rssi:-43,simulated:true});
  }
- advance({manual=false,steps=1,emit=true}={}){this.step+=steps;this.now+=steps*DEMO_MINUTES_PER_STEP*MINUTE;if(emit)this.emit({manual});}
+ advance({manual=false,steps=1,emit=true}={}){this.step+=steps;this.now=this.realClock?Date.now():this.now+steps*DEMO_MINUTES_PER_STEP*MINUTE;if(emit)this.emit({manual});}
  sensor(id){const s=DEMO_SENSORS.find(x=>x.id===id);if(!s)throw Error('Unknown virtual sensor');if(!this.phoneInRange)throw Error('Simulated phone is out of Bluetooth range');return s;}
  async readDetector(id){this.sensor(id);return this.configs.get(id)??{activeConfig:encodeDetector(defaults),state:0,revision:0};}
  async applyDetector(id,config,onStatus=()=>{}){
@@ -67,7 +68,7 @@ export class DemoHardware{
  // The virtual relay reads independently of phone scan state. Buffer only the latest
  // reading per assigned tank while offline; never route unassigned or removed devices.
  relayDeliveries(relays,tankMacs){
-  const provisioned=relays.find(r=>r.id===DEMO_RELAY_ID&&r.provisioned&&demoNetworkValid(r.network));
+  const provisioned=relays.find(r=>r.id===this.relayId&&r.provisioned&&demoNetworkValid(r.network));
   if(!provisioned)this.relayOnline=false;
   const allowed=new Map();
   for(const id of provisioned?.tankIds??[]){const sensor=DEMO_SENSORS.find(s=>s.mac===tankMacs[id]);if(sensor)allowed.set(id,sensor);}
@@ -77,7 +78,7 @@ export class DemoHardware{
    if(this.relay.restarting||this.relay.sensorBlocked.has(s.mac))continue;
    const reading=demoAdvertisement(s,this.step,this.now).reading;
    this.relay.receive(s.mac,reading);
-   if(this.delivered.get(id)!==reading.observedAt)this.queue.set(id,{tankId:id,reading,relayId:DEMO_RELAY_ID});
+   if(this.delivered.get(id)!==reading.observedAt)this.queue.set(id,{tankId:id,reading,relayId:this.relayId});
   }
   if(!this.relayOnline||this.relay.restarting)return [];
   const deliveries=[...this.queue.values()];

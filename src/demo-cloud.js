@@ -11,7 +11,8 @@ export function cloudUrl(value){
  if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash)throw invalid();
  return u.href.replace(/\/$/,'');
 }
-function receive(r){if(r.status>=400)throw Object.assign(Error(r.body.error.message),{status:r.status,code:r.body.error.code,field:r.body.error.field});return r.body;}
+const map=(result,fn)=>result instanceof Promise?result.then(fn):fn(result);
+function receive(r){if(r.status>=400)throw Object.assign(Error(r.body?.error?.message??'Cloud request failed.'),{status:r.status,code:r.body?.error?.code,field:r.body?.error?.field});return r.body;}
 export class DemoCloud {
  #api;#session=null;#account=null;#devices=new Map();#registered=new Map();#config=new Map();#events=[];#eventsLoaded=false;#alertStates={};#relayState=new Map();
  constructor(api=new MockCloudApi()){this.#api=api;}
@@ -30,11 +31,11 @@ export class DemoCloud {
  async authenticate(url,name,password,create,requiredRelayId=null){
   const target=cloudUrl(url),data=await this.#request('POST',create?'/accounts':'/sessions',{username:name,password},{url:target,bearer:''});
   if(requiredRelayId&&!data.account.relayIds.includes(requiredRelayId)){
-   this.#request('DELETE','/sessions/current',null,{url:target,bearer:data.sessionToken});
+   await this.#request('DELETE','/sessions/current',null,{url:target,bearer:data.sessionToken});
    throw Object.assign(Error('This relay is registered to a different account. Sign in as its owner.'),{field:'account'});
   }
   // Only replace the current session after new credentials have been verified.
-  if(this.signedIn)this.#request('DELETE','/sessions/current');
+  if(this.signedIn)await this.#request('DELETE','/sessions/current');
   this.#adopt(data);return this.account;
  }
  async provision(url,name,password,relayId,ownershipCode){
@@ -44,9 +45,10 @@ export class DemoCloud {
  get account(){return this.#account;}
  get active(){return this.#account?.id??null;}
  get signedIn(){return !!this.#account;}
- signOut(){try{if(this.signedIn&&this.online)this.#request('DELETE','/sessions/current');}finally{this.#session=null;this.#account=null;this.#events=[];this.#eventsLoaded=false;this.#alertStates={};this.#relayState.clear();this.#config.clear();}}
+ signOut(){try{if(this.signedIn&&this.online){const result=this.#request('DELETE','/sessions/current');if(result instanceof Promise)result.catch(()=>{});}}finally{this.#session=null;this.#account=null;this.#events=[];this.#eventsLoaded=false;this.#alertStates={};this.#relayState.clear();this.#config.clear();}}
  async sample(){if(this.signedIn)return;try{return await this.authenticate(DEFAULT_CLOUD_URL,SAMPLE_ACCOUNT,SAMPLE_PASSWORD,false);}catch(e){if(e.code!=='INVALID_LOGIN')throw e;return this.authenticate(DEFAULT_CLOUD_URL,SAMPLE_ACCOUNT,SAMPLE_PASSWORD,true);}}
- claim(id,code){const x=this.#request('POST','/relay-claims',{relayId:id,ownershipCode:code});this.#account=x.account;this.#adoptClaim(x.claim);}
+ claim(id,code){return map(this.#request('POST','/relay-claims',{relayId:id,ownershipCode:code}),x=>{this.#account=x.account;this.#adoptClaim(x.claim);});}
+ async ensureDemoCredential(id){if(!this.owned(id))throw Error("Sign in as the relay owner.");if(!this.#devices.has(id)){const result=await this.#request("POST","/relays/"+id+"/demo-credential",{});this.#adoptClaim({relayId:id,...result});}}
  owned(id){const r=this.#registered.get(id);return this.signedIn&&r?.owner===this.active&&r.url===this.account.url;}
  registered(id){return this.#registered.has(id);}
  covered(relays){return relays.some(r=>this.owned(r.id)&&r.provisioned&&r.tankIds.length);}
@@ -56,31 +58,31 @@ export class DemoCloud {
   if(!this.owned(relay.id)||!this.online)return;
   const signature=JSON.stringify(tanks);
   if(this.#config.get(relay.id)===signature)return;
-  this.#request('PUT','/relays/'+relay.id+'/configuration',{tanks});this.#config.set(relay.id,signature);
+  return map(this.#request('PUT','/relays/'+relay.id+'/configuration',{tanks}),()=>{this.#config.set(relay.id,signature);});
  }
  saveAlerts(settings,relays){
   if(!this.covered(relays))throw Error('Register a relay with assigned tanks first.');
-  this.#account={...this.#account,...this.#request('PUT','/notifications',settings)};
+  return map(this.#request('PUT','/notifications',settings),data=>{this.#account={...this.#account,...data};});
  }
  upload(relayId,tankId,sensorMac,reading,now){
   const device=this.#devices.get(relayId);if(!device)return false;
-  return this.#request('POST','/relays/'+relayId+'/readings',{tankId,sensorMac,reading},{...device,now}).accepted;
+  return map(this.#request('POST','/relays/'+relayId+'/readings',{tankId,sensorMac,reading},{...device,now}),x=>x.accepted);
  }
  reportRelayHealth(id,health,now){
   const device=this.#devices.get(id);if(!device)return null;
   return this.#request('POST','/relays/'+id+'/health',{health},{...device,now});
  }
- refreshRelays(){if(this.signedIn&&this.online){for(const r of this.#request('GET','/relays').relays)this.#relayState.set(r.relayId,r);}}
+ refreshRelays(){if(this.signedIn&&this.online){return map(this.#request('GET','/relays'),data=>{for(const r of data.relays)this.#relayState.set(r.relayId,r);});}}
  relayState(id){return this.owned(id)?this.#relayState.get(id)??null:null;}
  checkRelayFirmware(){return this.#request('GET','/firmware/relay').manifest;}
  queueRelayUpdate(id,version){const {job}=this.#request('POST','/relays/'+id+'/firmware',{version});this.refreshRelays();return job;}
- pull(){if(!this.signedIn)return {};try{const data=this.#request('GET','/readings/latest');this.#alertStates=data.alertStates??{};return data.readings;}catch(e){if(e.status===503)return {};throw e;}}
+ pull(){if(!this.signedIn)return {};try{return map(this.#request('GET','/readings/latest'),data=>{this.#alertStates=data.alertStates??{};return data.readings;});}catch(e){if(e.status===503)return {};throw e;}}
  alertState(tankId){return this.#alertStates[tankId]??null;}
  refreshEvents(){
   if(!this.signedIn||!this.online)return [];
-  const previous=new Set(this.#events.map(e=>e.id)),events=this.#request('GET','/notifications/events').events;
+  const previous=new Set(this.#events.map(e=>e.id));return map(this.#request('GET','/notifications/events'),({events})=>{
   const fresh=this.#eventsLoaded?events.filter(e=>!previous.has(e.id)).reverse():[];
-  this.#events=events;this.#eventsLoaded=true;return fresh;
+  this.#events=events;this.#eventsLoaded=true;return fresh;});
  }
  visibleEvents(){return this.#events;}
 }
