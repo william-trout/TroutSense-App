@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+const deployment=JSON.parse(readFileSync(new URL('../config/staging.json',import.meta.url),'utf8'));
 const base=process.env.DEMO_TEST_URL??'http://127.0.0.1:4174/';
 const server=process.env.DEMO_TEST_URL?null:spawn(process.execPath,['node_modules/vite/bin/vite.js','preview','--host','127.0.0.1','--port','4174','--strictPort'],{stdio:'inherit'});
 let browser;
@@ -10,7 +12,7 @@ try{
  const page=await browser.newPage({viewport:{width:384,height:832},isMobile:true,hasTouch:true});
  const errors=[],externalRequests=[];
  page.on('pageerror',e=>errors.push(e.message));
- page.on('request',r=>{if(r.url().includes('example.invalid'))externalRequests.push(r.url());});
+ page.on('request',r=>{if(r.url().includes('example.invalid')||r.url().startsWith(deployment.cloudUrl)||r.url().startsWith('https://emulated-api.invalid'))externalRequests.push(r.url());});
  await page.addInitScript(()=>{
   if(!location.search.includes('demo=1'))return;
   const bt=new EventTarget();bt.requestLEScan=async()=>{throw Error('Demo tried real Bluetooth scan');};bt.requestDevice=async()=>{throw Error('Demo tried real Bluetooth pairing');};
@@ -27,6 +29,21 @@ try{
  await page.reload();
  await page.getByText('Demo',{exact:true}).and(page.locator('summary')).click();
  await page.locator('#demoToggle').click();await page.waitForURL(u=>u.searchParams.get('demo')==='1');
+ assert.equal(await page.locator('#demoApiMode').inputValue(),'mock');
+ await page.locator('#demoApiMode').selectOption('live');await page.waitForURL(u=>u.searchParams.get('demoApi')==='live');
+ assert.equal(await page.locator('#demoApiMode').inputValue(),'live');
+ await page.locator('#demoSamples').click();await page.locator('#demoSampleRelay').click();
+ await page.locator('#relayDialog').waitFor();
+ assert.equal(await page.locator('#relayForm input[name=url]').inputValue(),deployment.cloudUrl);
+ assert.equal(await page.locator('#relayForm input[name=url]').getAttribute('readonly'),'');
+ assert.equal(await page.locator('#relayClaimCode').inputValue(),'');
+ await page.locator('#cancelRelay').click();await page.locator('#relayDialog').waitFor({state:'hidden'});
+ // Changing a configured virtual demo restarts it only after confirmation.
+ page.once('dialog',dialog=>dialog.accept());
+ await page.locator('#demoApiMode').selectOption('mock');await page.waitForURL(u=>!u.searchParams.has('demoApi'));
+ assert.equal(await page.locator('#demoApiMode').inputValue(),'mock');
+ assert.equal(await page.locator('#tanks article').count(),0);
+ assert.deepEqual(externalRequests,[]);
  await page.locator('#myTanksPanel > summary').click();await page.locator('#demoPause').click();
  assert.equal(await page.locator('body').evaluate(e=>getComputedStyle(e).backgroundColor),'rgb(149, 102, 65)');
  assert.equal(await page.locator('#demoPause').innerText(),'Restart Bluetooth Readings');
@@ -211,7 +228,7 @@ try{
  assert.equal(await page.locator('#cloudSetup').isHidden(),true);
  assert.equal(await page.locator('#demoRelayWiFi').isDisabled(),true);
  assert.equal(await page.locator('#demoRelayWiFi').textContent(),'Restart Wi-Fi');
- await page.getByText('Cloud API Simulation',{exact:true}).click();
+ await page.getByText('Cloud API Activity',{exact:true}).click();
  await page.locator('#demoCloudOnline').uncheck();
  await page.locator('#demoSampleRelay').click();
  await page.locator('#relayDialog').waitFor();
@@ -228,7 +245,7 @@ try{
  assert.match(await page.locator('#demoRelayStatus').textContent(),/Wi-Fi Not Configured/);
  assert.equal(await page.locator('#demoSampleRelay').isEnabled(),true);
  await page.locator('#demoCloudOnline').check();
- await page.getByText('Cloud API Simulation',{exact:true}).click();
+ await page.getByText('Cloud API Activity',{exact:true}).click();
  await provisionSample();
  assert.equal(await page.locator('#relays article').count(),1);
  assert.match(await page.locator('#cloudStatus').textContent(),/demo-account.*Relay registered/);
@@ -271,7 +288,7 @@ try{
  await page.locator('#demoRelayWiFi').click();
  assert.equal(await page.locator('#tanks').getByText('Last Known • Stale',{exact:true}).count(),0);
  // A cloud outage is independent of relay Wi-Fi and phone Bluetooth.
- await page.locator('#demoSettings').getByText('Cloud API Simulation',{exact:true}).click();
+ await page.locator('#demoSettings').getByText('Cloud API Activity',{exact:true}).click();
  const beforeOutage=await page.locator('#tanks .last-reading').allTextContents();
  await page.locator('#demoCloudOnline').uncheck();
  for(let i=0;i<4;i++)await page.locator('#demoStep').click();
@@ -285,7 +302,7 @@ try{
  assert.match(await page.locator('#demoApiLog').innerText(),/POST \/api\/v1\/relays\/020000000010\/readings → 200/);
  assert.match(await page.locator('#demoApiLog').innerText(),/GET \/api\/v1\/readings\/latest → 200/);
  assert.doesNotMatch(await page.locator('#demoApiLog').innerText(),/demo-only|DEMO-0010/);
- await page.locator('#demoSettings').getByText('Cloud API Simulation',{exact:true}).click();
+ await page.locator('#demoSettings').getByText('Cloud API Activity',{exact:true}).click();
  // Removal must clear and protect Wi-Fi; re-adding must start connected.
  await page.locator('#demoPhoneRange').check();
  await page.locator('#relays').getByRole('button',{name:'Setup'}).click();

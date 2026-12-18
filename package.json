@@ -1,14 +1,16 @@
 {
   "name": "xm126-bthome-tank",
-  "version": "0.1.58",
+  "version": "0.1.59",
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite --host 0.0.0.0",
-    "build": "vite build",
+    "dev": "vite --mode staging --host 0.0.0.0",
+    "build": "npm run build:staging",
     "test": "node --test",
     "server": "node server/index.js",
-    "native:sync": "npm run build && cap sync"
+    "native:sync": "npm run build && cap sync",
+    "build:staging": "vite build --mode staging",
+    "build:production": "vite build --mode production --outDir dist-production"
   },
   "dependencies": {
     "@capacitor/core": "^7.0.0",

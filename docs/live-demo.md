@@ -1,2 +1,14 @@
-# Demo API modes
-Emulated API is offline and remains the default; its placeholder URL is https://emulated-api.invalid. Live Demo API is locked to the staging Worker, and requires a one-time ownership code from staging Cloud Admin to provision a fictional test customer and virtual relay. Load Sample Sensors then Load Sample Relay. Use a fictional username and a unique invented password. Sign in to restore the test account after reloading. Readings are uploaded while the demo is active; cloud timestamps use real time. API activity logs only methods, paths and status codes. Real email, background push, and cloud firmware installation are not implemented in staging.
+# Demo API deployment configurations
+
+Both builds use the same application code. Edit only the non-secret configuration file and rebuild.
+
+| Build | Settings | Output |
+| --- | --- | --- |
+| `npm run build` or `npm run build:staging` | `config/staging.json` | `dist/` (current GitHub Pages and staging APK) |
+| `npm run build:production` | `config/production.json` | `dist-production/` (not published or packaged yet) |
+
+The staging configuration uses the current Cloudflare Worker URL and has Live Demo API enabled. The production configuration reserves the planned live-cloud.troutfin.com hostname, with Live Demo API disabled. Production DNS, Worker, and D1 deployment are not yet configured. The normal device/cloud integration is also not ready for production. No production deployment is performed by these build commands.
+
+Both configurations default to the Emulated API (https://emulated-api.invalid, never contacted). For a deployment that explicitly permits the Live Demo API, Demo Settings can select the real configured Cloud endpoint; the relay provisioning URL reflects that selection and cannot be edited. A direct query parameter cannot bypass a disabled Live Demo API, and the transport independently refuses network requests. Changing a populated virtual demo restarts it after confirmation without deleting cloud records.
+
+In Live Demo mode, get a one-time ownership code from Cloud Admin and choose a fictional username and unique password. Sign in to restore a staging test account after reloading. Virtual readings upload while the demo is active. Real email delivery, background push, and cloud firmware installation remain unfinished. Avoid putting passwords, API keys or any other secrets into public application configuration files.

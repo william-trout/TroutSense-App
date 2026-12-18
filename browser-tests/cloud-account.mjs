@@ -52,7 +52,7 @@ try{
  assert.equal(await settings.getByRole('button',{name:'Sign Out',exact:true}).isVisible(),true);
  assert.equal(await page.locator('#cloudSetup').isHidden(),true);
  // Account-only setup stores configuration, not measurements.
- await page.locator('#demoSettings details').filter({hasText:'Cloud API Simulation'}).first().locator('summary').click();
+ await page.locator('#demoSettings details').filter({hasText:'Cloud API Activity'}).first().locator('summary').click();
  assert.match(await page.locator('#demoApiLog').innerText(),/PUT \/api\/v1\/configuration → 200/);
  assert.doesNotMatch(await page.locator('#demoApiLog').innerText(),/POST .*\/readings/);
  // Account switch from the main panel uses the same session. Decline copying

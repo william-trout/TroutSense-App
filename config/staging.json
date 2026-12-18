@@ -1,0 +1,6 @@
+{
+  "environment": "staging",
+  "cloudUrl": "https://tank-monitor.trout-william-p.workers.dev",
+  "defaultDemoApi": "emulated",
+  "allowLiveDemoApi": true
+}

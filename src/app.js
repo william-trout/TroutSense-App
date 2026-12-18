@@ -2,7 +2,8 @@ import {validUsername,validNewPassword,validLoginPassword,USERNAME_RULE,PASSWORD
 import {scanStatus} from './scan-status.js';
 import {sensorMac,knownMac,sameSensor,matchingTanks,reconcile,pendingKey,pendingRecord} from './sensor-identity.js';
 import {relayName,assignTanks} from './relay.js';
-import {LiveDemoApi,STAGING_CLOUD_URL} from './live-demo-api.js';
+import {LiveDemoApi} from './live-demo-api.js';
+import {resolveDeployment,resolveDemoMode} from './deployment.js';
 import {DemoCloud,DEFAULT_CLOUD_URL,DEMO_CLAIM_CODE,SAMPLE_ACCOUNT,SAMPLE_PASSWORD} from './demo-cloud.js';
 import {DEMO_NETWORKS,DEMO_WIFI_PASSWORD,RELAY_MANIFEST,checkDemoWiFi,demoNetworkValid,relayUpdateBusy} from './virtual-relay.js';
 import {TANK_COLORS,defaultTankColor,tankColorKey,tankColor} from './tank-colors.js';
@@ -17,13 +18,14 @@ import {DemoHardware,DEMO_SENSORS,DEMO_RELAY_ID,DEMO_NETWORK} from './demo-hardw
 import {DEFAULT_ALERT,validTank,level,fresh,sameBurst,evaluate,alertText,resetAlertState,alertCooldownRemaining} from './model.js';
 // Navigation deliberately creates a fresh app instance for each mode. No shared
 // local storage, cloud credentials, pending firmware records or live device handles.
-const demoMode=new URLSearchParams(location.search).get('demo')==='1';
-const liveDemo=demoMode&&new URLSearchParams(location.search).get('demoApi')==='live';
-const selectedCloudUrl=demoMode?(liveDemo?STAGING_CLOUD_URL:DEFAULT_CLOUD_URL):'https://tank-monitor.troutfin.com';
+const deployment=resolveDeployment(__TANK_DEPLOYMENT__);
+const {demo:demoMode,live:liveDemo}=resolveDemoMode(deployment,location.search);
+const selectedCloudUrl=demoMode&&!liveDemo?DEFAULT_CLOUD_URL:deployment.cloudUrl;
+const cloudEnvironment=deployment.environment==='staging'?'Staging':'Production';
 installModalScrollLock();
 let demo=demoMode?new DemoHardware(Date.now(),liveDemo?{relayId:'02'+Array.from(crypto.getRandomValues(new Uint8Array(5)),n=>n.toString(16).padStart(2,'0')).join('').toUpperCase(),realClock:true}:{}):null,demoTimer=null,demoHiddenAt=null,demoBrowserInterrupted=false,demoCatchingUp=false;
 const ble=demoMode?demo:realBle;
-const demoCloud=demoMode?new DemoCloud(liveDemo?new LiveDemoApi():undefined):null;
+const demoCloud=demoMode?new DemoCloud(liveDemo?new LiveDemoApi(deployment):undefined):null;
 let accountConfigSync=null,accountConfigurationOwner=null;
 let cloudFormAccount=null,localNotificationEnabled=false,cloudAccountBusy=false,relaySetupBusy=false,cloudSaveBusy=false;
 const sandboxStorage=new Map();
@@ -765,7 +767,7 @@ function deliverLiveDemoRelay(){
      for(const [id,r] of Object.entries(remote)){
       const t=tanks.find(x=>x.id===id);if(!t||!relays.some(x=>demoCloud.owned(x.id)&&x.tankIds.includes(id)))continue;
       const state=demoCloud.alertState(id);if(state)states[id]=state;
-      acceptReading(t,r,'Staging Cloud · Virtual Relay');
+      acceptReading(t,r,cloudEnvironment+' Cloud · Virtual Relay');
      }
      persist();
     }
@@ -821,7 +823,7 @@ function drawDemo(){
  else if(configured&&demo.relayOnline&&!demoCloud.online)$('demoRelayStatus').textContent='Relay Wi-Fi Connected · Cloud API Unavailable · '+demo.queue.size+' latest readings queued';
  const root=$('demoEvents');root.replaceChildren();
  if(!demo.events.length&&!demoCloud.visibleEvents().length)root.append(el('p','No simulated alerts yet.'));
- for(const e of demoCloud.visibleEvents())root.append(el('div',(liveDemo?new Date(e.time).toLocaleTimeString()+' · STAGING ALERT EVENT · ':'+'+Math.round((e.time-demo.start)/60000)+' min · CLOUD DELIVERY · ')+e.text+' · '+[e.email?'Email':'',e.push?'Notification':''].filter(Boolean).join(' + ')+' (Simulated)','demo-event demo-alert'));
+ for(const e of demoCloud.visibleEvents())root.append(el('div',(liveDemo?new Date(e.time).toLocaleTimeString()+' · '+cloudEnvironment.toUpperCase()+' ALERT EVENT · ':'+'+Math.round((e.time-demo.start)/60000)+' min · CLOUD DELIVERY · ')+e.text+' · '+[e.email?'Email':'',e.push?'Notification':''].filter(Boolean).join(' + ')+' (Simulated)','demo-event demo-alert'));
  for(const e of demo.events){const item=el('div','+'+e.minute+' min · '+(e.kind==='initial'?'ALERT':e.kind==='repeat'?'REPEAT':'CLEARED')+' · '+e.text+' · '+e.source,'demo-event '+(e.kind==='cleared'?'cleared':'demo-alert'));root.append(item);}
  renderScanStatus();
  $('demoSamples').disabled=tanks.length>0;
@@ -858,9 +860,10 @@ function resumeDemo(){
 }
 function navigateMode(sim){const url=new URL(location.href);if(sim)url.searchParams.set('demo','1');else {url.searchParams.delete('demo');url.searchParams.delete('demoApi');}location.assign(url.href);}
 $('demoApiMode').value=liveDemo?'live':'mock';
-$('demoApiHelp').textContent=liveDemo?'Real staging API · '+STAGING_CLOUD_URL+' · Virtual relay uploads while this demo is active. No real email or background push.':'Emulated API · '+DEFAULT_CLOUD_URL+' · no network requests or database writes.';
-if(liveDemo){$('cloudAlerts').elements.email.placeholder='test@example.invalid';$('demoBannerText').textContent='Virtual hardware, real staging database. Use fictional credentials. Staging data survives reload; no production data or hardware is affected.';}
-$('demoApiMode').onchange=()=>{if(!confirm('Switch API mode and restart the virtual demo? Saved staging data will remain.')){$('demoApiMode').value=liveDemo?'live':'mock';return;}const url=new URL(location.href);if($('demoApiMode').value==='live')url.searchParams.set('demoApi','live');else url.searchParams.delete('demoApi');location.assign(url.href);};
+$('demoApiHelp').textContent=liveDemo?'Real '+deployment.environment+' API · '+deployment.cloudUrl+' · Virtual relay uploads while this demo is active. No real email or background push.':'Emulated API · '+DEFAULT_CLOUD_URL+' · no network requests or database writes.';
+if(liveDemo){$('cloudAlerts').elements.email.placeholder='test@example.invalid';$('demoBannerText').textContent=deployment.environment==='staging'?'Virtual hardware, real staging database. Use fictional credentials. Staging data survives reload; no production data or hardware is affected.':'Virtual hardware, REAL PRODUCTION database. This deployment explicitly permits Live Demo API; test data will be stored in production.';}
+if(!deployment.allowLiveDemoApi)$('demoApiMode').querySelector('option[value=live]').remove();
+$('demoApiMode').onchange=()=>{if($('demoApiMode').value==='live'&&!deployment.allowLiveDemoApi){$('demoApiMode').value='mock';return;}if((tanks.length||relays.length||demoCloud?.signedIn)&&!confirm('Switch API mode and restart the virtual demo? Saved cloud data will remain.')){$('demoApiMode').value=liveDemo?'live':'mock';return;}const url=new URL(location.href);if($('demoApiMode').value==='live')url.searchParams.set('demoApi','live');else url.searchParams.delete('demoApi');location.assign(url.href);};
 $('demoToggle').onclick=$('demoExit').onclick=()=>run(async()=>{pauseDemo();await ble.stop();navigateMode(!demoMode);});
 $('demoPause').onclick=()=>run(async()=>{if(!demoMode)return;if(demoBrowserInterrupted||!ble.isScanning()){demo.phonePaused=false;await startMonitoring({manual:true});}else demo.phonePaused=!demo.phonePaused;drawDemo();});
 $('demoStep').onclick=()=>{if(!demoMode)return;pauseDemo();stepDemo(true);};

@@ -60,7 +60,7 @@ try{
  assert.match(await page.locator('#relayFirmwareStatus').textContent(),/Previous version restored/);await close();
  // Same firmware can be retried locally with cloud unavailable.
  await page.locator('#demoPhoneLAN').check();
- await page.locator('#demoSettings').getByText('Cloud API Simulation',{exact:true}).click();await page.locator('#demoCloudOnline').uncheck();
+ await page.locator('#demoSettings').getByText('Cloud API Activity',{exact:true}).click();await page.locator('#demoCloudOnline').uncheck();
  await health();await check();
  assert.equal(await page.locator('#relayCloudInstall').isDisabled(),true);
  assert.equal(await page.locator('#relayLocalInstall').isEnabled(),true);

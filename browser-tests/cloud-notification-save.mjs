@@ -47,7 +47,7 @@ try{
  assert.match(await result.innerText(),/Alert settings saved.*Cloud Push: On · Email: On.*Notifications not allowed/);
  await open();assert.equal(await push.isChecked(),true);
  // An unavailable cloud API must not collapse or claim successful persistence.
- await page.locator('#demoSettings details').filter({hasText:'Cloud API Simulation'}).first().locator('summary').click();
+ await page.locator('#demoSettings details').filter({hasText:'Cloud API Activity'}).first().locator('summary').click();
  await page.locator('#demoCloudOnline').uncheck();
  await push.uncheck();await save();
  await page.waitForFunction(()=>!document.getElementById('saveCloudAlerts').disabled);

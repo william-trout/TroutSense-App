@@ -1,10 +1,15 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {LiveDemoApi,STAGING_CLOUD_URL} from '../src/live-demo-api.js';
+import {LiveDemoApi} from '../src/live-demo-api.js';
+import {readFileSync} from 'node:fs';
+import {resolveDeployment,resolveDemoMode} from '../src/deployment.js';
+const staging=resolveDeployment(JSON.parse(readFileSync(new URL('../config/staging.json',import.meta.url),'utf8')));
+const production=resolveDeployment(JSON.parse(readFileSync(new URL('../config/production.json',import.meta.url),'utf8')));
+const STAGING_CLOUD_URL=staging.cloudUrl;
 import {DemoCloud} from '../src/demo-cloud.js';
 test('Live Demo adapter is staging-only, asynchronous, cookie-free and logs no credentials',async()=>{
  const calls=[];
- const api=new LiveDemoApi(async(url,options)=>{
+ const api=new LiveDemoApi(staging,async(url,options)=>{
   calls.push({url,options});
   const path=new URL(url).pathname;
   const account={id:'test',url:STAGING_CLOUD_URL,name:'live-demo-test',relayIds:['020102030405'],alerts:{enablePush:true}};
@@ -24,4 +29,35 @@ test('Live Demo adapter is staging-only, asynchronous, cookie-free and logs no c
  api.online=false;
  await assert.rejects(cloud.upload('020102030405','t1','02:00:00:00:00:01',{},Date.now()),{status:503});
  assert.equal(calls.length,3);
+});
+
+test('configuration selects emulated by default for every deployment and denies forged live-mode links in production',()=>{
+ for(const config of [staging,production]){
+  assert.deepEqual(resolveDemoMode(config,'?demo=1'),{demo:true,live:false});
+  assert.deepEqual(resolveDemoMode(config,'?demoApi=live'),{demo:false,live:false});
+  assert.deepEqual(resolveDemoMode(config,'?demo=1&demoApi=mock'),{demo:true,live:false});
+ }
+ assert.deepEqual(resolveDemoMode(staging,'?demo=1&demoApi=live'),{demo:true,live:true});
+ assert.deepEqual(resolveDemoMode(production,'?demo=1&demoApi=live'),{demo:true,live:false});
+ assert.equal(resolveDemoMode({...production,allowLiveDemoApi:true},'?demo=1&demoApi=live').live,true);
+ assert.throws(()=>resolveDeployment({...staging,cloudUrl:'http://insecure.invalid'}));
+ assert.throws(()=>resolveDeployment({...staging,cloudUrl:'https://user:password@example.invalid'}));
+ assert.throws(()=>resolveDeployment({...staging,cloudUrl:staging.cloudUrl+'/api'}));
+ assert.throws(()=>resolveDeployment({...staging,defaultDemoApi:'live'}));
+ assert.throws(()=>resolveDeployment({...staging,allowLiveDemoApi:'false'}));
+});
+test('the API transport independently guards the configured deployment and never follows request URLs',async()=>{
+ const requests=[];
+ const fake=async(url,options)=>{requests.push({url,options});return new Response(JSON.stringify({ok:true}),{status:200});};
+ const prod=new LiveDemoApi(production,fake);
+ const path='/api/v1/provision',body={username:'test'};
+ assert.equal((await prod.request({url:production.cloudUrl,method:'POST',path,body})).status,403);
+ assert.equal(requests.length,0);
+ // Use an injected mock fetch even when demonstrating the explicit production override.
+ const explicit=new LiveDemoApi({...production,allowLiveDemoApi:true},fake);
+ assert.equal((await explicit.request({url:staging.cloudUrl,method:'POST',path,body})).status,400);
+ assert.equal((await explicit.request({url:production.cloudUrl,method:'POST',path:'/api/v1/../admin',body})).status,400);
+ assert.equal(requests.length,0);
+ assert.equal((await explicit.request({url:production.cloudUrl,method:'POST',path,body})).status,200);
+ assert.equal(requests[0].url,production.cloudUrl+path);
 });

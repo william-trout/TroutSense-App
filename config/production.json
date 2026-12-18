@@ -1,0 +1,6 @@
+{
+  "environment": "production",
+  "cloudUrl": "https://live-cloud.troutfin.com",
+  "defaultDemoApi": "emulated",
+  "allowLiveDemoApi": false
+}
