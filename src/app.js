@@ -8,6 +8,7 @@ import {DemoCloud,DEFAULT_CLOUD_URL,DEMO_CLAIM_CODE,SAMPLE_ACCOUNT,SAMPLE_PASSWO
 import {DEMO_NETWORKS,DEMO_WIFI_PASSWORD,RELAY_MANIFEST,checkDemoWiFi,demoNetworkValid,relayUpdateBusy} from './virtual-relay.js';
 import {TANK_COLORS,defaultTankColor,tankColorKey,tankColor} from './tank-colors.js';
 import './style.css';
+import {submitSupportMessage} from './support-message.js';
 import {installModalScrollLock} from './modal-scroll.js';
 import {fields,defaults,decodeDetector,encodeDetector} from './detector.js';
 import * as realBle from './ble.js';
@@ -21,7 +22,7 @@ import {DEFAULT_ALERT,validTank,level,fresh,sameBurst,evaluate,alertText,resetAl
 const deployment=resolveDeployment(__TANK_DEPLOYMENT__);
 const {demo:demoMode,live:liveDemo}=resolveDemoMode(deployment,location.search);
 const selectedCloudUrl=demoMode&&!liveDemo?DEFAULT_CLOUD_URL:deployment.cloudUrl;
-for(const links of document.querySelectorAll('[data-recovery-links]')){links.hidden=demoMode&&!liveDemo;if(!links.hidden){links.querySelector('[data-forgot-password]').href=deployment.cloudUrl+'/forgot-password';links.querySelector('[data-account-settings]').href=deployment.cloudUrl+'/account';}}
+for(const links of document.querySelectorAll('[data-recovery-links]')){links.hidden=demoMode&&!liveDemo;if(!links.hidden){links.querySelector('[data-forgot-username]').href=deployment.cloudUrl+'/forgot-username';links.querySelector('[data-forgot-password]').href=deployment.cloudUrl+'/forgot-password';links.querySelector('[data-account-settings]').href=deployment.cloudUrl+'/account';}}
 const cloudEnvironment=deployment.environment==='staging'?'Staging':'Production';
 installModalScrollLock();
 let demo=demoMode?new DemoHardware(Date.now(),liveDemo?{relayId:'02'+Array.from(crypto.getRandomValues(new Uint8Array(5)),n=>n.toString(16).padStart(2,'0')).join('').toUpperCase(),realClock:true}:{}):null,demoTimer=null,demoHiddenAt=null,demoBrowserInterrupted=false,demoCatchingUp=false;
@@ -1017,7 +1018,9 @@ foregroundMonitoring();
 // Adapted from Retirement's SupportEmail form; the destination is never in the client.
 const supportForm=$('supportForm'), supportDialog=$('supportDialog'), supportStatus=$('supportStatus');
 let supportSending=false;
-$('openSupport').addEventListener('click',()=>{
+$('openSupport').addEventListener('click',e=>{
+  e.preventDefault(); // Keep the matching disclosure row collapsed; open the modal instead.
+  if(supportDialog.open)return;
   supportForm.reset();supportStatus.textContent='';$('supportEmail').value=(demoCloud?.account?.email||'');
   supportDialog.showModal();
 });
@@ -1031,10 +1034,12 @@ supportForm.addEventListener('submit',async e=>{
   fields.set('email',String(fields.get('email')).trim());fields.delete('attachments');for(const f of files)fields.append('attachments',f);
   supportSending=true;$('sendSupport').disabled=true;$('cancelSupport').disabled=true;supportStatus.textContent='Sending…';
   try{
-    if(demoMode&&!liveDemo){supportStatus.textContent='Sample support message accepted by the emulated API. No email sent.';supportForm.reset();return;}
-    const r=await fetch(deployment.cloudUrl+'/api/v1/support/email',{method:'POST',body:fields});
-    const result=await r.json();if(!r.ok||result.success!==true)throw Error(result.error?.message||'Unable to send your message.');
-    supportForm.reset();supportStatus.textContent='Email sent successfully!';
+    await submitSupportMessage({
+      simulated:demoMode&&!liveDemo,
+      send:()=>fetch(deployment.cloudUrl+'/api/v1/support/email',{method:'POST',body:fields}),
+      notify:message=>window.alert(message),
+      close:()=>{supportForm.reset();supportDialog.close();}
+    });
   }catch(e){supportStatus.textContent=e.message||'Unable to send your message.';}
   finally{supportSending=false;$('sendSupport').disabled=false;$('cancelSupport').disabled=false;}
 });
