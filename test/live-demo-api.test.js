@@ -71,3 +71,29 @@ test('mode choice survives missing mobile URL parameter, but explicit URL and de
  assert.deepEqual(resolveDemoMode(staging,'','live'),{demo:false,live:false});
  assert.deepEqual(resolveDemoMode(production,'?demo=1','live'),{demo:true,live:false});
 });
+
+test('live relay provisioning verifies email first, then sends both account and relay in one request',async()=>{
+ const calls=[],proof='a'.repeat(64),relayId='020102030405',username='NewUser',email='shared@example.test',password='test-password',ownershipCode='2345-6789';
+ let verified=false;
+ const api=new LiveDemoApi(staging,async(url,options)=>{
+  const path=new URL(url).pathname,body=JSON.parse(options.body);
+  calls.push({path,body});
+  let status=201,data;
+  if(path.endsWith('/registration-email')){status=200;assert.deepEqual(body,{username,email});data={proof,simulated:false,expiresIn:900};}
+  else if(path.endsWith('/provision')){
+   assert.deepEqual(body,{username,password,relayId,ownershipCode,email,emailProof:proof});
+   if(!verified){status=409;data={error:{code:'EMAIL_VERIFICATION_REQUIRED',message:'Verify email first'}};}
+   else data={sessionToken:'test-session',account:{id:'new-account',url:STAGING_CLOUD_URL,name:username,relayIds:[relayId]},claim:{relayId,deviceToken:'test-device'}};
+  }else assert.fail('Unexpected separate sign-in or account-creation call: '+path);
+  return new Response(JSON.stringify(data),{status});
+ });
+ const cloud=new DemoCloud(api);
+ const result=await cloud.verifyRegistrationEmail(STAGING_CLOUD_URL,username,email);
+ assert.equal(result.proof,proof);assert.equal(cloud.signedIn,false);
+ await assert.rejects(cloud.provision(STAGING_CLOUD_URL,username,password,relayId,ownershipCode,email,result.proof),{code:'EMAIL_VERIFICATION_REQUIRED'});
+ assert.equal(cloud.signedIn,false);
+ verified=true;
+ await cloud.provision(STAGING_CLOUD_URL,username,password,relayId,ownershipCode,email,result.proof);
+ assert.equal(cloud.signedIn,true);assert.equal(cloud.owned(relayId),true);
+ assert.deepEqual(calls.map(c=>c.path),['/api/v1/registration-email','/api/v1/provision','/api/v1/provision']);
+});
