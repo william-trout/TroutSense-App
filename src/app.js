@@ -647,7 +647,7 @@ $('cfgRead').onclick=()=>run(async()=>{if(diagBusy)return;diagBusy=true;controls
 $('cfgForm').onsubmit=e=>{e.preventDefault();run(async()=>{if(diagBusy||!cfgLoaded)return;const c=Object.fromEntries(fields.map(k=>[k,Number($('cfg_'+k).value)])),s=encodeDetector(c);if((c.method===2||c.leak)&&!confirm('This setting may require calibration with the target removed. Apply now?'))return;diagBusy=true;controls();$('cfgStatus').textContent='Applying settings; waiting for confirmation…';try{const r=await ble.applyDetector(diagSensor,s,cfgStatus);showConfig(decodeDetector(r.activeConfig));$('cfgStatus').textContent='Settings applied and verified · revision '+r.revision;}catch(e){cfgLoaded=false;$('cfgStatus').textContent=e.message;throw e;}finally{diagBusy=false;scanActive=false;updateScanButton();controls();}});};
 $('download').onclick=()=>run(()=>{const batches=history.get(diagTank?.id)??[];if(!batches.length)throw Error('Capture readings first');const data={format:'xm126-diagnostic-capture',version:1,tank:diagTank.name,sensorId:diagSensor,requestedReadings:10,capturedReadings:batches.length,batches:batches.map(b=>({...b,filteredIn:b.filteredMm==null?null:b.filteredMm/25.4,detectorSettings:decodeDetector(b.config),frames:b.frames.map(f=>({...f,peaks:f.peaks.map(p=>({...p,inches:p.mm==null?null:p.mm/25.4}))}))}))};const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='xm126-diagnostics-'+new Date().toISOString().replace(/[:.]/g,'-')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
 setInterval(renderTanks,60000);
-if(!realBle.native&&import.meta.env.PROD&&'serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js').catch(e=>status(e.message));
+if(!realBle.native&&import.meta.env.PROD&&'serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).catch(e=>status(e.message));
 renderTanks();renderDevices();
 function showAlertNotice(message,sim,kind){if(localNotificationEnabled)return;const root=$('alertNotices'),item=el('div',null,'alert-notice');const content=el('div');content.append(el('strong',(sim?'DEMO · ':'')+(kind==='repeat'?'Repeat Alert':'Tank Alert')),el('div',message));if(sim)content.append(el('small','Simulated time: +'+demo.step*DEMO_MINUTES_PER_STEP+' min','tank-meta'));const close=button('Dismiss',()=>{item.remove();root.hidden=!root.children.length;});close.className='text-action';item.append(content,close);root.prepend(item);root.hidden=false;while(root.children.length>4)root.lastElementChild.remove();}
 function clearNotices(){$('alertNotices').replaceChildren();$('alertNotices').hidden=true;}
@@ -892,7 +892,7 @@ function resumeDemo(){
  }finally{demoCatchingUp=false;}
  renderDevices();drawDemo();
 }
-function navigateMode(sim){const url=new URL(location.href);rememberDemoApiMode(null);if(sim){url.searchParams.set('demo','1');url.searchParams.set('demoApi','mock');}else {url.searchParams.delete('demo');url.searchParams.delete('demoApi');}location.assign(url.href);}
+function navigateMode(sim){const url=new URL(location.href);rememberDemoApiMode(null);if(sim){url.searchParams.set('demo','1');url.searchParams.set('demoApi','mock');url.searchParams.set('appBuild',__TANK_APP_VERSION__);}else {url.searchParams.delete('demo');url.searchParams.delete('demoApi');url.searchParams.delete('appBuild');}location.assign(url.href);}
 $('demoApiMode').checked=liveDemo;
 $('demoApiHelp').textContent=liveDemo?'Real '+deployment.environment+' API · '+deployment.cloudUrl+' · Virtual hardware and Wi-Fi remain simulated. No real email or background push.':'Emulated API · https://emulated-api.invalid · Virtual hardware and Wi-Fi. No cloud network requests or database writes.';
 if(liveDemo){$('cloudAlerts').elements.email.placeholder='test@example.invalid';$('demoBannerText').textContent=deployment.environment==='staging'?'Virtual hardware, real staging database. Use fictional credentials. Staging data survives reload; no production data or hardware is affected.':'Virtual hardware, REAL PRODUCTION database. This deployment explicitly permits Live Demo API; test data will be stored in production.';}
@@ -904,7 +904,7 @@ $('demoApiMode').onchange=()=>{
  const mode=useLive?'live':'mock',url=new URL(location.href);
  // Remember before navigation, and make the requested mode explicit in the URL.
  // Replace rather than add a history entry for the obsolete API session.
- rememberDemoApiMode(mode);url.searchParams.set('demo','1');url.searchParams.set('demoApi',mode);location.replace(url.href);
+ rememberDemoApiMode(mode);url.searchParams.set('demo','1');url.searchParams.set('demoApi',mode);url.searchParams.set('appBuild',__TANK_APP_VERSION__);location.replace(url.href);
 };
 $('demoToggle').onclick=$('demoExit').onclick=()=>run(async()=>{pauseDemo();await ble.stop();navigateMode(!demoMode);});
 $('demoPause').onclick=()=>run(async()=>{if(!demoMode)return;if(demoBrowserInterrupted||!ble.isScanning()){demo.phonePaused=false;await startMonitoring({manual:true});}else demo.phonePaused=!demo.phonePaused;drawDemo();});
