@@ -75,6 +75,10 @@ export class DemoCloud {
    this.#account={...this.#account,...data};
   });
  }
+ pushKey(){return this.#request('GET','/notifications/push/key');}
+ savePushSubscription(installationId,subscription){return this.#request('PUT','/notifications/push/subscription',{installationId,subscription});}
+ removePushSubscription(installationId){return this.#request('DELETE','/notifications/push/subscription',{installationId});}
+ testPush(installationId){return this.#request('POST','/notifications/push/test',{installationId});}
  upload(relayId,tankId,sensorMac,reading,now){
   const device=this.#devices.get(relayId);if(!device)return false;
   return map(this.#request('POST','/relays/'+relayId+'/readings',{tankId,sensorMac,reading},{...device,now}),x=>x.accepted);
@@ -97,3 +101,4 @@ export class DemoCloud {
  }
  visibleEvents(){return this.#events;}
 }
+

@@ -24,3 +24,13 @@ test('precache fetches fresh resources and never intercepts cloud API traffic',a
  w.handlers.fetch({request:{method:'GET',url:'https://api.example/api/v1/readings',mode:'cors'},respondWith:()=>assert.fail('intercepted remote traffic')});
  assert.equal(w.fetches.length,0);
 });
+
+test('service worker displays a real cloud push without an open app',async()=>{
+ const handlers={},notifications=[];
+ const self={registration:{scope:'https://app.example/tank/',showNotification:async(...args)=>notifications.push(args)},location:{origin:'https://app.example'},addEventListener:(name,fn)=>handlers[name]=fn};
+ runInNewContext(source,{self,URL,Request});
+ let pending;
+ handlers.push({data:{json:()=>({title:'TroutSense · Staging Test',body:'Cloud push notification test.',tag:'test'})},waitUntil:p=>pending=p});
+ await pending;
+ assert.equal(notifications.length,1);assert.equal(notifications[0][0],'TroutSense · Staging Test');assert.equal(notifications[0][1].body,'Cloud push notification test.');assert.equal(notifications[0][1].tag,'test');
+});

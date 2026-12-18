@@ -1,0 +1,42 @@
+// Web Push is independent of the foreground local notification mechanism.
+const keyStore='troutsense.webpush.installation',ownerStore='troutsense.webpush.owner';
+function installation(){
+ let id=localStorage.getItem(keyStore);if(!id){id=crypto.randomUUID();localStorage.setItem(keyStore,id);}return id;
+}
+function keyBytes(key){return Uint8Array.from(atob(key.replace(/-/g,'+').replace(/_/g,'/').padEnd(Math.ceil(key.length/4)*4,'=')),c=>c.charCodeAt(0));}
+async function registration(){
+ if(!('serviceWorker'in navigator)||!('PushManager'in window)||!('Notification'in window))throw Error('Cloud push needs a supported browser or installed web app. Native push is not connected yet.');
+ const reg=await navigator.serviceWorker.getRegistration('./');
+ if(!reg?.active)throw Error('The app is still preparing its notification service. Reload and try again.');
+ return reg;
+}
+export async function enableCloudPush(cloud){
+ const owner=cloud.active;if(!owner)throw Error('Sign in to your Cloud account.');
+ // Permission must be requested directly from the user gesture.
+ if(!('Notification'in window)||await Notification.requestPermission()!=='granted')throw Error('Allow notifications in this browser to receive Cloud Push.');
+ const reg=await registration(),config=await cloud.pushKey();
+ if(!config.ready)throw Error('Cloud push is not configured on the server yet.');
+ const key=keyBytes(config.publicKey);
+ let sub=await reg.pushManager.getSubscription();
+ const currentKey=sub?.options?.applicationServerKey;
+ if(sub&&(localStorage.getItem(ownerStore)!==owner||!currentKey||!key.every((v,i)=>new Uint8Array(currentKey)[i]===v))){
+  await sub.unsubscribe();sub=null;
+ }
+ if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
+ if(cloud.active!==owner){await sub.unsubscribe();throw Error('Cloud account changed. Try again.');}
+ try{await cloud.savePushSubscription(installation(),sub.toJSON());localStorage.setItem(ownerStore,owner);}
+ catch(error){await sub.unsubscribe();localStorage.removeItem(ownerStore);throw error;}
+}
+export async function disableCloudPush(cloud){
+ const reg=await navigator.serviceWorker?.getRegistration('./');
+ const sub=await reg?.pushManager?.getSubscription();
+ // Unsubscribe locally even if the cloud is unreachable, so this browser cannot
+ // display another account's private alerts after sign-out/account switching.
+ if(sub&&!(await sub.unsubscribe()))throw Error('Unable to remove the browser push subscription. Check site notification settings.');
+ localStorage.removeItem(ownerStore);
+ if(cloud?.signedIn)try{await cloud.removePushSubscription(installation());}catch{/* revoked endpoint will be retired by the server */}
+}
+export async function testCloudPush(cloud){
+ await enableCloudPush(cloud);
+ return cloud.testPush(installation());
+}

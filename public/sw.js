@@ -19,3 +19,23 @@ self.addEventListener('fetch',e=>{
  if(!/\.(js|css|svg|png|webmanifest)$/.test(u.pathname))return;
  e.respondWith(caches.match(e.request).then(r=>r||fetch(e.request).then(res=>{if(res.ok)caches.open(CACHE).then(c=>c.put(e.request,res.clone()));return res;})));
 });
+
+
+// Web Push is displayed by the OS even when the Tank app is not open.
+self.addEventListener('push',e=>{
+ let data;try{data=e.data?.json();}catch{return;}
+ if(!data||typeof data.title!=='string'||typeof data.body!=='string')return;
+ e.waitUntil(self.registration.showNotification(data.title.slice(0,100),{
+  body:data.body.slice(0,500),tag:typeof data.tag==='string'?data.tag.slice(0,80):'troutsense-alert',
+  icon:new URL('./icon-192.png',self.registration.scope).href
+ }));
+});
+self.addEventListener('notificationclick',e=>{
+ e.notification.close();
+ const url=new URL(self.registration.scope);
+ e.waitUntil(self.clients.matchAll({type:'window',includeUncontrolled:true}).then(async clients=>{
+  const app=clients.find(c=>c.url.startsWith(self.registration.scope));
+  if(app)return app.focus();
+  return self.clients.openWindow(url.href);
+ }));
+});
