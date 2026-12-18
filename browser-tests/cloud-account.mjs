@@ -104,6 +104,31 @@ try{
  assert.equal(await page.locator('#cloudAlerts input[name=enablePush]').isChecked(),true);
  assert.equal(await page.locator('#cloudAlerts input[name=enableEmail]').isChecked(),false);
  assert.equal(await page.evaluate(()=>[...Object.values(localStorage),...Object.values(sessionStorage)].some(x=>x.includes('example-demo-password')||x.includes('shared-demo'))),false);
+ // Install the relay first, then make both assignment choices in Tank Setup.
+ await page.reload();
+ await page.locator('#relayDevices').getByRole('button',{name:'Add Relay'}).click();
+ await page.locator('#provisionRelay').click();
+ await page.locator('#relayDialog').waitFor({state:'hidden'});
+ const setupSensor=async (suffix,name,useRelay)=>{
+  const nearby=page.locator('#nearbyDevicesPanel');
+  if(!await nearby.evaluate(e=>e.open))await nearby.locator('summary').first().click();
+  const card=page.locator('#devices .scan-device').filter({hasText:'02:00:00:00:00:'+suffix});
+  await card.getByRole('button',{name:'Set Up Tank'}).click();
+  await page.locator('#tankForm input[name=name]').fill(name);
+  const choice=page.locator('#tankRelayChoices input');
+  assert.equal(await choice.isChecked(),true);
+  if(!useRelay)await choice.uncheck();
+  await page.locator('#tankForm').getByRole('button',{name:'Save',exact:true}).click();
+  await page.locator('#editor').waitFor({state:'hidden'});
+ };
+ await setupSensor('01','Relay Water',true);
+ await setupSensor('02','Phone Water',false);
+ assert.match(await page.locator('#relays').innerText(),/Assigned Tanks: Relay Water/);
+ assert.doesNotMatch(await page.locator('#relays').innerText(),/Phone Water/);
+ await page.locator('#relays').getByRole('button',{name:'Setup',exact:true}).click();
+ assert.equal(await page.locator('#relayTankChoices input:checked').count(),1);
+ assert.match(await page.locator('#relayTankChoices label').filter({has:page.locator('input:checked')}).innerText(),/Relay Water/);
+ await page.locator('#cancelRelay').click();
  assert.deepEqual(errors,[]);
  console.log('Cloud account browser checks passed');
 }finally{await browser?.close();server?.kill();}

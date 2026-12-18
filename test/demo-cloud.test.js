@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DemoCloud,DEFAULT_CLOUD_URL,cloudUrl,DEMO_CLAIM_CODE,SAMPLE_ACCOUNT,SAMPLE_PASSWORD,SAMPLE_EMAIL} from '../src/demo-cloud.js';
+import {assignSensor,restoreAssignments} from '../src/relay.js';
 import {MockCloudApi,API_PREFIX} from '../src/mock-cloud-api.js';
 import {DEMO_RELAY_ID,DEMO_SENSORS} from '../src/demo-hardware.js';
 const r={id:DEMO_RELAY_ID,provisioned:true,tankIds:['t']};
@@ -105,7 +106,7 @@ test('single provisioning route signs in to an existing account and never overwr
  const claim={username:'existing',password:'wrong-password',email:'fixture@example.invalid',relayId:r.id,ownershipCode:DEMO_CLAIM_CODE};
  assert.equal((await req('/provision',claim)).status,401);
  assert.equal((await req('/provision',{...claim,password:'fake-password',ownershipCode:'incorrect'})).status,403);
- const result=await req('/provision',{...claim,password:'fake-password',ownershipCode:'  demo-0010  '});
+ const result=await req('/provision',{...claim,password:'fake-password',email:'',ownershipCode:'  demo-0010  '});
  assert.equal(result.status,200);
  assert.equal(result.body.account.id,existing.body.account.id);
  assert.ok(result.body.claim.deviceToken);
@@ -243,4 +244,20 @@ test('notification preferences belong to the account before and after relay regi
  await b.authenticate(DEFAULT_CLOUD_URL,'account-two','demo-password',true,null,'recovery@example.invalid');
  assert.deepEqual(b.account.alerts,{enableEmail:false,email:'',enablePush:true});
  b.signOut();await login(b);assert.deepEqual(b.account.alerts,{...prefs,enableEmail:false});
+});
+
+test('adding a sensor updates only selected relays and routes its readings without a second setup',async()=>{
+ const c=new DemoCloud();
+ await c.provision(DEFAULT_CLOUD_URL,'owner','demo-password',r.id,DEMO_CLAIM_CODE,'owner@example.invalid');
+ const relay={...r,tankIds:[]},other={id:'020000000011',tankIds:['previous']};
+ const choices=new Map([[r.id,true],[other.id,false]]);
+ const selected=assignSensor([relay,other],t.id,choices);
+ assert.deepEqual(selected[0].tankIds,[t.id]);assert.equal(selected[1],other);
+ assert.deepEqual(assignSensor(selected,t.id,choices),selected);
+ assert.deepEqual(assignSensor(selected,t.id,new Map([[r.id,false]]))[0].tankIds,[]);
+ assert.deepEqual(restoreAssignments(selected,{[t.id]:t.sensorMac},[{...t,id:'cloud-id'}])[0].tankIds,['cloud-id']);
+ c.saveAccountConfiguration([t],0);
+ c.syncConfiguration(selected[0],[t]);
+ upload(c,1);assert.ok(c.pull()[t.id]);
+ c.syncConfiguration(relay,[]);assert.equal(c.pull()[t.id],undefined);
 });

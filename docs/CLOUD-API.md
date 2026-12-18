@@ -37,7 +37,7 @@ are not implemented by the in-browser mock.
 | --- | --- | --- | --- |
 | POST /accounts | None | username, password | 201: sessionToken, account |
 | POST /sessions | None | username, password | 200: sessionToken, account |
-| POST /provision | None | username, password, relayId, ownershipCode | 201 (new account) or 200: sessionToken, account, claim |
+| POST /provision | None | username, password, email (new accounts), relayId, ownershipCode | 201 (new account) or 200: sessionToken, account, claim |
 | DELETE /sessions/current | User | — | 200: ok |
 | POST /relay-claims | User | relayId, ownershipCode | 200: claim, account |
 | GET /configuration | User | — | 200: tanks (null if never saved), revision |
@@ -190,3 +190,5 @@ Local firmware management is modeled separately (see RELAY-MANAGEMENT.md).
 ### Account credential validation
 
 MyTanks and the cloud enforce 3–80 ASCII username characters (letters, digits, dot, underscore, @ or hyphen), with case-insensitive identity and no whitespace. Newly created accounts require at least eight Unicode password characters, up to 256 UTF-8 bytes. Passwords are case-sensitive and are never trimmed; longer unique passwords are recommended. These rules apply to new-account registration and relay provisioning. The real server remains authoritative.
+
+Tank Setup offers each configured relay for readings and notifications. One available relay is selected by default for new tanks. Clearing every checkbox leaves the tank on the phone. Saving updates the tank definitions and relay assignments, retaining existing alert and delivery settings. Live Demo accepts a new ownership code for a signed-in owner or authenticates the existing username within Provision. Account email is only used for new registrations.
