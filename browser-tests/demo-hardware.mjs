@@ -30,6 +30,10 @@ try{
  await page.getByText('Demo',{exact:true}).and(page.locator('summary')).click();
  await page.locator('#demoToggle').click();await page.waitForURL(u=>u.searchParams.get('demo')==='1');
  assert.equal(await page.locator('#demoApiMode').isChecked(),false);
+ const activity=page.locator('#demoSettings details').filter({has:page.locator('summary',{hasText:'Cloud API Activity'})});
+ await activity.locator('summary').click();
+ assert.deepEqual(await activity.locator('input[type=checkbox]').evaluateAll(nodes=>nodes.map(node=>node.id)),['demoApiMode','demoCloudOutage']);
+ assert.equal(await page.locator('#demoApiMode').count(),1);
  await page.locator('#demoApiMode').check();await page.waitForURL(u=>u.searchParams.get('demoApi')==='live');
  assert.equal(await page.locator('#demoApiMode').isChecked(),true);
  // Simulate a mobile launch carrying the demo parameter but omitting demoApi.
@@ -49,6 +53,7 @@ try{
  await page.locator('#cancelRelay').click();await page.locator('#relayDialog').waitFor({state:'hidden'});
  // Changing a configured virtual demo restarts it only after confirmation.
  page.once('dialog',dialog=>dialog.accept());
+ await activity.locator('summary').click();
  await page.locator('#demoApiMode').uncheck();await page.waitForURL(u=>u.searchParams.get('demoApi')==='mock');
  assert.equal(await page.locator('#demoApiMode').isChecked(),false);
  await page.goto(base+'?demo=1');
