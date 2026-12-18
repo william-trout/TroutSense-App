@@ -5,3 +5,10 @@ export function scanStatus({active,starting,startedAt,rawCount,qualifiedCount,no
  if(now-startedAt<10000)return {title:'Searching for Nearby Devices…',detail:'Waiting for XM126 or Tank Relay advertisements.'};
  return {title:'No Qualified Devices Found',detail:rawCount?'Other Bluetooth advertisements are being received. No compatible XM126 sensor or tank relay has been identified yet.':'No Bluetooth advertisements have been received yet. Check that Bluetooth is enabled and the sensor is powered and nearby.'};
 }
+
+// Active monitoring stays green, even while waiting for telemetry. Reading
+// freshness remains visible in the label and individual tank statuses.
+export function liveMonitoringStatus({active,starting,age,error,wanted}){
+ const label=starting?'Starting Bluetooth Monitoring…':active?(age===null?'Bluetooth Monitoring Active · Waiting for Readings':age<=20?'Bluetooth Monitoring Active · Receiving Readings':'Bluetooth Monitoring Active · No Recent Readings'):error?'Enable Bluetooth Monitoring':wanted?'Bluetooth Monitoring Not Active':'Bluetooth Monitoring Off';
+ return {label,warn:!active};
+}

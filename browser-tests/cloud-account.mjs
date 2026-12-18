@@ -13,6 +13,15 @@ try{
  const settings=page.locator('#cloudAccountSettings');
  assert.equal(await settings.getAttribute('open'),null);
  await page.locator('#demoSamples').click();
+ assert.match(await page.locator('#tanks article').first().innerText(),/Bluetooth: XM126 - 02:00:00:00:00:01/);
+ assert.doesNotMatch(await page.locator('#tanks article').first().innerText(),/demo-sensor-1|Device ID:| · ID:/);
+ // A fresh emulator accepts the prefilled sample credentials through Sign In.
+ await page.locator('#demoSampleRelay').click();
+ await page.locator('#relayAccountSignIn').click();
+ await page.waitForFunction(()=>document.getElementById('relayAccountSummary').textContent==='demo-account');
+ assert.equal(await page.locator('#relayAccountError').innerText(),'');
+ await page.reload();
+ await page.locator('#demoSamples').click();
  await page.locator('#tanks article').first().getByRole('button',{name:'Setup'}).click();
  const tankPanel=page.locator('#tankCloudAccount');
  assert.equal(await tankPanel.getAttribute('open'),null);

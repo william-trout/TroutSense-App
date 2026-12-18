@@ -4,6 +4,10 @@ import {tankColorKey} from './tank-colors.js';
 import {DEMO_SENSORS} from './demo-hardware.js';
 import {RELAY_MANIFEST,relayUpdateBusy} from './virtual-relay.js';
 export const DEMO_CLAIM_CODE='DEMO-0010';
+export const DEFAULT_CLOUD_URL='https://emulated-api.invalid';
+export const SAMPLE_ACCOUNT='demo-account';
+export const SAMPLE_PASSWORD='demo-only';
+export const SAMPLE_EMAIL='demo-account@example.invalid';
 // Issued code pool: no code is bound to a MAC until provisioning succeeds.
 const ownershipCodes=new Set([DEMO_CLAIM_CODE,'DEMO-0011','DEMO-0012']);
 export const API_PREFIX='/api/v1';
@@ -69,6 +73,10 @@ export class MockCloudApi {
   if(!validUsername(name))reject(400,'INVALID_ACCOUNT',USERNAME_RULE,'account');
   const key=JSON.stringify([url,name.toLowerCase()]);
   const old=this.#accounts.get(key);
+  // The bundled demo login is always available in a fresh emulator. Lazily
+  // initialize only the exact published fixture, never an arbitrary account.
+  const sampleLogin=!create&&!provision&&!old&&url===DEFAULT_CLOUD_URL&&name.toLowerCase()===SAMPLE_ACCOUNT&&password===SAMPLE_PASSWORD;
+  if(sampleLogin){create=true;body.email=SAMPLE_EMAIL;}
   // Provisioning chooses create or authenticate inside the same atomic claim.
   if(provision)create=!old;
   if(create&&!validNewPassword(password))reject(400,'INVALID_ACCOUNT',PASSWORD_RULE,'password');
@@ -82,7 +90,7 @@ export class MockCloudApi {
   const a=old??{id:crypto.randomUUID(),url,name,email:body.email.toLowerCase(),digest,configuration:null,configurationRevision:0,alerts:blankAlerts(),readings:new Map(),states:new Map(),rules:new Map(),events:[]};
   const claim=provision?this.#claim(a,body.relayId,body.ownershipCode):null;
   if(!old)this.#accounts.set(key,a);
-  return [create?201:200,{...this.#session(a),...(claim?{claim}:{})}];
+  return [create&&!sampleLogin?201:200,{...this.#session(a),...(claim?{claim}:{})}];
  }
  #route(url,method,path,bearer,b,now){
   const p=path.slice(API_PREFIX.length);

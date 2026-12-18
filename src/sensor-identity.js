@@ -37,3 +37,11 @@ export function pendingRecord(id,names,records){
  const matches=Object.keys(records).filter(k=>sameSensor(k,id,names)).map(k=>records[k]);
  return matches.length&&matches.every(x=>x.hash===matches[0].hash&&x.version===matches[0].version)?matches[0]:undefined;
 }
+
+// Dashboard identity is a persisted physical MAC, never a browser handle.
+// Keep legacy sensors recognizable without pretending their MAC is known.
+export function tankSensorLabel(storedMac,id,names,fallbackName='XM126'){
+ const mac=/^[0-9a-f]{2}(?::[0-9a-f]{2}){5}$/i.test(storedMac??'')?storedMac.toUpperCase():knownMac(id,names);
+ if(mac)return 'XM126 - '+mac;
+ return id?(sensorMac(fallbackName)&&knownMac(id,names)===null?'XM126':fallbackName)+' · MAC Not Available':'';
+}

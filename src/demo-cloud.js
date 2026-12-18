@@ -1,11 +1,7 @@
 // App/virtual relay API adapter. It only sees serialized request/response data;
 // the in-memory mock server owns all account, configuration and reading storage.
-import {MockCloudApi,API_PREFIX,DEMO_CLAIM_CODE} from './mock-cloud-api.js';
-export {DEMO_CLAIM_CODE};
-export const DEFAULT_CLOUD_URL='https://emulated-api.invalid';
-export const SAMPLE_ACCOUNT='demo-account';
-export const SAMPLE_PASSWORD='demo-only';
-export const SAMPLE_EMAIL='demo-account@example.invalid';
+import {MockCloudApi,API_PREFIX,DEMO_CLAIM_CODE,DEFAULT_CLOUD_URL,SAMPLE_ACCOUNT,SAMPLE_PASSWORD,SAMPLE_EMAIL} from './mock-cloud-api.js';
+export {DEMO_CLAIM_CODE,DEFAULT_CLOUD_URL,SAMPLE_ACCOUNT,SAMPLE_PASSWORD,SAMPLE_EMAIL};
 export function cloudUrl(value){
  const invalid=()=>Object.assign(Error('Enter an HTTPS cloud URL without credentials, query or fragment.'),{code:'INVALID_CLOUD_URL',field:'url'});
  let u;try{u=new URL(value);}catch{throw invalid();}

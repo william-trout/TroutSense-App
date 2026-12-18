@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {DemoCloud,DEFAULT_CLOUD_URL,cloudUrl,DEMO_CLAIM_CODE,SAMPLE_ACCOUNT} from '../src/demo-cloud.js';
+import {DemoCloud,DEFAULT_CLOUD_URL,cloudUrl,DEMO_CLAIM_CODE,SAMPLE_ACCOUNT,SAMPLE_PASSWORD,SAMPLE_EMAIL} from '../src/demo-cloud.js';
 import {MockCloudApi,API_PREFIX} from '../src/mock-cloud-api.js';
 import {DEMO_RELAY_ID,DEMO_SENSORS} from '../src/demo-hardware.js';
 const r={id:DEMO_RELAY_ID,provisioned:true,tankIds:['t']};
@@ -203,4 +203,25 @@ test('new account requires a valid recovery email; it stays independent of notif
  await c.authenticate(DEFAULT_CLOUD_URL,'email-test','password',true,null,'owner@example.invalid');
  assert.equal(c.account.email,'owner@example.invalid');assert.equal(c.account.emailVerified,true);
  assert.equal(c.account.alerts.email,'');assert.equal(c.account.alerts.enableEmail,false);
+});
+
+test('fresh emulated API accepts the built-in demo login but not arbitrary or incorrect credentials',async()=>{
+ const c=new DemoCloud();
+ await assert.rejects(c.authenticate(DEFAULT_CLOUD_URL,SAMPLE_ACCOUNT,'incorrect',false),/Invalid demo account/);
+ await assert.rejects(c.authenticate(DEFAULT_CLOUD_URL,'unknown-account',SAMPLE_PASSWORD,false),/Invalid demo account/);
+ await c.authenticate(DEFAULT_CLOUD_URL,SAMPLE_ACCOUNT,SAMPLE_PASSWORD,false);
+ assert.equal(c.account.email,SAMPLE_EMAIL);
+ const owner=c.active;
+ c.claim(r.id,DEMO_CLAIM_CODE);
+ c.signOut();
+ await c.authenticate(DEFAULT_CLOUD_URL,SAMPLE_ACCOUNT,SAMPLE_PASSWORD,false);
+ assert.equal(c.active,owner);
+ assert.equal(c.owned(r.id),true);
+});
+test('the fixture does not override an existing account password',async()=>{
+ const c=new DemoCloud();
+ await c.authenticate(DEFAULT_CLOUD_URL,SAMPLE_ACCOUNT,'custom-password',true,null,SAMPLE_EMAIL);
+ c.signOut();
+ await assert.rejects(c.authenticate(DEFAULT_CLOUD_URL,SAMPLE_ACCOUNT,SAMPLE_PASSWORD,false),/Invalid demo account/);
+ await c.authenticate(DEFAULT_CLOUD_URL,SAMPLE_ACCOUNT,'custom-password',false);
 });

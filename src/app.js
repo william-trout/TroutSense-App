@@ -1,6 +1,6 @@
 import {validEmail,EMAIL_RULE,validUsername,validNewPassword,validLoginPassword,USERNAME_RULE,PASSWORD_RULE} from './account-policy.js';
-import {scanStatus} from './scan-status.js';
-import {sensorMac,knownMac,sameSensor,matchingTanks,reconcile,pendingKey,pendingRecord} from './sensor-identity.js';
+import {scanStatus,liveMonitoringStatus} from './scan-status.js';
+import {sensorMac,knownMac,sameSensor,matchingTanks,reconcile,pendingKey,pendingRecord,tankSensorLabel} from './sensor-identity.js';
 import {relayName,assignTanks} from './relay.js';
 import {LiveDemoApi} from './live-demo-api.js';
 import {resolveDeployment,resolveDemoMode} from './deployment.js';
@@ -90,7 +90,7 @@ function updateRelayAccountControls({initial=false}={}){
  $('relayCloudDetails').open=!!needsAccount;
  $('relayAccountSummary').textContent=account?account.name:demoMode?'Required · Not Signed In':'Not Connected';$('relayAccountSummary').title=account?.name??'';
  const signOut=$('relayCloudDetails').querySelector('[data-account-signout]');signOut.hidden=!account;signOut.disabled=cloudAccountBusy||relaySetupBusy;
- $('relayCloudStatus').textContent=!demoMode?'A cloud account will be required for provisioning when the live cloud service is connected. Saving now only saves local assignments.':needsAccount?(claiming?'Provision signs in to an existing account or creates a new one. Use fictitious credentials in Demo Mode.':'Sign in as the registered owner before saving this relay.'):claiming?'Using your signed-in account. Enter the relay ownership code and provision, or sign in below to switch accounts.':'Registered to '+account.name+' · '+account.url+'. Sign in below to switch accounts.';
+ $('relayCloudStatus').textContent=!demoMode?'A cloud account will be required for provisioning when the live cloud service is connected. Saving now only saves local assignments.':needsAccount?(claiming?'Use the prefilled demo credentials, or enter fictitious credentials of your choice. Tap Provision to sign in or create an account and register the relay.':'Sign in as the registered owner before saving this relay.'):claiming?'Using your signed-in account. Enter the relay ownership code and provision, or sign in below to switch accounts.':'Registered to '+account.name+' · '+account.url+'. Sign in below to switch accounts.';
  f.code.required=claiming;f.url.required=f.account.required=f.password.required=!!needsAccount;
  if(initial)f.code.value=claiming&&!liveDemo?DEMO_CLAIM_CODE:'';
  f.password.value=initial&&needsAccount&&!account&&!liveDemo?SAMPLE_PASSWORD:'';f.account.value=account?.name??(needsCloud?(liveDemo?'':SAMPLE_ACCOUNT):'');f.url.value=account?.url??selectedCloudUrl;
@@ -230,7 +230,7 @@ function renderTanks(){updateDashboardPanels();const root=$('tanks'),list=tanks,
   if(remaining>0)info.append(el('div','Next Alert Eligible In: '+Math.ceil(remaining/60000)+' min','tank-detail alert-cooldown'));
  }else info.append(el('div','Alerts Off','tank-detail'));card.append(layout);
  if(r)card.append(el('small',[(r.distanceMm!=null?(r.distanceMm/25.4).toFixed(2)+' in to surface':'Invalid distance'),r.voltageV!=null?r.voltageV.toFixed(3)+' V':'',r.rssi!=null?r.rssi+' dBm':'',r.source??'Local'].filter(Boolean).join(' · '),'tank-meta'));
- {const assigned=relays.filter(r=>r.tankIds.includes(t.id));if(assigned.length)card.append(el('small','Relay Assignment: '+assigned.map(r=>r.name).join(', ')+(demoMode?assigned.some(r=>r.provisioned&&demoCloud.registered(r.id))?(demo.relayOnline?' · Online (Simulated)':' · Offline (Simulated)'):' · Provisioning Incomplete':' · Setup Pending'),'tank-meta'));else if(demoMode)card.append(el('small','No Relay Assigned','tank-meta'));}if(aliases[t.id]){const id=aliases[t.id];card.append(el('small','Bluetooth: '+displaySensorName(id)+' · ID: '+id,'tank-meta'));}const actions=el('div',null,'actions tank-actions');actions.append(button('Setup',()=>openEditor(t)),button('Alerts',()=>openAlerts(t)));if(r){const last=el('div',null,'last-reading');last.append(el('small','Last Reading'),el('small',demoMode&&!liveDemo?'Demo +'+Math.round((r.observedAt-demo.start)/60000)+' min':new Date(r.observedAt).toLocaleDateString()+' '+new Date(r.observedAt).toLocaleTimeString()));actions.append(last);}card.append(actions);root.append(card);}}
+ {const assigned=relays.filter(r=>r.tankIds.includes(t.id));if(assigned.length)card.append(el('small','Relay Assignment: '+assigned.map(r=>r.name).join(', ')+(demoMode?assigned.some(r=>r.provisioned&&demoCloud.registered(r.id))?(demo.relayOnline?' · Online (Simulated)':' · Offline (Simulated)'):' · Provisioning Incomplete':' · Setup Pending'),'tank-meta'));else if(demoMode)card.append(el('small','No Relay Assigned','tank-meta'));}{const id=aliases[t.id],sensor=tankSensorLabel(tankMacs[t.id],id,sensorNames,displaySensorName(id));if(sensor)card.append(el('small','Bluetooth: '+sensor,'tank-meta'));}const actions=el('div',null,'actions tank-actions');actions.append(button('Setup',()=>openEditor(t)),button('Alerts',()=>openAlerts(t)));if(r){const last=el('div',null,'last-reading');last.append(el('small','Last Reading'),el('small',demoMode&&!liveDemo?'Demo +'+Math.round((r.observedAt-demo.start)/60000)+' min':new Date(r.observedAt).toLocaleDateString()+' '+new Date(r.observedAt).toLocaleTimeString()));actions.append(last);}card.append(actions);root.append(card);}}
 function displaySensorName(id){const m=sensorNames[id]??{};return [m.pairName,m.advertisedName,devices.get(id)?.name].find(n=>/^XM126 (?:- )?[0-9A-F]{2}(?::[0-9A-F]{2}){5}$/i.test(n??''))||m.pairName||m.advertisedName||devices.get(id)?.name||'XM126';}
 function sensorOptions(){const ids=new Set([...Object.values(aliases).filter(Boolean),...devices.keys()]),seen=new Set();return [...ids].filter(id=>{const key=knownMac(id,sensorNames)||id;if(seen.has(key))return false;seen.add(key);return true;}).map(id=>{const d=devices.get(id),t=assignedTank(id);return {id,name:displaySensorName(id),tank:t?.name||'Unassigned',reading:d?.reading??(t?readings[t.id]:null),label:(displaySensorName(id))+' — '+(t?.name||'Unassigned')+' — '+id};});}
 function renderSensorSelectors(){const options=sensorOptions(),select=$('diagTarget'),prior=select.value,signature=JSON.stringify(options.map(o=>[o.id,o.label]));if(select.dataset.options!==signature){select.replaceChildren(new Option('Select a sensor',''),...options.map(o=>new Option(o.label,o.id)));select.value=options.some(o=>o.id===prior)?prior:'';select.dataset.options=signature;}
@@ -312,7 +312,6 @@ function renderScanStatus(){
  if($('scanResultTitle').textContent!==s.title)$('scanResultTitle').textContent=s.title;
  if($('scanResultDetail').textContent!==s.detail)$('scanResultDetail').textContent=s.detail;
  const age=lastTelemetryAt?Math.floor((Date.now()-lastTelemetryAt)/1000):null;
- const label=scanStarting?'Starting Bluetooth Monitoring…':active?(age===null?'Bluetooth Monitoring Active · Waiting for Readings':age<=20?'Bluetooth Monitoring Active · Receiving Readings':'Bluetooth Monitoring Active · No Recent Readings'):scanError?'Enable Bluetooth Monitoring':wantsMonitoring()?'Bluetooth Monitoring Not Active':'Bluetooth Monitoring Off';
  if(demoMode){
   $('dashboardScanState').textContent=demoBrowserInterrupted?'Bluetooth Simulation Paused · Browser Inactive':demo.phonePaused?'Bluetooth Simulation Paused':!active?'Bluetooth Simulation Active · Bluetooth Scan Stopped':!demo.phoneInRange?'Bluetooth Simulation Active · Phone Out of Range':'Bluetooth Simulation Active';
   $('dashboardScanState').classList.toggle('warn',demoBrowserInterrupted||demo.phonePaused||!active||!demo.phoneInRange);
@@ -327,8 +326,9 @@ function renderScanStatus(){
   $('scanState').textContent='● Virtual Device Discovery Active';
   return;
  }
- $('dashboardScanState').textContent=label;
- $('dashboardScanState').classList.toggle('warn',!active||age===null||age>20);
+ const monitoring=liveMonitoringStatus({active,starting:scanStarting,age,error:scanError,wanted:wantsMonitoring()});
+ $('dashboardScanState').textContent=monitoring.label;
+ $('dashboardScanState').classList.toggle('warn',monitoring.warn);
  $('browserReadingHelp').hidden=ble.native||!ble.capabilities().direct||active||scanStarting||monitoringWanted===false;
  $('resumeScan').hidden=scanStarting||(active&&age!==null&&age<=20);
  $('resumeScan').textContent=active?'Restart Bluetooth Readings':'Start Bluetooth Readings';
