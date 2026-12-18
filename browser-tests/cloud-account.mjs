@@ -20,6 +20,7 @@ try{
  const signIn=async(panel,name,password,create=false)=>{
   await panel.locator('[data-account-name]').fill(name);
   await panel.locator('[data-account-password]').fill(password);
+  if(create) await panel.locator('[data-account-email]').fill(name+'@example.invalid');
   await panel.getByRole('button',{name:create?'Create Account':'Sign In',exact:true}).click();
   await waitCollapsed(panel);
   assert.match(await panel.locator('summary').innerText(),new RegExp(name));

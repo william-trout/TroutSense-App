@@ -48,7 +48,7 @@ test('individual relay sensor reception can fail independently of Wi-Fi and phon
 });
 test('cloud command is owner-scoped; device reports health and picks up a queued remote update',async()=>{
  const api=new MockCloudApi(),c=new DemoCloud(api);
- await c.provision(DEFAULT_CLOUD_URL,'owner','demo-password',DEMO_RELAY_ID,DEMO_CLAIM_CODE);
+ await c.provision(DEFAULT_CLOUD_URL,'owner','demo-password',DEMO_RELAY_ID,DEMO_CLAIM_CODE,'fixture@example.invalid');
  const r=new VirtualRelay(start);r.setNetwork(DEMO_NETWORK);
  c.reportRelayHealth(DEMO_RELAY_ID,r.health(start,true),start);c.refreshRelays();
  assert.equal(c.relayState(DEMO_RELAY_ID).health.firmwareVersion,RELAY_FACTORY_VERSION);
@@ -63,7 +63,7 @@ test('cloud command is owner-scoped; device reports health and picks up a queued
  await c.authenticate(DEFAULT_CLOUD_URL,'owner','demo-password',false);c.refreshRelays();
  assert.equal(c.relayState(DEMO_RELAY_ID).health.firmwareVersion,RELAY_AVAILABLE_VERSION);
  assert.equal(c.relayState(DEMO_RELAY_ID).job.state,'confirmed');
- await c.authenticate(DEFAULT_CLOUD_URL,'other','demo-password',true);c.refreshRelays();
+ await c.authenticate(DEFAULT_CLOUD_URL,'other','demo-password',true,null,'fixture@example.invalid');c.refreshRelays();
  assert.equal(c.relayState(DEMO_RELAY_ID),null);
  assert.throws(()=>c.queueRelayUpdate(DEMO_RELAY_ID,RELAY_AVAILABLE_VERSION),/another account/);
  const path=API_PREFIX+'/relays/'+DEMO_RELAY_ID+'/health';

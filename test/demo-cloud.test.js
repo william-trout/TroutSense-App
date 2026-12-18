@@ -11,7 +11,7 @@ test('cloud URL and mock account sign-in/registration',async()=>{
  const c=new DemoCloud();
  assert.throws(()=>cloudUrl('http://test.local'),/HTTPS/);
  assert.throws(()=>cloudUrl('https://user:pwd@test.local'),/HTTPS/);
- await c.authenticate(DEFAULT_CLOUD_URL,'Test','fake-password',true);
+ await c.authenticate(DEFAULT_CLOUD_URL,'Test','fake-password',true,null,'fixture@example.invalid');
  assert.equal(c.account.name,'Test');assert.equal(c.covered([r]),false);
  assert.equal(c.account.digest,undefined);
  c.signOut();
@@ -30,7 +30,7 @@ test('relay ownership requires an account, correct code, and cannot be stolen',a
  assert.equal(c.covered([r]),true);assert.equal(c.covered([{...r,tankIds:[]}]),false);
  assert.equal(c.covered([{...r,provisioned:false}]),false);
  c.signOut();assert.equal(c.covered([r]),false);
- await c.authenticate(DEFAULT_CLOUD_URL,'Other','fake-password',true);
+ await c.authenticate(DEFAULT_CLOUD_URL,'Other','fake-password',true,null,'fixture@example.invalid');
  assert.throws(()=>c.claim(r.id,DEMO_CLAIM_CODE),/already registered/);
 });
 test('cloud receives relay data while phone signed out, with independent alert delivery and cooldown',async()=>{
@@ -64,12 +64,12 @@ test('cloud cooldown starts only when an alert has a delivery channel',async()=>
 });
 test('atomic provisioning does not create an account for an invalid claim; outage can recover',async()=>{
  const c=new DemoCloud();
- await assert.rejects(c.provision(DEFAULT_CLOUD_URL,'new','fake-password',r.id,'bad'),/Invalid ownership/);
+ await assert.rejects(c.provision(DEFAULT_CLOUD_URL,'new','fake-password',r.id,'bad','fixture@example.invalid'),/Invalid ownership/);
  await assert.rejects(c.authenticate(DEFAULT_CLOUD_URL,'new','fake-password',false),/Invalid demo account/);
  c.online=false;
- await assert.rejects(c.provision(DEFAULT_CLOUD_URL,'new','fake-password',r.id,DEMO_CLAIM_CODE),/unavailable/);
+ await assert.rejects(c.provision(DEFAULT_CLOUD_URL,'new','fake-password',r.id,DEMO_CLAIM_CODE,'fixture@example.invalid'),/unavailable/);
  c.online=true;
- await c.provision(DEFAULT_CLOUD_URL,'new','fake-password',r.id,DEMO_CLAIM_CODE);
+ await c.provision(DEFAULT_CLOUD_URL,'new','fake-password',r.id,DEMO_CLAIM_CODE,'fixture@example.invalid');
  c.syncConfiguration(r,[t]);assert.equal(upload(c,1),true);
  c.online=false;assert.deepEqual(c.pull(),{});assert.throws(()=>upload(c,2),/unavailable/);
  c.online=true;assert.equal(upload(c,2),true);assert.equal(c.pull().t.observedAt,120000);
@@ -78,7 +78,7 @@ test('atomic provisioning does not create an account for an invalid claim; outag
 test('wire API enforces user versus device authorization, assignment, account isolation and logout',async()=>{
  const api=new MockCloudApi();
  const req=(method,path,body=null,bearer='',now=60000)=>api.request({url:DEFAULT_CLOUD_URL,method,path:API_PREFIX+path,body,bearer,now});
- const a=await req('POST','/provision',{username:'owner',password:'fake-password',relayId:r.id,ownershipCode:DEMO_CLAIM_CODE});
+ const a=await req('POST','/provision',{username:'owner',password:'fake-password',email:'fixture@example.invalid',relayId:r.id,ownershipCode:DEMO_CLAIM_CODE});
  assert.equal(a.status,201);
  const user=a.body.sessionToken,device=a.body.claim.deviceToken;
  assert.notEqual(user,device);assert.equal(a.body.account.digest,undefined);
@@ -91,7 +91,7 @@ test('wire API enforces user versus device authorization, assignment, account is
  assert.equal(req('POST',path+'/readings',payload,device).body.accepted,true);
  assert.equal(req('POST',path+'/readings',payload,device).body.accepted,false);
  assert.equal(req('GET','/readings/latest',null,device).status,401);
- const other=await req('POST','/accounts',{username:'other',password:'fake-password'});
+ const other=await req('POST','/accounts',{username:'other',password:'fake-password',email:'fixture@example.invalid'});
  assert.deepEqual(req('GET','/readings/latest',null,other.body.sessionToken).body.readings,{});
  assert.equal(req('PUT',path+'/configuration',{tanks:[t]},other.body.sessionToken).status,403);
  assert.equal(req('DELETE','/sessions/current',null,user).status,200);
@@ -101,8 +101,8 @@ test('wire API enforces user versus device authorization, assignment, account is
 test('single provisioning route signs in to an existing account and never overwrites its password',async()=>{
  const api=new MockCloudApi();
  const req=(path,body)=>api.request({url:DEFAULT_CLOUD_URL,method:'POST',path:API_PREFIX+path,body});
- const existing=await req('/accounts',{username:'Existing',password:'fake-password'});
- const claim={username:'existing',password:'wrong-password',relayId:r.id,ownershipCode:DEMO_CLAIM_CODE};
+ const existing=await req('/accounts',{username:'Existing',password:'fake-password',email:'fixture@example.invalid'});
+ const claim={username:'existing',password:'wrong-password',email:'fixture@example.invalid',relayId:r.id,ownershipCode:DEMO_CLAIM_CODE};
  assert.equal((await req('/provision',claim)).status,401);
  assert.equal((await req('/provision',{...claim,password:'fake-password',ownershipCode:'incorrect'})).status,403);
  const result=await req('/provision',{...claim,password:'fake-password',ownershipCode:'  demo-0010  '});
@@ -116,7 +116,7 @@ test('single provisioning route signs in to an existing account and never overwr
 });
 test('one-time pool binds a code to the first successful MAC, not a factory-known ID',async()=>{
  const api=new MockCloudApi();
- const provision=(relayId,ownershipCode,username='owner')=>api.request({url:DEFAULT_CLOUD_URL,method:'POST',path:API_PREFIX+'/provision',body:{username,password:'fake-password',relayId,ownershipCode}});
+ const provision=(relayId,ownershipCode,username='owner')=>api.request({url:DEFAULT_CLOUD_URL,method:'POST',path:API_PREFIX+'/provision',body:{username,password:'fake-password',email:'fixture@example.invalid',relayId,ownershipCode}});
  const [first,second]=await Promise.all([provision('ABCDEF123456',DEMO_CLAIM_CODE),provision('123456ABCDEF',DEMO_CLAIM_CODE,'other')]);
  const results=[first,second];
  assert.deepEqual(results.map(x=>x.status).sort(),[201,409]);
@@ -131,7 +131,7 @@ test('one-time pool binds a code to the first successful MAC, not a factory-know
 
 test('account-only configuration backup is isolated, revisioned and contains no readings',async()=>{
  const api=new MockCloudApi(),first=new DemoCloud(api),second=new DemoCloud(api),other=new DemoCloud(api);
- await first.authenticate(DEFAULT_CLOUD_URL,'shared','fake-password',true);
+ await first.authenticate(DEFAULT_CLOUD_URL,'shared','fake-password',true,null,'fixture@example.invalid');
  assert.deepEqual(first.readAccountConfiguration(),{tanks:null,revision:0});
  const definition={...t,color:'purple',reading:reading(1),browserId:'private'};
  const saved=first.saveAccountConfiguration([definition],0);
@@ -147,7 +147,7 @@ test('account-only configuration backup is isolated, revisioned and contains no 
  assert.equal(changed.revision,2);
  assert.throws(()=>first.saveAccountConfiguration([definition],1),/changed/);
  assert.equal(first.readAccountConfiguration().tanks[0].name,'Renamed');
- await other.authenticate(DEFAULT_CLOUD_URL,'other','fake-password',true);
+ await other.authenticate(DEFAULT_CLOUD_URL,'other','fake-password',true,null,'fixture@example.invalid');
  assert.deepEqual(other.readAccountConfiguration(),{tanks:null,revision:0});
  first.signOut();
  assert.throws(()=>first.readAccountConfiguration(),/Sign in/);
@@ -166,11 +166,11 @@ test('new account defaults to phone push, not email, and preserves explicit opt-
 });
 test('switching accounts preserves the current session on failure and protects relay ownership',async()=>{
  const api=new MockCloudApi(),c=new DemoCloud(api);
- await c.authenticate(DEFAULT_CLOUD_URL,'first','fake-password',true);c.claim(r.id,DEMO_CLAIM_CODE);
+ await c.authenticate(DEFAULT_CLOUD_URL,'first','fake-password',true,null,'fixture@example.invalid');c.claim(r.id,DEMO_CLAIM_CODE);
  const first=c.active;
  await assert.rejects(c.authenticate(DEFAULT_CLOUD_URL,'first','wrong-password',false),/Invalid/);
  assert.equal(c.active,first);
- await c.authenticate(DEFAULT_CLOUD_URL,'second','fake-password',true);
+ await c.authenticate(DEFAULT_CLOUD_URL,'second','fake-password',true,null,'fixture@example.invalid');
  const second=c.active;
  assert.notEqual(first,second);assert.equal(c.owned(r.id),false);
  await assert.rejects(c.authenticate(DEFAULT_CLOUD_URL,'second','fake-password',false,r.id),/different account/);
@@ -181,17 +181,26 @@ test('switching accounts preserves the current session on failure and protects r
 
 test('account and provisioning validation agree with staging cloud credential policy',async()=>{
  const c=new DemoCloud();
- await assert.rejects(c.authenticate(DEFAULT_CLOUD_URL,'Bill Trout','12345678',true),/Username must/);
- await assert.rejects(c.authenticate(DEFAULT_CLOUD_URL,'ab','12345678',true),/Username must/);
- await assert.rejects(c.authenticate(DEFAULT_CLOUD_URL,'Bill.Trout','1234567',true),/at least 8/);
- await assert.rejects(c.authenticate(DEFAULT_CLOUD_URL,'Bill.Trout','x'.repeat(257),true),/256 UTF-8 bytes/);
- await c.authenticate(DEFAULT_CLOUD_URL,'Bill.Trout','12345678',true);
+ await assert.rejects(c.authenticate(DEFAULT_CLOUD_URL,'Bill Trout','12345678',true,null,'fixture@example.invalid'),/Username must/);
+ await assert.rejects(c.authenticate(DEFAULT_CLOUD_URL,'ab','12345678',true,null,'fixture@example.invalid'),/Username must/);
+ await assert.rejects(c.authenticate(DEFAULT_CLOUD_URL,'Bill.Trout','1234567',true,null,'fixture@example.invalid'),/at least 8/);
+ await assert.rejects(c.authenticate(DEFAULT_CLOUD_URL,'Bill.Trout','x'.repeat(257),true,null,'fixture@example.invalid'),/256 UTF-8 bytes/);
+ await c.authenticate(DEFAULT_CLOUD_URL,'Bill.Trout','12345678',true,null,'fixture@example.invalid');
  c.signOut();
  await c.authenticate(DEFAULT_CLOUD_URL,'bill.trout','12345678',false);
  assert.equal(c.account.name,'Bill.Trout');
  c.signOut();
- await assert.rejects(c.provision(DEFAULT_CLOUD_URL,'New User','12345678',r.id,DEMO_CLAIM_CODE),/Username must/);
- await assert.rejects(c.provision(DEFAULT_CLOUD_URL,'NewUser','1234567',r.id,DEMO_CLAIM_CODE),/at least 8/);
- await c.provision(DEFAULT_CLOUD_URL,'NewUser','12345678',r.id,DEMO_CLAIM_CODE);
+ await assert.rejects(c.provision(DEFAULT_CLOUD_URL,'New User','12345678',r.id,DEMO_CLAIM_CODE,'fixture@example.invalid'),/Username must/);
+ await assert.rejects(c.provision(DEFAULT_CLOUD_URL,'NewUser','1234567',r.id,DEMO_CLAIM_CODE,'fixture@example.invalid'),/at least 8/);
+ await c.provision(DEFAULT_CLOUD_URL,'NewUser','12345678',r.id,DEMO_CLAIM_CODE,'fixture@example.invalid');
  assert.equal(c.account.name,'NewUser');
+});
+
+test('new account requires a valid recovery email; it stays independent of notification email',async()=>{
+ const c=new DemoCloud();
+ await assert.rejects(c.authenticate(DEFAULT_CLOUD_URL,'email-test','password',true),/valid email/);
+ await assert.rejects(c.authenticate(DEFAULT_CLOUD_URL,'email-test','password',true,null,'invalid'),/valid email/);
+ await c.authenticate(DEFAULT_CLOUD_URL,'email-test','password',true,null,'owner@example.invalid');
+ assert.equal(c.account.email,'owner@example.invalid');assert.equal(c.account.emailVerified,true);
+ assert.equal(c.account.alerts.email,'');assert.equal(c.account.alerts.enableEmail,false);
 });

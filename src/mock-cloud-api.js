@@ -1,4 +1,4 @@
-import {validUsername,validNewPassword,validLoginPassword,USERNAME_RULE,PASSWORD_RULE} from './account-policy.js';
+import {validEmail,EMAIL_RULE,validUsername,validNewPassword,validLoginPassword,USERNAME_RULE,PASSWORD_RULE} from './account-policy.js';
 import {evaluate,alertText,resetAlertState,sameBurst,validTank} from './model.js';
 import {tankColorKey} from './tank-colors.js';
 import {DEMO_SENSORS} from './demo-hardware.js';
@@ -44,7 +44,7 @@ export class MockCloudApi {
  #owner(url,id){return this.#relays.get(JSON.stringify([url,id]));}
  #account(url,bearer){const a=this.#sessions.get(bearer);if(!a||a.url!==url)reject(401,'SESSION_REQUIRED','Sign in to a cloud account first.');return a;}
  #device(url,bearer,id){const d=this.#keys.get(bearer);if(!d||d.url!==url||d.id!==id)reject(401,'DEVICE_CREDENTIAL_REQUIRED','Valid relay credential required.');return d;}
- #public(a){return {id:a.id,url:a.url,name:a.name,alerts:a.alerts,relayIds:[...this.#relays.values()].filter(d=>d.owner===a).map(d=>d.id)};}
+ #public(a){return {id:a.id,url:a.url,name:a.name,email:a.email,emailVerified:true,emailSimulated:true,alerts:a.alerts,relayIds:[...this.#relays.values()].filter(d=>d.owner===a).map(d=>d.id)};}
  #session(a){const sessionToken=token();this.#sessions.set(sessionToken,a);return {sessionToken,account:this.#public(a)};}
  #checkClaim(url,id,code){
   if(typeof id!=='string'||!/^[0-9A-F]{12}$/.test(id))reject(400,'INVALID_RELAY_ID','Invalid relay MAC address.');
@@ -72,13 +72,14 @@ export class MockCloudApi {
   // Provisioning chooses create or authenticate inside the same atomic claim.
   if(provision)create=!old;
   if(create&&!validNewPassword(password))reject(400,'INVALID_ACCOUNT',PASSWORD_RULE,'password');
+  if(create&&!validEmail(body.email))reject(400,'INVALID_EMAIL',EMAIL_RULE,'email');
   if(!create&&!validLoginPassword(password))reject(401,'INVALID_LOGIN','Invalid demo account or password.','password');
   // Fast digest and short-lived memory are MOCK only, not a production password KDF.
   const digest=await passwordDigest(password);
   if(create&&old)reject(409,'ACCOUNT_EXISTS','Demo account already exists. Sign in instead.');
   if(!create&&(!old||old.digest!==digest))reject(401,'INVALID_LOGIN','Invalid demo account or password.','password');
   if(provision)this.#checkClaim(url,body.relayId,body.ownershipCode);
-  const a=old??{id:crypto.randomUUID(),url,name,digest,configuration:null,configurationRevision:0,alerts:blankAlerts(),readings:new Map(),states:new Map(),rules:new Map(),events:[]};
+  const a=old??{id:crypto.randomUUID(),url,name,email:body.email.toLowerCase(),digest,configuration:null,configurationRevision:0,alerts:blankAlerts(),readings:new Map(),states:new Map(),rules:new Map(),events:[]};
   const claim=provision?this.#claim(a,body.relayId,body.ownershipCode):null;
   if(!old)this.#accounts.set(key,a);
   return [create?201:200,{...this.#session(a),...(claim?{claim}:{})}];

@@ -1,10 +1,10 @@
-import {validUsername,validNewPassword,validLoginPassword,USERNAME_RULE,PASSWORD_RULE} from './account-policy.js';
+import {validEmail,EMAIL_RULE,validUsername,validNewPassword,validLoginPassword,USERNAME_RULE,PASSWORD_RULE} from './account-policy.js';
 import {scanStatus} from './scan-status.js';
 import {sensorMac,knownMac,sameSensor,matchingTanks,reconcile,pendingKey,pendingRecord} from './sensor-identity.js';
 import {relayName,assignTanks} from './relay.js';
 import {LiveDemoApi} from './live-demo-api.js';
 import {resolveDeployment,resolveDemoMode} from './deployment.js';
-import {DemoCloud,DEFAULT_CLOUD_URL,DEMO_CLAIM_CODE,SAMPLE_ACCOUNT,SAMPLE_PASSWORD} from './demo-cloud.js';
+import {DemoCloud,DEFAULT_CLOUD_URL,DEMO_CLAIM_CODE,SAMPLE_ACCOUNT,SAMPLE_PASSWORD,SAMPLE_EMAIL} from './demo-cloud.js';
 import {DEMO_NETWORKS,DEMO_WIFI_PASSWORD,RELAY_MANIFEST,checkDemoWiFi,demoNetworkValid,relayUpdateBusy} from './virtual-relay.js';
 import {TANK_COLORS,defaultTankColor,tankColorKey,tankColor} from './tank-colors.js';
 import './style.css';
@@ -21,6 +21,7 @@ import {DEFAULT_ALERT,validTank,level,fresh,sameBurst,evaluate,alertText,resetAl
 const deployment=resolveDeployment(__TANK_DEPLOYMENT__);
 const {demo:demoMode,live:liveDemo}=resolveDemoMode(deployment,location.search);
 const selectedCloudUrl=demoMode&&!liveDemo?DEFAULT_CLOUD_URL:deployment.cloudUrl;
+for(const links of document.querySelectorAll('[data-recovery-links]')){links.hidden=demoMode&&!liveDemo;if(!links.hidden){links.querySelector('[data-forgot-password]').href=deployment.cloudUrl+'/forgot-password';links.querySelector('[data-account-settings]').href=deployment.cloudUrl+'/account';}}
 const cloudEnvironment=deployment.environment==='staging'?'Staging':'Production';
 installModalScrollLock();
 let demo=demoMode?new DemoHardware(Date.now(),liveDemo?{relayId:'02'+Array.from(crypto.getRandomValues(new Uint8Array(5)),n=>n.toString(16).padStart(2,'0')).join('').toUpperCase(),realClock:true}:{}):null,demoTimer=null,demoHiddenAt=null,demoBrowserInterrupted=false,demoCatchingUp=false;
@@ -92,7 +93,13 @@ function updateRelayAccountControls({initial=false}={}){
  f.code.required=claiming;f.url.required=f.account.required=f.password.required=!!needsAccount;
  if(initial)f.code.value=claiming&&!liveDemo?DEMO_CLAIM_CODE:'';
  f.password.value=initial&&needsAccount&&!account&&!liveDemo?SAMPLE_PASSWORD:'';f.account.value=account?.name??(needsCloud?(liveDemo?'':SAMPLE_ACCOUNT):'');f.url.value=account?.url??selectedCloudUrl;
- if(liveDemo){f.url.readOnly=true;$('relayAccountCreate').hidden=true;if(claiming)$('relayCloudStatus').textContent='Get a one-time ownership code from Cloud Admin. Use a new fictional username and a unique password.';}
+ const newRegistration=demoMode&&claiming&&!account;
+ $('relayAccountEmailLabel').hidden=!newRegistration;$('relayAccountEmail').required=newRegistration;
+ if(initial){f.email.value=account?.email??(liveDemo?'':SAMPLE_EMAIL);registrationProof=null;}
+ $('verifyRelayEmail').hidden=!(liveDemo&&newRegistration);
+ $('relayEmailStatus').hidden=!newRegistration;
+ if(initial)$('relayEmailStatus').textContent=liveDemo?'Enter an email address. Use an address ending in .invalid for simulation, or verify a real email address.':'';
+ if(liveDemo){f.url.readOnly=true;$('relayAccountCreate').hidden=true;if(claiming)$('relayCloudStatus').textContent='Get a one-time ownership code from Cloud Admin. Create an account with a username, password and email address.';}
  setPasswordVisibility($('relayShowCloudPassword'),false);
  for(const control of $('relayCloudFields').querySelectorAll('input,button'))control.disabled=!demoMode;
  $('relayAccountError').textContent='';
@@ -151,10 +158,18 @@ function validateRelayForm(f){
  if(f.code.required&&!f.code.value.trim())return fail(f.code,'Enter the Ownership Code');
  if(f.url.required&&!f.url.value.trim())return fail(f.url,'Enter the Cloud URL');
  if(f.account.required&&!validUsername(f.account.value))return fail(f.account,USERNAME_RULE);
+ if(f.email.required&&!validEmail(f.email.value))return fail(f.email,EMAIL_RULE);
  if(f.password.required&&!validNewPassword(f.password.value))return fail(f.password,PASSWORD_RULE);
  return true;
 }
-function clearRelaySecrets(){resetRelayPasswordVisibility();relaySubmitStatus();const f=$('relayForm').elements;f.password.value='';f.code.value='';$('relayWifiPassword').value='';}
+let registrationProof=null;
+async function verifyRelayRegistration(){
+ const f=$('relayForm').elements;if(!validUsername(f.account.value))throw Object.assign(Error(USERNAME_RULE),{field:'account'});if(!validEmail(f.email.value))throw Object.assign(Error(EMAIL_RULE),{field:'email'});
+ const result=await demoCloud.verifyRegistrationEmail(f.url.value,f.account.value,f.email.value);registrationProof={...result,username:f.account.value.toLowerCase(),email:f.email.value.toLowerCase(),expires:Date.now()+result.expiresIn*1000};
+ $('relayEmailStatus').textContent=result.simulated?'Email verification simulated for staging.':'Check your email, open the verification link, then return here and tap Provision.';return result;
+}
+$('verifyRelayEmail').onclick=async()=>{const b=$('verifyRelayEmail');b.disabled=true;try{await verifyRelayRegistration();}catch(e){showRelayError(e);}finally{b.disabled=false;}};
+function clearRelaySecrets(){registrationProof=null;resetRelayPasswordVisibility();relaySubmitStatus();const f=$('relayForm').elements;f.password.value='';f.code.value='';$('relayWifiPassword').value='';}
 $('relayNetwork').onchange=()=>{const select=$('relayNetwork');if(select.dataset.selected===select.value)return;select.dataset.selected=select.value;const prior=relays.find(r=>r.id===editingRelay)?.network??'';const changed=select.value!==prior;$('relayWifiPassword').value='';$('relayWifiPassword').required=changed&&!!select.value;};
 $('relayForm').onsubmit=async e=>{e.preventDefault();if(relaySetupBusy||cloudAccountBusy)return;
  const buttons=[...$('relayForm').querySelectorAll('button')];
@@ -174,7 +189,11 @@ $('relayForm').onsubmit=async e=>{e.preventDefault();if(relaySetupBusy||cloudAcc
     const claiming=!demoCloud.registered(id);
     if(!demoCloud.owned(id)){
      if(!demoNetworkValid(network))throw Object.assign(Error('Select a Wi-Fi network to provision the relay.'),{field:'relayNetwork'});
-     if(claiming){if(demoCloud.signedIn)await demoCloud.claim(id,f.code.value);else {await demoCloud.provision(f.url.value,f.account.value,f.password.value,id,f.code.value);accountConfigSync=null;}demo.delivered.clear();}
+     if(claiming){if(demoCloud.signedIn)await demoCloud.claim(id,f.code.value);else {
+      if(liveDemo&&(!registrationProof||registrationProof.username!==f.account.value.toLowerCase()||registrationProof.email!==f.email.value.toLowerCase()||registrationProof.expires<=Date.now())){
+       const result=await verifyRelayRegistration();if(!result.simulated){relaySubmitStatus('Open the email verification link, then tap Provision again.');return;}
+      }
+      await demoCloud.provision(f.url.value,f.account.value,f.password.value,id,f.code.value,f.email.value,registrationProof?.proof??'');accountConfigSync=null;}demo.delivered.clear();}
      else{await demoCloud.authenticate(f.url.value,f.account.value,f.password.value,false,id);accountConfigSync=null;}
     }
     // Do not create an incomplete new relay on cancel or failed registration.
@@ -416,6 +435,7 @@ function resetAccountFields(panel,account){
  panel.querySelector('[data-account-name]').value=account?.name??'';
  panel.querySelector('[data-account-url]').value=account?.url??selectedCloudUrl;
  panel.querySelector('[data-account-password]').value='';
+ panel.querySelector('[data-account-email]').value=account?.email??'';
  panel.querySelector('[data-account-error]').textContent='';
  setPasswordVisibility(panel.querySelector('[data-password-eye]'),false);
 }
@@ -426,6 +446,7 @@ function renderAccountPanels(){
   const summary=panel.querySelector('[data-account-summary]');summary.textContent=account?account.name:(required?'Required':'Optional')+' · Not Signed In';summary.title=summary.textContent;
   panel.querySelector('[data-account-help]').textContent=!demoMode?(required?'Required for relay Cloud Notifications. The live cloud service is not connected yet; local monitoring continues until relay service is verified.':'Optional. Bluetooth monitoring works without an account. The live cloud service is not connected yet.'):account?(!demoCloud.online?'Signed in. Cloud API unavailable; local settings are retained.':accountConfigSync?.blocked?'Signed in. Tank configuration sync paused; sign out and back in to review cloud settings.':'Signed in. Enter credentials below to switch accounts. Tank settings are synchronized with your demo account.'):(required?'Required. Sign in to your relay’s cloud account to receive Cloud Notifications and view its remote tank readings.':'Optional. Back up and synchronize your tank settings. Bluetooth monitoring does not require an account.');
   if(liveDemo){panel.querySelector('[data-account-url]').readOnly=true;panel.querySelector('[data-account-create]').hidden=true;}
+  panel.querySelector('[data-account-email-label]').hidden=liveDemo||!demoMode;
   if(panel.dataset.identity!==identity){panel.dataset.identity=identity;resetAccountFields(panel,account);}
   for(const control of panel.querySelector('[data-account-fields]').querySelectorAll('input,button'))control.disabled=!demoMode||cloudAccountBusy;
   const signOut=panel.querySelector('[data-account-signout]');signOut.hidden=!account;signOut.disabled=cloudAccountBusy||relaySetupBusy;
@@ -439,10 +460,11 @@ function clearCloudCredentials(){
 }
 async function authenticateCloud(fields,create){
  if(!demoMode||cloudAccountBusy||relaySetupBusy||cloudSaveBusy)return false;
- const {url,account,password}=fields;
+ const {url,account,password,email}=fields;
  if(liveDemo&&create)throw Error('Create a Live Demo account using Load Sample Relay and an admin-issued code.');
  if(!validUsername(account))throw Error(USERNAME_RULE);
  if(create?!validNewPassword(password):!validLoginPassword(password))throw Error(create?PASSWORD_RULE:'Enter your Password');
+ if(create&&!validEmail(email))throw Error(EMAIL_RULE);
  const old=demoCloud.active;
  cloudAccountBusy=true;renderAccountPanels();
  const relayButtons=[...$('relayCloudFields').querySelectorAll('button'),$('saveRelay'),$('provisionRelay')];
@@ -450,7 +472,7 @@ async function authenticateCloud(fields,create){
  for(const b of [...relayButtons,...dialogButtons])b.disabled=true;
  try{
   if(liveDemo&&liveDelivery)await liveDelivery;
-  await demoCloud.authenticate(url,account,password,create);accountConfigSync=null;cloudFormAccount=null;
+  await demoCloud.authenticate(url,account,password,create,null,email);accountConfigSync=null;cloudFormAccount=null;
   if(liveDemo){
    const id=demoCloud.account.relayIds[0];
    if(id){
@@ -479,7 +501,7 @@ for(const panel of optionalAccountPanels){
  const error=panel.querySelector('[data-account-error]');
  const submit=async create=>{
   error.textContent='';
-  try{await authenticateCloud({url:panel.querySelector('[data-account-url]').value,account:panel.querySelector('[data-account-name]').value,password:panel.querySelector('[data-account-password]').value},create);}
+  try{await authenticateCloud({url:panel.querySelector('[data-account-url]').value,account:panel.querySelector('[data-account-name]').value,password:panel.querySelector('[data-account-password]').value,email:panel.querySelector('[data-account-email]').value},create);}
   catch(e){error.textContent=e.message??String(e);}
  };
  panel.querySelector('[data-account-signin]').onclick=()=>submit(false);
@@ -491,7 +513,7 @@ $('editor').addEventListener('close',()=>{$('tankCloudAccount').open=false;reset
 for(const panel of [...optionalAccountPanels,$('relayCloudDetails')])panel.querySelector('[data-account-signout]').onclick=e=>{e.preventDefault();e.stopPropagation();signOutCloud();};
 for(const [id,create] of [['relayAccountSignIn',false],['relayAccountCreate',true]])$(id).onclick=async()=>{
  const f=$('relayForm').elements;$('relayAccountError').textContent='';
- try{await authenticateCloud({url:f.url.value,account:f.account.value,password:f.password.value},create);}
+ try{await authenticateCloud({url:f.url.value,account:f.account.value,password:f.password.value,email:f.email.value},create);}
  catch(e){$('relayAccountError').textContent=e.message??String(e);}
 };
 $('relayCloudDetails').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches('input')){e.preventDefault();$('relayAccountSignIn').click();}});
@@ -506,7 +528,7 @@ function renderCloud(){
 }
 $('cloud').onsubmit=async e=>{
  e.preventDefault();const f=e.currentTarget.elements;
- try{if(await authenticateCloud({url:f.url.value,account:f.account.value,password:f.password.value},e.submitter?.value==='create'))$('cloudAccountDialog').close();}
+ try{if(await authenticateCloud({url:f.url.value,account:f.account.value,password:f.password.value,email:f.email.value},e.submitter?.value==='create'))$('cloudAccountDialog').close();}
  catch(error){status(error.message??String(error));}
 };
 async function signOutCloud(){
@@ -522,6 +544,7 @@ function showCloudAccount(){
  if(demoCloud.account){f.account.value=demoCloud.account.name;f.url.value=demoCloud.account.url;}
  else {f.url.value=selectedCloudUrl;if(!f.account.value)f.account.value=liveDemo?'':SAMPLE_ACCOUNT;}
  if(liveDemo){f.url.value=selectedCloudUrl;f.url.readOnly=true;$('createCloudAccount').hidden=true;}
+ $('cloudDialogEmailLabel').hidden=liveDemo||!demoMode;
  dialogStatus();$('cloudAccountDialog').showModal();
 }
 $('cloudSignIn').onclick=()=>showCloudAccount();
@@ -989,3 +1012,29 @@ renderAccountPanels();
 for(const id of ['diagDialog','fwDialog'])$(id).addEventListener('close',foregroundMonitoring);
 foregroundMonitoring();
 
+
+
+// Adapted from Retirement's SupportEmail form; the destination is never in the client.
+const supportForm=$('supportForm'), supportDialog=$('supportDialog'), supportStatus=$('supportStatus');
+let supportSending=false;
+$('openSupport').addEventListener('click',()=>{
+  supportForm.reset();supportStatus.textContent='';$('supportEmail').value=(demoCloud?.account?.email||'');
+  supportDialog.showModal();
+});
+$('cancelSupport').addEventListener('click',()=>{if(!supportSending)supportDialog.close();});
+supportDialog.addEventListener('cancel',e=>{if(supportSending)e.preventDefault();});
+supportForm.addEventListener('submit',async e=>{
+  e.preventDefault();if(supportSending)return;
+  const fields=new FormData(supportForm),files=[...supportForm.elements.attachments.files];
+  if(!validEmail(String(fields.get('email')).trim())){supportStatus.textContent=EMAIL_RULE;return;}
+  if(files.length>5||files.reduce((n,f)=>n+f.size,0)>10*1024*1024){supportStatus.textContent='Choose up to 5 files, 10 MB total.';return;}
+  fields.set('email',String(fields.get('email')).trim());fields.delete('attachments');for(const f of files)fields.append('attachments',f);
+  supportSending=true;$('sendSupport').disabled=true;$('cancelSupport').disabled=true;supportStatus.textContent='Sending…';
+  try{
+    if(demoMode&&!liveDemo){supportStatus.textContent='Sample support message accepted by the emulated API. No email sent.';supportForm.reset();return;}
+    const r=await fetch(deployment.cloudUrl+'/api/v1/support/email',{method:'POST',body:fields});
+    const result=await r.json();if(!r.ok||result.success!==true)throw Error(result.error?.message||'Unable to send your message.');
+    supportForm.reset();supportStatus.textContent='Email sent successfully!';
+  }catch(e){supportStatus.textContent=e.message||'Unable to send your message.';}
+  finally{supportSending=false;$('sendSupport').disabled=false;$('cancelSupport').disabled=false;}
+});
