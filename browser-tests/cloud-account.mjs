@@ -20,6 +20,7 @@ try{
  assert.equal(await page.locator('#relayCloudDetails button').filter({hasText:/Sign In|Create Account|Verify Email/}).count(),0);
  await page.locator('#provisionRelay').click();
  await page.locator('#relayDialog').waitFor({state:'hidden'});
+ await page.locator('#cloudDetails > summary').click();
  assert.match(await page.locator('#cloudStatus').innerText(),/demo-account/);
  await page.reload();
  await page.locator('#demoSamples').click();
