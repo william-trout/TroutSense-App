@@ -92,24 +92,46 @@ function openRelay(id,{sample=false}={}){
  for(const t of tanks){const label=el('label'),input=el('input');input.type='checkbox';input.value=t.id;input.checked=selected.includes(t.id);label.append(input,document.createTextNode(' '+t.name));root.append(label);}
  $('relayDialog').showModal();
 }
+// Submit only edits. The server resolves defaults and existing preferences
+// after it authenticates the account, without public username lookups.
+const relayAlertEdits=new Set();
+function initRelayNotifications(claiming,account){
+ const box=$('relayNotifications'),f=$('relayForm').elements;
+ relayAlertEdits.clear();box.hidden=!claiming;box.disabled=!claiming;
+ f.enablePush.checked=account?.alerts?.enablePush??true;
+ f.enableEmail.checked=account?.alerts?.enableEmail??false;
+ f.notificationEmail.value=claiming?(account?.alerts?.email||account?.email||f.email.value):'';
+ $('relayNotificationHelp').textContent=account?'Changes apply to all relays on this account.':'Existing accounts keep their saved settings unless you change them here.';
+}
+$('relayAccountEmail').addEventListener('input',e=>{
+ if(!relayAlertEdits.has('notificationEmail'))$('relayForm').elements.notificationEmail.value=e.target.value;
+});
+$('relayNotifications').addEventListener('input',e=>relayAlertEdits.add(e.target.name));
+function relayAlertChanges(f){
+ const alerts={};
+ for(const name of ['enablePush','enableEmail'])if(relayAlertEdits.has(name))alerts[name]=f[name].checked;
+ if(relayAlertEdits.has('notificationEmail'))alerts.email=f.notificationEmail.value.trim();
+ return alerts;
+}
 function updateRelayAccountControls({initial=false}={}){
  const id=editingRelay,f=$('relayForm').elements,account=demoCloud?.account;
  const needsCloud=demoMode&&!demoCloud.owned(id),claiming=needsCloud&&!demoCloud.registered(id),needsAccount=needsCloud&&(!account||!claiming);
  $('relayCloudLegend').textContent=demoMode?(liveDemo?'Cloud Provisioning · Live '+cloudEnvironment+' API':'Cloud Provisioning · Emulated API'):'Cloud Provisioning';
  $('relayCloud').hidden=false;$('relayCloudFields').hidden=!needsAccount;$('relayOwnershipFields').hidden=!claiming;
- $('relayCloudDetails').open=!!needsAccount;
- $('relayAccountSummary').textContent=account?account.name:demoMode?'Required · Not Signed In':'Not Connected';$('relayAccountSummary').title=account?.name??'';
- $('relayCloudStatus').textContent=!demoMode?'Cloud provisioning will be available when the live relay service is connected.':needsAccount?(claiming?(liveDemo?'Provision signs in to your existing account or creates a new one and registers the relay.':'Provision creates or signs in to your demo account and registers the relay.'):'Enter the registered owner’s credentials, then tap Provision.'):claiming?'Provision registers the relay to your signed-in account.':'Registered to '+account.name+'.';
- f.code.required=claiming;f.url.required=f.account.required=f.password.required=!!needsAccount;
+ $('relayCloudDetails').hidden=!needsAccount;$('relayCloudDetails').open=!!needsAccount;
+ $('relayCloud').hidden=demoMode&&!claiming&&!needsAccount;
+ $('relayAccountSummary').textContent=account?'Signed In':demoMode?'Required · Not Signed In':'Not Connected';
+ $('relayCloudStatus').textContent=!demoMode?'Cloud provisioning will be available when the live relay service is connected.':needsAccount?(claiming?(liveDemo?'Provision signs in to your existing account or creates a new one and registers the relay.':'Provision creates or signs in to your demo account and registers the relay.'):'Enter the registered owner’s credentials, then tap Provision.'):claiming?'Provision registers the relay to your signed-in account.':'Registered.';
+ f.code.required=claiming;f.account.required=f.password.required=!!needsAccount;
  if(initial)f.code.value=claiming&&!liveDemo?DEMO_CLAIM_CODE:'';
- f.password.value=initial&&needsAccount&&!account&&!liveDemo?SAMPLE_PASSWORD:'';f.account.value=account?.name??(needsCloud?(liveDemo?'':SAMPLE_ACCOUNT):'');f.url.value=liveDemo?deployment.cloudUrl:(account?.url??selectedCloudUrl);
+ f.password.value=initial&&needsAccount&&!account&&!liveDemo?SAMPLE_PASSWORD:'';f.account.value=needsAccount&&!liveDemo&&!account?SAMPLE_ACCOUNT:'';
  const newRegistration=demoMode&&claiming&&!account;
  $('relayAccountEmailLabel').hidden=!newRegistration;$('relayAccountEmail').required=false;
- if(initial)f.email.value=account?.email??(liveDemo?'':SAMPLE_EMAIL);
+ f.email.value=newRegistration&&!liveDemo?SAMPLE_EMAIL:'';
+ initRelayNotifications(claiming,account);
  $('relayEmailStatus').hidden=!newRegistration;
  if(initial)$('relayEmailStatus').textContent='Leave blank for an existing account. New accounts require an email address. Verification is optional.';
  if(demoMode&&!liveDemo)f.password.autocomplete='new-password';
- f.url.readOnly=liveDemo;
  setPasswordVisibility($('relayShowCloudPassword'),false);
  for(const control of $('relayCloudFields').querySelectorAll('input,button'))control.disabled=!demoMode;
  $('saveRelay').hidden=needsCloud;$('provisionRelay').hidden=!needsCloud;
@@ -150,7 +172,7 @@ function relayFieldError(input,message){
  input.setAttribute('aria-invalid','true');input.setAttribute('aria-describedby',error.id);(input.closest('.password-field')??input).insertAdjacentElement('afterend',error);relaySubmitStatus(message,true);input.scrollIntoView({block:'center'});input.focus({preventScroll:true});
 }
 function showRelayError(e){
- const field=e.field??({INVALID_EMAIL:'email',INVALID_CREDENTIALS:'password',INVALID_OWNERSHIP_CODE:'code',INVALID_PASSWORD:'password',INVALID_USERNAME:'account'})[e.code];const input=field?($('relayForm').elements.namedItem(field)||$(field)):null;
+ const field=e.field??({INVALID_EMAIL:'email',INVALID_NOTIFICATION_SETTINGS:'notificationEmail',INVALID_CREDENTIALS:'password',INVALID_OWNERSHIP_CODE:'code',INVALID_PASSWORD:'password',INVALID_USERNAME:'account'})[e.code];const input=field?($('relayForm').elements.namedItem(field)||$(field)):null;
  if(input instanceof HTMLElement&&!input.closest('[hidden]')){
   const message=e.code==='INVALID_OWNERSHIP_CODE'&&!liveDemo?'Invalid Ownership Code':e.code==='OWNERSHIP_CODE_USED'?'Ownership Code Already Used':e.code==='INVALID_LOGIN'?'Invalid Username or Password':e.message;
   relayFieldError(input,message);
@@ -164,7 +186,10 @@ function validateRelayForm(f){
  if(!demoMode)return true;
  if($('relayNetwork').required&&!$('relayNetwork').value)return fail($('relayNetwork'),'Select a Wi-Fi Network');
  if(f.code.required&&!f.code.value.trim())return fail(f.code,'Enter the Ownership Code');
- if(f.url.required&&!f.url.value.trim())return fail(f.url,'Enter the Cloud URL');
+ if(!$('relayNotifications').hidden){
+  const address=f.notificationEmail.value.trim();
+  if(address&&!validEmail(address)||!address&&f.enableEmail.checked&&relayAlertEdits.has('notificationEmail'))return fail(f.notificationEmail,'Enter a valid notification email address.');
+ }
  if(f.account.required&&!validUsername(f.account.value))return fail(f.account,USERNAME_RULE);
 
  if(f.password.required&&(demoCloud.registered(editingRelay)?!validLoginPassword(f.password.value):!validNewPassword(f.password.value)))return fail(f.password,demoCloud.registered(editingRelay)?'Enter your password.':PASSWORD_RULE);
@@ -196,18 +221,28 @@ $('relayForm').onsubmit=async e=>{e.preventDefault();if(relaySetupBusy||cloudAcc
     const claiming=!demoCloud.registered(id);
     if(!demoCloud.owned(id)){
      if(!demoNetworkValid(network))throw Object.assign(Error('Select a Wi-Fi network to provision the relay.'),{field:'relayNetwork'});
-     if(claiming){if(demoCloud.signedIn)await demoCloud.claim(id,f.code.value);else {
-      await demoCloud.provision(f.url.value,f.account.value,f.password.value,id,f.code.value,f.email.value);accountConfigSync=null;}demo.delivered.clear();}
-     else{await demoCloud.authenticate(f.url.value,f.account.value,f.password.value,false,id);accountConfigSync=null;}
+     if(claiming){
+      const alerts=relayAlertChanges(f);
+      if(demoCloud.signedIn)await demoCloud.claim(id,f.code.value,alerts);else {
+       await demoCloud.provision(selectedCloudUrl,f.account.value,f.password.value,id,f.code.value,f.email.value,alerts);
+       accountConfigSync=null;
+      }
+      demo.delivered.clear();cloudFormAccount=null;
+     }
+     else{await demoCloud.authenticate(selectedCloudUrl,f.account.value,f.password.value,false,id);accountConfigSync=null;}
     }
     // Do not create an incomplete new relay on cancel or failed registration.
     saveDemoRelay(id,name,tankIds,network);if(liveDemo)await deliverDemoRelay();if(demoCloud.account){const login=$('cloud').elements;login.account.value=demoCloud.account.name;login.url.value=demoCloud.account.url;}clearRelaySecrets();$('relayDialog').close();
+    if(claiming&&demoCloud.account.alerts.enablePush&&!localNotificationEnabled){
+     const phoneIssue=await enablePhoneNotifications();
+     if(phoneIssue)cloudSaveResult('Cloud push is saved. '+phoneIssue,true);
+    }
     if(liveDemo){$('cloudDetails').open=false;status('Live Demo account and relay registered. Check Cloud API Activity for upload results.');if(claiming){
       const verification=demoCloud.emailVerification;
       const detail=verification==='sent'?' A verification email was sent. You can verify it later; your relay is already working.':verification==='unavailable'?' A verification email could not be sent. You can request another from Cloud Account Settings later.':verification==='simulated'?' Email delivery is simulated for this demo.':'';
       showRegistrationNotice('Provisioning Complete','Your Cloud account is signed in and the relay is registered.'+detail);
     }}
-    else if(claiming){$('cloudDetails').open=false;status(tankIds.length?'Demo relay provisioned. Cloud readings are available. Phone push notifications default to on; email is optional.':'Demo relay registered. Assign tanks to enable cloud readings and alerts.');}
+    else if(claiming){$('cloudDetails').open=false;status(tankIds.length?'Demo relay provisioned. Cloud notification settings saved.':'Demo relay registered. Assign tanks to enable cloud readings and alerts.');}
     else status('Relay settings saved.');
    }else{
     relays=[...relays.filter(x=>x.id!==id),{id,name,tankIds}];save('relays',relays);$('relayDialog').close();renderRelays();renderTanks();
@@ -560,8 +595,8 @@ $('relayCloudDetails').addEventListener('toggle',()=>{if(!$('relayCloudDetails')
 function renderCloud(){
  renderAccountPanels();
  const account=demoCloud?.account,covered=demoCloud?.covered(relays)??false;
- $('cloudSetup').hidden=!demoMode||(!account&&!relays.some(r=>demoCloud.registered(r.id)));$('cloudSignIn').hidden=!!account;$('cloudSignedIn').hidden=!account;
- $('cloudStatus').textContent=!demoMode?'Optional · No cloud account connected.':!account?'Not Signed In · Registered relay cloud alerts continue independently.':account.name+' · '+account.url+(covered?' · Relay registered':' · No registered relay with assigned tanks')+(demoCloud?.online?'':' · Cloud API unavailable');
+ $('cloudSetup').hidden=!demoMode;$('cloudSignIn').hidden=!!account;$('cloudSignedIn').hidden=!account;
+ $('cloudStatus').textContent=!demoMode?'Optional · No cloud account connected.':!account?'Sign in to view or change your saved notification settings. You can also choose them when provisioning a relay.':account.name+' · '+account.url+(covered?' · Relay registered':' · No registered relay with assigned tanks')+(demoCloud?.online?'':' · Cloud API unavailable');
  $('cloudAlerts').hidden=!account;$('pull').hidden=!covered;
  if(cloudFormAccount!==demoCloud?.active){
   cloudSaveResult('');cloudFormAccount=demoCloud?.active;
@@ -575,15 +610,29 @@ function loadAlertFields(a){
  alertDraft=false;
 }
 $('cloudAlerts').addEventListener('input',()=>{alertDraft=true;});
-$('cloudDetails').addEventListener('toggle',async()=>{
- if(!$('cloudDetails').open||!liveDemo||!demoCloud?.signedIn||cloudSaveBusy||alertDraft)return;
+async function refreshCloudSettings(manual=false){
+ const button=$('refreshCloudSettings');
+ if(!demoCloud?.signedIn||cloudSaveBusy||button.disabled)return;
+ if(alertDraft&&(!manual||!confirm('Discard your unsaved changes and load the saved settings?')))return;
  const account=demoCloud.active;
+ button.disabled=true;
+ const form=$('cloudAlerts');
+ let edited=false;
+ const changed=()=>{edited=true;};
+ form.addEventListener('input',changed);
  try{
   const alerts=await demoCloud.refreshAlerts();
-  if(alerts&&account===demoCloud.active&&!alertDraft&&!cloudSaveBusy)loadAlertFields(alerts);
+  if(alerts&&account===demoCloud.active&&!edited&&!cloudSaveBusy){
+   loadAlertFields(alerts);
+   if(manual)cloudSaveResult('Cloud settings refreshed.');
+  }
  }catch{
-  if(account===demoCloud.active&&!alertDraft)cloudSaveResult('Unable to refresh Cloud Notifications. Showing the last saved settings.',true);
- }
+  if(account===demoCloud.active&&!edited)cloudSaveResult('Unable to refresh Cloud Notifications. Your displayed settings are unchanged.',true);
+ }finally{form.removeEventListener('input',changed);button.disabled=false;}
+}
+$('refreshCloudSettings').onclick=()=>refreshCloudSettings(true);
+$('cloudDetails').addEventListener('toggle',()=>{
+ if($('cloudDetails').open&&liveDemo)void refreshCloudSettings();
 });
 $('cloud').onsubmit=async e=>{
  e.preventDefault();const f=e.currentTarget.elements;

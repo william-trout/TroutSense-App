@@ -12,6 +12,14 @@ export const SAMPLE_EMAIL='demo-account@example.invalid';
 const ownershipCodes=new Set([DEMO_CLAIM_CODE,'DEMO-0011','DEMO-0012']);
 export const API_PREFIX='/api/v1';
 const clone=x=>JSON.parse(JSON.stringify(x));
+function provisionAlerts(account,patch){
+ if(patch===undefined)return account.alerts;
+ const invalid=()=>reject(400,'INVALID_NOTIFICATION_SETTINGS','Check the notification email address.','notificationEmail');
+ if(!patch||typeof patch!=='object'||Array.isArray(patch))invalid();
+ const {enablePush=account.alerts.enablePush,enableEmail=account.alerts.enableEmail,email=account.alerts.email||account.email||''}=patch;
+ if(typeof enablePush!=='boolean'||typeof enableEmail!=='boolean'||typeof email!=='string'||((email.trim()||enableEmail)&&!validEmail(email.trim())))invalid();
+ return {enablePush,enableEmail,email:email.trim()};
+}
 const blankAlerts=()=>({enableEmail:false,email:'',enablePush:true});
 const token=()=>crypto.randomUUID()+crypto.randomUUID();
 const reject=(status,code,message,field)=>{throw Object.assign(Error(message),{status,code,field});};
@@ -88,7 +96,9 @@ export class MockCloudApi {
   if(!create&&(!old||old.digest!==digest))reject(401,'INVALID_LOGIN','Invalid demo account or password.','password');
   if(provision)this.#checkClaim(url,body.relayId,body.ownershipCode);
   const a=old??{id:crypto.randomUUID(),url,name,email:body.email.toLowerCase(),digest,configuration:null,configurationRevision:0,alerts:blankAlerts(),readings:new Map(),states:new Map(),rules:new Map(),events:[]};
+  const alerts=provision?provisionAlerts(a,body.alerts):a.alerts;
   const claim=provision?this.#claim(a,body.relayId,body.ownershipCode):null;
+  if(claim&&!claim.alreadyOwned)a.alerts=alerts;
   if(!old)this.#accounts.set(key,a);
   return [create&&!sampleLogin?201:200,{...this.#session(a),...(claim?{claim}:{})}];
  }
@@ -127,7 +137,11 @@ export class MockCloudApi {
   const a=this.#account(url,bearer);
   if(method==='GET'&&p==='/sessions/current')return [200,{account:this.#public(a)}];
   if(method==='DELETE'&&p==='/sessions/current'){this.#sessions.delete(bearer);return [200,{ok:true}];}
-  if(method==='POST'&&p==='/relay-claims'){const claim=this.#claim(a,b?.relayId,b?.ownershipCode);return [200,{claim,account:this.#public(a)}];}
+  if(method==='POST'&&p==='/relay-claims'){
+   const alerts=provisionAlerts(a,b?.alerts),claim=this.#claim(a,b?.relayId,b?.ownershipCode);
+   if(!claim.alreadyOwned)a.alerts=alerts;
+   return [200,{claim,account:this.#public(a)}];
+  }
   if(method==='GET'&&p==='/configuration')return [200,{tanks:a.configuration,revision:a.configurationRevision}];
   if(method==='PUT'&&p==='/configuration'){
    const tanks=b?.tanks;

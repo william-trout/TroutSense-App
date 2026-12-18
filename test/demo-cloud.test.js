@@ -261,3 +261,19 @@ test('adding a sensor updates only selected relays and routes its readings witho
  upload(c,1);assert.ok(c.pull()[t.id]);
  c.syncConfiguration(relay,[]);assert.equal(c.pull()[t.id],undefined);
 });
+
+test('relay registration takes notification choices and uses the authenticated account email by default',async()=>{
+ const api=new MockCloudApi(),client=new DemoCloud(api);
+ const provision=alerts=>client.provision(DEFAULT_CLOUD_URL,'customer','password1',r.id,DEMO_CLAIM_CODE,'customer@example.invalid',alerts);
+ await assert.rejects(provision({enableEmail:true,email:'bad'}),{code:'INVALID_NOTIFICATION_SETTINGS'});
+ assert.equal(client.signedIn,false);
+ await provision({});
+ assert.deepEqual(client.account.alerts,{enablePush:true,enableEmail:false,email:'customer@example.invalid'});
+ const custom={enablePush:false,enableEmail:true,email:'other@example.invalid'};
+ client.claim('020000000011','DEMO-0011',custom);
+ assert.deepEqual(client.account.alerts,custom);
+ const second=new DemoCloud(api);
+ await second.provision(DEFAULT_CLOUD_URL,'customer','password1','020000000012','DEMO-0012','ignored@example.invalid',{});
+ assert.deepEqual(second.account.alerts,custom);
+ assert.equal(second.account.email,'customer@example.invalid');
+});

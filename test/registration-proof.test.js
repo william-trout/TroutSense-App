@@ -9,5 +9,5 @@ test('relay setup has just one Provision action; account verification is not a p
  assert.match(html,/<dialog id="registrationNotice" role="alertdialog"/);
  assert.match(app,/showRegistrationNotice\('Provisioning Complete'/);
  assert.doesNotMatch(app,/verifyRelayRegistration|registrationStore|tap Provision again|emailVerificationNotice/);
- assert.match(app,/await demoCloud\.provision\(f\.url\.value,f\.account\.value,f\.password\.value,id,f\.code\.value,f\.email\.value\)/);
+ assert.match(app,/await demoCloud\.provision\(selectedCloudUrl,f\.account\.value,f\.password\.value,id,f\.code\.value,f\.email\.value,alerts\)/);
 });

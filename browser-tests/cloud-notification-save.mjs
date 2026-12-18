@@ -26,24 +26,25 @@ try{
  const closed=()=>page.waitForFunction(()=>!document.getElementById('cloudDetails').open);
  const requests=()=>page.evaluate(()=>window.permissionRequests);
  const phonePref=()=>page.evaluate(()=>localStorage.getItem('mytanks.demo.phoneNotifications'));
+ await page.waitForFunction(()=>window.permissionRequests===1);
  await open();
  assert.equal(await push.isChecked(),true);
  assert.equal(await email.isChecked(),false);
- assert.equal(await requests(),0);
- await save();await closed();
  assert.equal(await requests(),1);
+ await save();await closed();
+ assert.equal(await requests(),2);
  assert.equal(await phonePref(),'true');
  assert.match(await result.innerText(),/Alert settings saved.*Cloud Push: On · Email: Off.*Phone notifications enabled/);
  // Email-only save requires no phone permission prompt and turns off app-level phone delivery.
  await open();assert.equal(await push.isChecked(),true);
  await push.uncheck();await email.check();await address.fill('demo@example.invalid');
- await save();await closed();assert.equal(await requests(),1);assert.equal(await phonePref(),'false');
+ await save();await closed();assert.equal(await requests(),2);assert.equal(await phonePref(),'false');
  assert.match(await result.innerText(),/Alert settings saved.*Cloud Push: Off · Email: On/);
  await open();assert.equal(await push.isChecked(),false);assert.equal(await email.isChecked(),true);assert.equal(await address.inputValue(),'demo@example.invalid');
  // A denied permission must not falsely claim device readiness or disable account push.
  await page.evaluate(()=>{window.denyPermission=true;});
  await push.check();await save();await closed();
- assert.equal(await requests(),2);assert.equal(await phonePref(),'false');
+ assert.equal(await requests(),3);assert.equal(await phonePref(),'false');
  assert.match(await result.innerText(),/Alert settings saved.*Cloud Push: On · Email: On.*Notifications not allowed/);
  await open();assert.equal(await push.isChecked(),true);
  // An unavailable cloud API must not collapse or claim successful persistence.
@@ -53,7 +54,7 @@ try{
  await page.waitForFunction(()=>!document.getElementById('saveCloudAlerts').disabled);
  assert.notEqual(await panel.getAttribute('open'),null);
  assert.match(await result.innerText(),/Alert settings not saved.*unavailable/);
- assert.equal(await requests(),2);
+ assert.equal(await requests(),3);
  await page.locator('#demoCloudOutage').uncheck();
  await save();await closed();assert.match(await result.innerText(),/Alert settings saved.*Cloud Push: Off · Email: On/);
  // Both controls operate on the same saved push setting; email is independent.
@@ -78,14 +79,14 @@ try{
  await page.evaluate(()=>{window.denyPermission=false;});
  await openAlerts();assert.equal(await toggle.innerText(),'Enable Phone Notifications');
  await toggle.click();await waitToggle();assert.equal(await toggle.innerText(),'Disable Phone Notifications');
- assert.equal(await requests(),3);assert.equal(await phonePref(),'true');
+ assert.equal(await requests(),4);assert.equal(await phonePref(),'true');
  assert.match(await alerts.locator('.dialog-status').innerText(),/Cloud push notifications enabled/);
  await closeAlerts();
  await verifySaved(true);await open();
  // Sign out and restore the session to prove API persistence, not just a checked box.
  await signBackIn();await verifySaved(true);await open();
  await openAlerts();await toggle.click();await waitToggle();
- assert.equal(await phonePref(),'false');assert.equal(await requests(),3);
+ assert.equal(await phonePref(),'false');assert.equal(await requests(),4);
  assert.match(await alerts.locator('.dialog-status').innerText(),/Cloud push notifications disabled/);
  await closeAlerts();await verifySaved(false);await open();
  await signBackIn();await verifySaved(false);await open();
