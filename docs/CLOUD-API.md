@@ -186,3 +186,7 @@ no real firmware payload or cryptographic verification. Device credentials canno
 queue their own remote update, and other accounts cannot manage an owned relay.
 
 Local firmware management is modeled separately (see RELAY-MANAGEMENT.md).
+
+### Account credential validation
+
+MyTanks and the cloud enforce 3–80 ASCII username characters (letters, digits, dot, underscore, @ or hyphen), with case-insensitive identity and no whitespace. Newly created accounts require at least eight Unicode password characters, up to 256 UTF-8 bytes. Passwords are case-sensitive and are never trimmed; longer unique passwords are recommended. These rules apply to new-account registration and relay provisioning. The real server remains authoritative.

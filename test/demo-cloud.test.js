@@ -178,3 +178,20 @@ test('switching accounts preserves the current session on failure and protects r
  await c.authenticate(DEFAULT_CLOUD_URL,'first','fake-password',false,r.id);
  assert.equal(c.active,first);assert.equal(c.owned(r.id),true);
 });
+
+test('account and provisioning validation agree with staging cloud credential policy',async()=>{
+ const c=new DemoCloud();
+ await assert.rejects(c.authenticate(DEFAULT_CLOUD_URL,'Bill Trout','12345678',true),/Username must/);
+ await assert.rejects(c.authenticate(DEFAULT_CLOUD_URL,'ab','12345678',true),/Username must/);
+ await assert.rejects(c.authenticate(DEFAULT_CLOUD_URL,'Bill.Trout','1234567',true),/at least 8/);
+ await assert.rejects(c.authenticate(DEFAULT_CLOUD_URL,'Bill.Trout','x'.repeat(257),true),/256 UTF-8 bytes/);
+ await c.authenticate(DEFAULT_CLOUD_URL,'Bill.Trout','12345678',true);
+ c.signOut();
+ await c.authenticate(DEFAULT_CLOUD_URL,'bill.trout','12345678',false);
+ assert.equal(c.account.name,'Bill.Trout');
+ c.signOut();
+ await assert.rejects(c.provision(DEFAULT_CLOUD_URL,'New User','12345678',r.id,DEMO_CLAIM_CODE),/Username must/);
+ await assert.rejects(c.provision(DEFAULT_CLOUD_URL,'NewUser','1234567',r.id,DEMO_CLAIM_CODE),/at least 8/);
+ await c.provision(DEFAULT_CLOUD_URL,'NewUser','12345678',r.id,DEMO_CLAIM_CODE);
+ assert.equal(c.account.name,'NewUser');
+});

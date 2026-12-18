@@ -1,3 +1,4 @@
+import {validUsername,validNewPassword,validLoginPassword,USERNAME_RULE,PASSWORD_RULE} from './account-policy.js';
 import {scanStatus} from './scan-status.js';
 import {sensorMac,knownMac,sameSensor,matchingTanks,reconcile,pendingKey,pendingRecord} from './sensor-identity.js';
 import {relayName,assignTanks} from './relay.js';
@@ -143,8 +144,8 @@ function validateRelayForm(f){
  if($('relayWifiPassword').required&&!$('relayWifiPassword').value)return fail($('relayWifiPassword'),'Enter the Wi-Fi Password');
  if(f.code.required&&!f.code.value.trim())return fail(f.code,'Enter the Ownership Code');
  if(f.url.required&&!f.url.value.trim())return fail(f.url,'Enter the Cloud URL');
- if(f.account.required&&(!f.account.value.trim()||!f.account.validity.valid))return fail(f.account,'Enter a Username');
- if(f.password.required&&(f.password.value.length<8||f.password.value.length>128))return fail(f.password,'Password must be at least 8 characters');
+ if(f.account.required&&!validUsername(f.account.value))return fail(f.account,USERNAME_RULE);
+ if(f.password.required&&!validNewPassword(f.password.value))return fail(f.password,PASSWORD_RULE);
  return true;
 }
 function clearRelaySecrets(){resetRelayPasswordVisibility();relaySubmitStatus();const f=$('relayForm').elements;f.password.value='';f.code.value='';$('relayWifiPassword').value='';}
@@ -431,6 +432,8 @@ function clearCloudCredentials(){
 async function authenticateCloud(fields,create){
  if(!demoMode||cloudAccountBusy||relaySetupBusy||cloudSaveBusy)return false;
  const {url,account,password}=fields;
+ if(!validUsername(account))throw Error(USERNAME_RULE);
+ if(create?!validNewPassword(password):!validLoginPassword(password))throw Error(create?PASSWORD_RULE:'Enter your Password');
  const old=demoCloud.active;
  cloudAccountBusy=true;renderAccountPanels();
  const relayButtons=[...$('relayCloudFields').querySelectorAll('button'),$('saveRelay'),$('provisionRelay')];

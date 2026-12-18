@@ -1,3 +1,4 @@
+import {validUsername,validNewPassword,validLoginPassword,USERNAME_RULE,PASSWORD_RULE} from './account-policy.js';
 import {evaluate,alertText,resetAlertState,sameBurst,validTank} from './model.js';
 import {tankColorKey} from './tank-colors.js';
 import {DEMO_SENSORS} from './demo-hardware.js';
@@ -64,15 +65,16 @@ export class MockCloudApi {
   return {relayId:id,deviceToken};
  }
  async #authenticate(url,body,create,provision=false){
-  const name=String(body.username??'').trim(),password=body.password;
-  if(!name||name.length>80)reject(400,'INVALID_ACCOUNT','Enter an account name.','account');
-  if(typeof password!=='string'||password.length<8||password.length>128)reject(400,'INVALID_ACCOUNT','Enter a demo password of at least 8 characters.','password');
+  const name=body.username,password=body.password;
+  if(!validUsername(name))reject(400,'INVALID_ACCOUNT',USERNAME_RULE,'account');
   const key=JSON.stringify([url,name.toLowerCase()]);
-  // Fast digest and short-lived memory are MOCK only, not a production password KDF.
-  const digest=await passwordDigest(password);
   const old=this.#accounts.get(key);
   // Provisioning chooses create or authenticate inside the same atomic claim.
   if(provision)create=!old;
+  if(create&&!validNewPassword(password))reject(400,'INVALID_ACCOUNT',PASSWORD_RULE,'password');
+  if(!create&&!validLoginPassword(password))reject(401,'INVALID_LOGIN','Invalid demo account or password.','password');
+  // Fast digest and short-lived memory are MOCK only, not a production password KDF.
+  const digest=await passwordDigest(password);
   if(create&&old)reject(409,'ACCOUNT_EXISTS','Demo account already exists. Sign in instead.');
   if(!create&&(!old||old.digest!==digest))reject(401,'INVALID_LOGIN','Invalid demo account or password.','password');
   if(provision)this.#checkClaim(url,body.relayId,body.ownershipCode);
