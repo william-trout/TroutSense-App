@@ -61,3 +61,13 @@ test('the API transport independently guards the configured deployment and never
  assert.equal((await explicit.request({url:production.cloudUrl,method:'POST',path,body})).status,200);
  assert.equal(requests[0].url,production.cloudUrl+path);
 });
+
+test('mode choice survives missing mobile URL parameter, but explicit URL and deployment policy take precedence',()=>{
+ assert.deepEqual(resolveDemoMode(staging,'?demo=1','live'),{demo:true,live:true});
+ assert.deepEqual(resolveDemoMode(staging,'?demo=1','mock'),{demo:true,live:false});
+ assert.deepEqual(resolveDemoMode(staging,'?demo=1&demoApi=mock','live'),{demo:true,live:false});
+ assert.deepEqual(resolveDemoMode(staging,'?demo=1&demoApi=live','mock'),{demo:true,live:true});
+ assert.deepEqual(resolveDemoMode(staging,'?demo=1&demoApi=invalid','live'),{demo:true,live:false});
+ assert.deepEqual(resolveDemoMode(staging,'','live'),{demo:false,live:false});
+ assert.deepEqual(resolveDemoMode(production,'?demo=1','live'),{demo:true,live:false});
+});

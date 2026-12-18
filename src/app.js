@@ -20,7 +20,14 @@ import {DEFAULT_ALERT,validTank,level,fresh,sameBurst,evaluate,alertText,resetAl
 // Navigation deliberately creates a fresh app instance for each mode. No shared
 // local storage, cloud credentials, pending firmware records or live device handles.
 const deployment=resolveDeployment(__TANK_DEPLOYMENT__);
-const {demo:demoMode,live:liveDemo}=resolveDemoMode(deployment,location.search);
+// Remember only the explicitly selected API mode for this demo tab. Some
+// mobile browser reloads/launches omit the optional query parameter. An
+// explicit URL selection always overrides the remembered preference.
+const DEMO_API_MODE_KEY='tankMonitor.demoApiMode';
+function rememberedDemoApiMode(){try{return sessionStorage.getItem(DEMO_API_MODE_KEY);}catch{return null;}}
+function rememberDemoApiMode(mode){try{if(mode===null)sessionStorage.removeItem(DEMO_API_MODE_KEY);else sessionStorage.setItem(DEMO_API_MODE_KEY,mode);}catch{}}
+const {demo:demoMode,live:liveDemo}=resolveDemoMode(deployment,location.search,rememberedDemoApiMode());
+rememberDemoApiMode(demoMode?(liveDemo?'live':'mock'):null);
 const selectedCloudUrl=demoMode&&!liveDemo?DEFAULT_CLOUD_URL:deployment.cloudUrl;
 for(const links of document.querySelectorAll('[data-recovery-links]')){links.hidden=demoMode&&!liveDemo;if(!links.hidden){links.querySelector('[data-forgot-username]').href=deployment.cloudUrl+'/forgot-username';links.querySelector('[data-forgot-password]').href=deployment.cloudUrl+'/forgot-password';links.querySelector('[data-account-settings]').href=deployment.cloudUrl+'/account';}}
 const cloudEnvironment=deployment.environment==='staging'?'Staging':'Production';
@@ -86,6 +93,7 @@ function openRelay(id,{sample=false}={}){
 function updateRelayAccountControls({initial=false}={}){
  const id=editingRelay,f=$('relayForm').elements,account=demoCloud?.account;
  const needsCloud=demoMode&&!demoCloud.owned(id),claiming=needsCloud&&!demoCloud.registered(id),needsAccount=needsCloud&&(!account||!claiming);
+ $('relayCloudLegend').textContent=demoMode?(liveDemo?'Cloud Provisioning · Live '+cloudEnvironment+' API':'Cloud Provisioning · Emulated API'):'Cloud Provisioning';
  $('relayCloud').hidden=false;$('relayCloudFields').hidden=false;$('relayOwnershipFields').hidden=!claiming;
  $('relayCloudDetails').open=!!needsAccount;
  $('relayAccountSummary').textContent=account?account.name:demoMode?'Required · Not Signed In':'Not Connected';$('relayAccountSummary').title=account?.name??'';
@@ -93,7 +101,7 @@ function updateRelayAccountControls({initial=false}={}){
  $('relayCloudStatus').textContent=!demoMode?'A cloud account will be required for provisioning when the live cloud service is connected. Saving now only saves local assignments.':needsAccount?(claiming?'Use the prefilled demo credentials, or enter fictitious credentials of your choice. Tap Provision to sign in or create an account and register the relay.':'Sign in as the registered owner before saving this relay.'):claiming?'Using your signed-in account. Enter the relay ownership code and provision, or sign in below to switch accounts.':'Registered to '+account.name+' · '+account.url+'. Sign in below to switch accounts.';
  f.code.required=claiming;f.url.required=f.account.required=f.password.required=!!needsAccount;
  if(initial)f.code.value=claiming&&!liveDemo?DEMO_CLAIM_CODE:'';
- f.password.value=initial&&needsAccount&&!account&&!liveDemo?SAMPLE_PASSWORD:'';f.account.value=account?.name??(needsCloud?(liveDemo?'':SAMPLE_ACCOUNT):'');f.url.value=account?.url??selectedCloudUrl;
+ f.password.value=initial&&needsAccount&&!account&&!liveDemo?SAMPLE_PASSWORD:'';f.account.value=account?.name??(needsCloud?(liveDemo?'':SAMPLE_ACCOUNT):'');f.url.value=liveDemo?deployment.cloudUrl:(account?.url??selectedCloudUrl);
  const newRegistration=demoMode&&claiming&&!account;
  $('relayAccountEmailLabel').hidden=!newRegistration;$('relayAccountEmail').required=newRegistration;
  if(initial){f.email.value=account?.email??(liveDemo?'':SAMPLE_EMAIL);registrationProof=null;}
@@ -101,7 +109,8 @@ function updateRelayAccountControls({initial=false}={}){
  $('relayEmailStatus').hidden=!newRegistration;
  if(initial)$('relayEmailStatus').textContent=liveDemo?'Enter an email address. Use an address ending in .invalid for simulation, or verify a real email address.':'';
  if(demoMode&&!liveDemo)f.password.autocomplete='new-password';
- if(liveDemo){f.url.readOnly=true;$('relayAccountCreate').hidden=true;if(claiming)$('relayCloudStatus').textContent='Get a one-time ownership code from Cloud Admin. Create an account with a username, password and email address.';}
+ f.url.readOnly=liveDemo;
+ if(liveDemo){$('relayAccountCreate').hidden=true;if(claiming)$('relayCloudStatus').textContent='Get a one-time ownership code from Cloud Admin. Create an account with a username, password and email address.';}
  setPasswordVisibility($('relayShowCloudPassword'),false);
  for(const control of $('relayCloudFields').querySelectorAll('input,button'))control.disabled=!demoMode;
  $('relayAccountError').textContent='';
@@ -435,7 +444,7 @@ renderPhoneNotification();
 const optionalAccountPanels=[...document.querySelectorAll('#cloudAccountSettings,#tankCloudAccount')];
 function resetAccountFields(panel,account){
  panel.querySelector('[data-account-name]').value=account?.name??'';
- panel.querySelector('[data-account-url]').value=account?.url??selectedCloudUrl;
+ panel.querySelector('[data-account-url]').value=liveDemo?deployment.cloudUrl:(account?.url??selectedCloudUrl);
  panel.querySelector('[data-account-password]').value='';
  panel.querySelector('[data-account-email]').value=account?.email??'';
  panel.querySelector('[data-account-error]').textContent='';
@@ -883,12 +892,20 @@ function resumeDemo(){
  }finally{demoCatchingUp=false;}
  renderDevices();drawDemo();
 }
-function navigateMode(sim){const url=new URL(location.href);if(sim)url.searchParams.set('demo','1');else {url.searchParams.delete('demo');url.searchParams.delete('demoApi');}location.assign(url.href);}
-$('demoApiMode').value=liveDemo?'live':'mock';
-$('demoApiHelp').textContent=liveDemo?'Real '+deployment.environment+' API · '+deployment.cloudUrl+' · Virtual hardware and Wi-Fi remain simulated. No real email or background push.':'Emulated API · Virtual hardware and Wi-Fi. No cloud network requests or database writes.';
+function navigateMode(sim){const url=new URL(location.href);rememberDemoApiMode(null);if(sim){url.searchParams.set('demo','1');url.searchParams.set('demoApi','mock');}else {url.searchParams.delete('demo');url.searchParams.delete('demoApi');}location.assign(url.href);}
+$('demoApiMode').checked=liveDemo;
+$('demoApiHelp').textContent=liveDemo?'Real '+deployment.environment+' API · '+deployment.cloudUrl+' · Virtual hardware and Wi-Fi remain simulated. No real email or background push.':'Emulated API · https://emulated-api.invalid · Virtual hardware and Wi-Fi. No cloud network requests or database writes.';
 if(liveDemo){$('cloudAlerts').elements.email.placeholder='test@example.invalid';$('demoBannerText').textContent=deployment.environment==='staging'?'Virtual hardware, real staging database. Use fictional credentials. Staging data survives reload; no production data or hardware is affected.':'Virtual hardware, REAL PRODUCTION database. This deployment explicitly permits Live Demo API; test data will be stored in production.';}
-if(!deployment.allowLiveDemoApi)$('demoApiMode').querySelector('option[value=live]').remove();
-$('demoApiMode').onchange=()=>{if($('demoApiMode').value==='live'&&!deployment.allowLiveDemoApi){$('demoApiMode').value='mock';return;}if((tanks.length||relays.length||demoCloud?.signedIn)&&!confirm('Switch API mode and restart the virtual demo? Saved cloud data will remain.')){$('demoApiMode').value=liveDemo?'live':'mock';return;}const url=new URL(location.href);if($('demoApiMode').value==='live')url.searchParams.set('demoApi','live');else url.searchParams.delete('demoApi');location.assign(url.href);};
+$('demoApiModeLabel').hidden=!deployment.allowLiveDemoApi;
+$('demoApiMode').onchange=()=>{
+ const useLive=$('demoApiMode').checked&&deployment.allowLiveDemoApi;
+ if(useLive===liveDemo){$('demoApiMode').checked=liveDemo;return;}
+ if((tanks.length||relays.length||demoCloud?.signedIn)&&!confirm('Switch to '+(useLive?'the live '+cloudEnvironment+' API':'the emulated API')+' and restart the virtual demo? Saved cloud data will remain.')){$('demoApiMode').checked=liveDemo;return;}
+ const mode=useLive?'live':'mock',url=new URL(location.href);
+ // Remember before navigation, and make the requested mode explicit in the URL.
+ // Replace rather than add a history entry for the obsolete API session.
+ rememberDemoApiMode(mode);url.searchParams.set('demo','1');url.searchParams.set('demoApi',mode);location.replace(url.href);
+};
 $('demoToggle').onclick=$('demoExit').onclick=()=>run(async()=>{pauseDemo();await ble.stop();navigateMode(!demoMode);});
 $('demoPause').onclick=()=>run(async()=>{if(!demoMode)return;if(demoBrowserInterrupted||!ble.isScanning()){demo.phonePaused=false;await startMonitoring({manual:true});}else demo.phonePaused=!demo.phonePaused;drawDemo();});
 $('demoStep').onclick=()=>{if(!demoMode)return;pauseDemo();stepDemo(true);};

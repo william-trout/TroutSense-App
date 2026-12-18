@@ -29,9 +29,16 @@ try{
  await page.reload();
  await page.getByText('Demo',{exact:true}).and(page.locator('summary')).click();
  await page.locator('#demoToggle').click();await page.waitForURL(u=>u.searchParams.get('demo')==='1');
- assert.equal(await page.locator('#demoApiMode').inputValue(),'mock');
- await page.locator('#demoApiMode').selectOption('live');await page.waitForURL(u=>u.searchParams.get('demoApi')==='live');
- assert.equal(await page.locator('#demoApiMode').inputValue(),'live');
+ assert.equal(await page.locator('#demoApiMode').isChecked(),false);
+ await page.locator('#demoApiMode').check();await page.waitForURL(u=>u.searchParams.get('demoApi')==='live');
+ assert.equal(await page.locator('#demoApiMode').isChecked(),true);
+ // Simulate a mobile launch carrying the demo parameter but omitting demoApi.
+ await page.goto(base+'?demo=1');
+ assert.equal(await page.locator('#demoApiMode').isChecked(),true);
+ await page.locator('#relayDevices').getByRole('button',{name:'Add Relay'}).click();
+ assert.equal(await page.locator('#relayForm input[name=url]').inputValue(),deployment.cloudUrl);
+ assert.match(await page.locator('#relayCloudLegend').innerText(),/Live Staging API/);
+ await page.locator('#cancelRelay').click();
  await page.locator('#demoSamples').click();await page.locator('#demoSampleRelay').click();
  await page.locator('#relayDialog').waitFor();
  assert.equal(await page.locator('#relayForm input[name=url]').inputValue(),deployment.cloudUrl);
@@ -42,8 +49,10 @@ try{
  await page.locator('#cancelRelay').click();await page.locator('#relayDialog').waitFor({state:'hidden'});
  // Changing a configured virtual demo restarts it only after confirmation.
  page.once('dialog',dialog=>dialog.accept());
- await page.locator('#demoApiMode').selectOption('mock');await page.waitForURL(u=>!u.searchParams.has('demoApi'));
- assert.equal(await page.locator('#demoApiMode').inputValue(),'mock');
+ await page.locator('#demoApiMode').uncheck();await page.waitForURL(u=>u.searchParams.get('demoApi')==='mock');
+ assert.equal(await page.locator('#demoApiMode').isChecked(),false);
+ await page.goto(base+'?demo=1');
+ assert.equal(await page.locator('#demoApiMode').isChecked(),false);
  assert.equal(await page.locator('#tanks article').count(),0);
  assert.deepEqual(externalRequests,[]);
  await page.locator('#myTanksPanel > summary').click();await page.locator('#demoPause').click();

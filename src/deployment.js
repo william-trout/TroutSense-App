@@ -9,8 +9,9 @@ export function resolveDeployment(value) {
  return Object.freeze({environment:value.environment,cloudUrl:url.origin,defaultDemoApi:value.defaultDemoApi,allowLiveDemoApi:value.allowLiveDemoApi});
 }
 // A crafted query string never overrides the deployment's live-demo permission.
-export function resolveDemoMode(config,search){
+export function resolveDemoMode(config,search,rememberedMode=null){
  const query=new URLSearchParams(search);
  const demo=query.get('demo')==='1';
- return {demo,live:demo&&config.allowLiveDemoApi&&query.get('demoApi')==='live'};
+ const apiMode=query.has('demoApi')?query.get('demoApi'):rememberedMode;
+ return {demo,live:demo&&config.allowLiveDemoApi&&apiMode==='live'};
 }
