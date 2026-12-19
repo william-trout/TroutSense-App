@@ -17,6 +17,9 @@ public class TankMonitorPlugin extends Plugin {
     private static final String PREF="tank_background_monitor", CONFIG="config";
     private static final String STATUS="tank_monitor_status", ALERTS="tank_monitor_alerts";
     private static final int FOREGROUND_ID=12601;
+    private static final String SCAN_ACTION="com.xm126.tankmonitor.BACKGROUND_SCAN";
+    private static final String SCAN_TOKEN="scanToken";
+    private static volatile MonitorService activeMonitor;
     private static final Map<String,TankAlertState> states=new HashMap<>();
     private static final ParcelUuid BTHOME=ParcelUuid.fromString("0000fcd2-0000-1000-8000-00805f9b34fb");
     private static android.content.SharedPreferences prefs(Context c){return c.getSharedPreferences(PREF,Context.MODE_PRIVATE);}
@@ -101,8 +104,20 @@ public class TankMonitorPlugin extends Plugin {
             try{if(new JSONArray(prefs(context).getString(CONFIG,"[]")).length()>0)start(context);}catch(Exception ignored){}
         }
     }
+    public static class ScanReceiver extends BroadcastReceiver {
+        @Override public void onReceive(Context context,Intent intent){
+            if(!SCAN_ACTION.equals(intent.getAction()))return;
+            MonitorService service=activeMonitor;
+            if(service!=null)service.onScanIntent(intent);
+            else try{if(new JSONArray(prefs(context).getString(CONFIG,"[]")).length()>0)start(context);}catch(Exception ignored){}
+        }
+    }
     public static class MonitorService extends Service {
         private BluetoothLeScanner scanner;
+        private PendingIntent scanIntent;
+        private long scanToken;
+        private int scanAttempts;
+        private String scanStatus="Starting";
         private final Handler handler=new Handler(Looper.getMainLooper());
         private JSONArray config=new JSONArray();
         private NotificationManager notifications;
@@ -114,22 +129,28 @@ public class TankMonitorPlugin extends Plugin {
         private final Map<String,String> lastFingerprints=new HashMap<>();
         private final Map<String,Long> lastMatchedAt=new HashMap<>();
         private final Map<String,String> knownAddresses=new HashMap<>();
-        private final ScanCallback callback=new ScanCallback(){
-            @Override public void onScanResult(int type,ScanResult result){handler.post(()->receive(result));}
-            @Override public void onBatchScanResults(List<ScanResult> results){for(ScanResult r:results)handler.post(()->receive(r));}
-            @Override public void onScanFailed(int error){handler.post(()->{stopScan();status("Bluetooth scan error "+error+"; retrying");});}
-        };
+        private void onScanIntent(Intent intent){
+            if(!scanning||intent.getLongExtra(SCAN_TOKEN,0)!=scanToken)return;
+            int error=intent.getIntExtra(BluetoothLeScanner.EXTRA_ERROR_CODE,0);
+            if(error!=0){stopScan();scanStatus="Scan error "+error+"; retrying";refreshStatus(true);return;}
+            ArrayList<ScanResult> results;
+            if(Build.VERSION.SDK_INT>=33)results=intent.getParcelableArrayListExtra(BluetoothLeScanner.EXTRA_LIST_SCAN_RESULT,ScanResult.class);
+            else results=intent.getParcelableArrayListExtra(BluetoothLeScanner.EXTRA_LIST_SCAN_RESULT);
+            if(results!=null)for(ScanResult result:results)receive(result);
+        }
         private final Runnable retry=new Runnable(){public void run(){
             long now=SystemClock.elapsedRealtime();
             // Sensors can sleep for an hour. Silence alone is not a fault; a
-            // bounded rescan after five quiet minutes recovers silent scan failures.
-            if(scanning&&now-Math.max(scanStartedElapsed,lastCallbackElapsed)>=300000){stopScan();}
+            // bounded rescan recovers silent scan failures; retry more quickly
+            // during initial startup, then back off for sleeping sensors.
+            long quietLimit=callbacks==0&&scanAttempts<4?60000:300000;
+            if(scanning&&now-Math.max(scanStartedElapsed,lastCallbackElapsed)>=quietLimit){stopScan();}
             if(!scanning)startScan();else refreshStatus(true);
             handler.postDelayed(this,30000);
         }};
         @Override public IBinder onBind(Intent i){return null;}
         @Override public void onCreate(){
-            super.onCreate();notifications=getSystemService(NotificationManager.class);
+            super.onCreate();activeMonitor=this;notifications=getSystemService(NotificationManager.class);
             notifications.createNotificationChannel(new NotificationChannel(STATUS,"Tank monitoring",NotificationManager.IMPORTANCE_LOW));
             manager(this);
         }
@@ -152,6 +173,7 @@ public class TankMonitorPlugin extends Plugin {
             if(lastReadingAt==0)body="Waiting for first Bluetooth reading";
             else body="Last Bluetooth reading: "+android.text.format.DateFormat.getTimeFormat(this).format(new Date(lastReadingAt))+"\nTank: "+lastReadingTank;
             body+="\nBluetooth packets: "+callbacks+" · Sensor packets: "+payloads+" · Readings: "+matchedReadings;
+            body+="\nScan: "+scanStatus+" · Attempts: "+scanAttempts;
             status(body);
         }
         private Set<String> configuredAddresses(){
@@ -178,12 +200,13 @@ public class TankMonitorPlugin extends Plugin {
             return START_STICKY;
         }
         private void startScan(){
+            scanAttempts++;
             try{
-                if(!permitted(this))throw new IllegalStateException();
+                if(!permitted(this))throw new IllegalStateException("Bluetooth permission missing");
                 BluetoothManager mgr=getSystemService(BluetoothManager.class);
                 BluetoothAdapter adapter=mgr.getAdapter();
-                if(adapter==null||!adapter.isEnabled())throw new IllegalStateException();
-                scanner=adapter.getBluetoothLeScanner();if(scanner==null)throw new IllegalStateException();
+                if(adapter==null||!adapter.isEnabled())throw new IllegalStateException("Bluetooth not ready");
+                scanner=adapter.getBluetoothLeScanner();if(scanner==null)throw new IllegalStateException("Bluetooth scanner unavailable");
                 // Keep real filters so Android can continue scanning with the display off.
                 // Address filters also catch short-name telemetry and separate full-name
                 // advertisements without depending on service-data filter offloading.
@@ -192,13 +215,37 @@ public class TankMonitorPlugin extends Plugin {
                 for(String address:activeAddresses)filters.add(new ScanFilter.Builder().setDeviceAddress(address).build());
                 filters.add(new ScanFilter.Builder().setServiceData(BTHOME,new byte[]{0x40}).build());
                 filters.add(new ScanFilter.Builder().setServiceData(BTHOME,new byte[]{(byte)0xd2,(byte)0xfc,0x40}).build());
-                scanner.startScan(filters,new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
-                    .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES).setReportDelay(0).build(),callback);
-                scanning=true;scanStartedElapsed=SystemClock.elapsedRealtime();refreshStatus(true);
-            }catch(RuntimeException e){scanning=false;status("Bluetooth unavailable; open Tank Monitor to check permissions");}
+                // Match the short-name telemetry advertisement as well as known
+                // addresses and BTHome service data. Identity is still verified
+                // before a reading is evaluated.
+                filters.add(new ScanFilter.Builder().setDeviceName("XM126").build());
+                scanToken=SystemClock.elapsedRealtimeNanos();
+                Intent delivery=new Intent(this,ScanReceiver.class).setAction(SCAN_ACTION).putExtra(SCAN_TOKEN,scanToken);
+                int flags=Build.VERSION.SDK_INT>=31?PendingIntent.FLAG_MUTABLE:0;
+                // A previous process may have died without unregistering its
+                // system scan. Remove that registration before creating a new one.
+                PendingIntent previous=PendingIntent.getBroadcast(this,12603,delivery,flags|PendingIntent.FLAG_NO_CREATE);
+                if(previous!=null){
+                    try{scanner.stopScan(previous);}catch(RuntimeException ignored){}
+                    previous.cancel();
+                }
+                scanIntent=PendingIntent.getBroadcast(this,12603,delivery,flags|PendingIntent.FLAG_UPDATE_CURRENT);
+                // Use system-delivered scan results rather than process-bound
+                // ScanCallback delivery. Android can deliver these while no
+                // Activity or WebView has been opened since boot.
+                int error=scanner.startScan(filters,new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                    .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES).setReportDelay(0).build(),scanIntent);
+                if(error!=0)throw new IllegalStateException("Scan registration error "+error);
+                scanning=true;scanStartedElapsed=SystemClock.elapsedRealtime();scanStatus="System scan registered";refreshStatus(true);
+            }catch(RuntimeException e){stopScan();scanStatus=e.getMessage()==null?"Bluetooth unavailable":e.getMessage();refreshStatus(true);}
         }
-        private void stopScan(){if(scanner!=null)try{scanner.stopScan(callback);}catch(RuntimeException ignored){}scanner=null;scanning=false;}
-        @Override public void onDestroy(){handler.removeCallbacksAndMessages(null);stopScan();super.onDestroy();}
+        private void stopScan(){
+            scanning=false;
+            if(scanner!=null&&scanIntent!=null)try{scanner.stopScan(scanIntent);}catch(RuntimeException ignored){}
+            if(scanIntent!=null)scanIntent.cancel();
+            scanIntent=null;scanner=null;scanToken=0;
+        }
+        @Override public void onDestroy(){if(activeMonitor==this)activeMonitor=null;handler.removeCallbacksAndMessages(null);stopScan();super.onDestroy();}
         private static int u(byte b){return b&255;}
         private static int distance(byte[] b){
             if(b==null||b.length<2)return -1;

@@ -16,6 +16,9 @@ export function installAndroidMonitor(){
  if(!manifest.includes('TankMonitorPlugin$MonitorService')){
   manifest=manifest.replace('</application>', '<service android:name=".TankMonitorPlugin$MonitorService" android:exported="false" android:foregroundServiceType="connectedDevice" />\n<receiver android:name=".TankMonitorPlugin$BootReceiver" android:exported="false"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /></intent-filter></receiver>\n</application>');
   manifest=manifest.replace('</manifest>', ['FOREGROUND_SERVICE','FOREGROUND_SERVICE_CONNECTED_DEVICE','RECEIVE_BOOT_COMPLETED'].map(p=>'<uses-permission android:name="android.permission.'+p+'" />').join('\n')+'\n</manifest>');
-  writeFileSync(path,manifest);
  }
+ if(!manifest.includes('TankMonitorPlugin$ScanReceiver')){
+  manifest=manifest.replace('</application>', '<receiver android:name=".TankMonitorPlugin$ScanReceiver" android:exported="false" />\n</application>');
+ }
+ writeFileSync(path,manifest);
 }
