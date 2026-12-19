@@ -138,18 +138,19 @@ public class TankMonitorPlugin extends Plugin {
             return i==null?null:PendingIntent.getActivity(this,0,i,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
         }
         private Notification notification(String channel,String title,String body,boolean ongoing){
+            String compact=body.split("\\n",2)[0];
             return new Notification.Builder(this,channel).setSmallIcon(android.R.drawable.stat_notify_more)
-                .setContentTitle(title).setContentText(body).setStyle(new Notification.BigTextStyle().bigText(body))
-                .setContentIntent(openApp()).setOngoing(ongoing).setAutoCancel(!ongoing).build();
+                .setContentTitle(title).setContentText(compact).setStyle(new Notification.BigTextStyle().bigText(body))
+                .setContentIntent(openApp()).setOngoing(ongoing).setOnlyAlertOnce(true).setAutoCancel(!ongoing).build();
         }
         private void status(String body){notifications.notify(FOREGROUND_ID,notification(STATUS,"TroutSense",body,true));}
         private void refreshStatus(boolean force){
             long now=SystemClock.elapsedRealtime();
             if(!force&&now-lastStatusElapsed<5000)return;
             lastStatusElapsed=now;
-            String body="Monitoring "+config.length()+" tank(s) via Bluetooth";
-            if(lastReadingAt==0)body+="\nWaiting for first background reading";
-            else body+="\nLast background reading: "+android.text.format.DateFormat.getTimeFormat(this).format(new Date(lastReadingAt))+" ("+lastReadingTank+")";
+            String body;
+            if(lastReadingAt==0)body="Waiting for first Bluetooth reading";
+            else body="Last Bluetooth reading: "+android.text.format.DateFormat.getTimeFormat(this).format(new Date(lastReadingAt))+"\nTank: "+lastReadingTank;
             body+="\nBluetooth packets: "+callbacks+" · Sensor packets: "+payloads+" · Readings: "+matchedReadings;
             status(body);
         }

@@ -273,7 +273,7 @@ try{
  assert.equal(await page.locator('#demoRelayWiFi').isEnabled(),true);
  assert.equal(await page.locator('#demoRelayWiFi').innerText(),'Pause Wi-Fi');
  assert.equal(await page.locator('#tanks').getByText(/Relay Assignment: My Relay/).count(),3);
- await page.getByText('Demo Settings',{exact:true}).and(page.locator('summary')).click();
+ await page.locator('#demoSettings > summary').click();
  assert.equal(await page.locator('#demoSampleRelay').isHidden(),true);
  assert.equal(await page.locator('#demoRelayWiFi').isVisible(),true);
  assert.equal(await page.locator('#demoStep').isVisible(),true);
@@ -281,7 +281,7 @@ try{
  assert.equal(await page.locator('#dashboardScanState').isHidden(),true);
  assert.equal(await page.locator('#directMonitoringNotice').isHidden(),true);
  assert.equal(await page.locator('#tanks article').count(),3);
- await page.getByText('Demo Settings',{exact:true}).and(page.locator('summary')).click();
+ await page.locator('#demoSettings > summary').click();
  assert.match(await page.locator('#demoRelayStatus').innerText(),/Monitoring 3 of 3 tanks/);
  // Uncovered tanks still require phone Bluetooth; restore full coverage.
  await page.locator('#relays').getByRole('button',{name:'Setup'}).click();
@@ -335,7 +335,7 @@ try{
  assert.equal(await page.locator('#demoRelayWiFi').isEnabled(),true);
  assert.equal(await page.locator('#demoRelayWiFi').innerText(),'Pause Wi-Fi');
  // Verify independent transport controls, including while the settings are collapsed.
- await page.getByText('Demo Settings',{exact:true}).and(page.locator('summary')).click();
+ await page.locator('#demoSettings > summary').click();
  const getMinute=async()=>Number((await page.locator('#demoClock').innerText()).match(/\+(\d+) min/)[1]);
  const waitForStep=async n=>page.waitForFunction(n=>Number(document.getElementById('demoClock').textContent.match(/\+(\d+) min/)[1])>n,n,{timeout:8000});
  // Phone is paused but Wi-Fi is active: relay must continue to supply readings.
@@ -354,7 +354,7 @@ try{
  assert.equal(await page.locator('#tanks').getByText('Bluetooth (Simulated)',{exact:false}).count(),3);
  // Start optional Bluetooth from Demo Settings while Wi-Fi is paused.
  assert.equal(await page.locator('#demoPause').isHidden(),true);
- await page.getByText('Demo Settings',{exact:true}).and(page.locator('summary')).click();
+ await page.locator('#demoSettings > summary').click();
  await page.locator('#demoPause').click();
  assert.equal(await page.locator('#demoPause').innerText(),'Pause');
  assert.equal(await page.locator('#dashboardScanState').textContent(),'Bluetooth Simulation Active');
