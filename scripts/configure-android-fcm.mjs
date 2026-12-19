@@ -16,6 +16,10 @@ writeFileSync(gradlePath,gradle.replace(/\bversionCode\s+\d+/, 'versionCode '+ve
 console.log('Android app version: '+version+' ('+versionCode+')');
 
 installAndroidIcons('android/app/src/main/res');
+// Do not explicitly request a circular launcher treatment for this design.
+const launcherManifest='android/app/src/main/AndroidManifest.xml';
+const manifest=readFileSync(launcherManifest,'utf8');
+writeFileSync(launcherManifest,manifest.replace(/\s+android:roundIcon="[^"]+"/,''));
 installAndroidMonitor();
 const value=process.env.FCM_ANDROID_CONFIG_JSON;
 if(!value){console.log('Firebase Android configuration not supplied; APK can build, native push cannot register until configured.');process.exit(0);}

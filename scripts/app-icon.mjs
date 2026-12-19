@@ -1,6 +1,6 @@
 // Shared TroutSense identity: the My Tanks blue 75%-full tank and Bluetooth badge.
 import { deflateSync } from 'node:zlib';
-import { writeFileSync } from 'node:fs';
+import { writeFileSync, rmSync } from 'node:fs';
 const teal='#124c52', blue='#3182ce', light='#e7eef0', white='#ffffff';
 const rgb=h=>[...h.slice(1).matchAll(/../g)].map(m=>parseInt(m[0],16)).concat(255);
 const colors=[teal,blue,light,white,'#28547b'].map(rgb), clear=[0,0,0,0];
@@ -9,7 +9,7 @@ const segment=(x,y,a,b,c,d,r)=>{const t=Math.max(0,Math.min(1,((x-a)*(c-a)+(y-b)
 const bt=[[97,84,97,108],[97,108,105,101],[105,101,89,88],[97,84,105,91],[105,91,89,104]];
 function sample(x,y,mode){
  if(mode==='adaptive'){x=(x-64)/.72+64;y=(y-64)/.72+64;}
- let c=mode==='adaptive'?clear:mode==='round'?(Math.hypot(x-64,y-64)<=64?colors[0]:clear):rounded(x,y,0,0,128,128,26)?colors[0]:clear;
+ let c=mode==='adaptive'?clear:rounded(x,y,0,0,128,128,26)?colors[0]:clear;
  if(rounded(x,y,16.5,27.5,95,72,10.5))c=colors[3];
  if(rounded(x,y,19.5,30.5,89,66,7.5))c=colors[2];
  if(rounded(x,y,21,47,86,48,4))c=colors[1];
@@ -34,8 +34,13 @@ export function installAndroidIcons(res){
  for(const [density,n] of Object.entries({mdpi:48,hdpi:72,xhdpi:96,xxhdpi:144,xxxhdpi:192})){
   const dir=res+'/mipmap-'+density+'/';
   writeFileSync(dir+'ic_launcher.png',iconPng(n));
-  writeFileSync(dir+'ic_launcher_round.png',iconPng(n,'round'));
+  // Use the same rounded-square art in either legacy launcher resource.
+  writeFileSync(dir+'ic_launcher_round.png',iconPng(n));
   writeFileSync(dir+'ic_launcher_foreground.png',iconPng(n*108/48,'adaptive'));
  }
+ // The Capacitor template's v26 adaptive XML would override the fixed
+ // rounded-square PNGs on modern Android. Use the bitmap launcher artwork
+ // instead; the device's launcher may still choose to apply its own mask.
+ for(const name of ['ic_launcher','ic_launcher_round'])rmSync(res+'/mipmap-anydpi-v26/'+name+'.xml',{force:true});
  writeFileSync(res+'/values/ic_launcher_background.xml','<?xml version="1.0" encoding="utf-8"?><resources><color name="ic_launcher_background">#124c52</color></resources>');
 }
