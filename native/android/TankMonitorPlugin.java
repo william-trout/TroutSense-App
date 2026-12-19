@@ -121,7 +121,7 @@ public class TankMonitorPlugin extends Plugin {
         private final Handler handler=new Handler(Looper.getMainLooper());
         private JSONArray config=new JSONArray();
         private NotificationManager notifications;
-        private boolean scanning;
+        private boolean scanning, foregroundStarted;
         private long lastCallbackElapsed, scanStartedElapsed, lastStatusElapsed, lastReadingAt;
         private long callbacks, payloads, matchedReadings;
         private String lastReadingTank="";
@@ -164,18 +164,8 @@ public class TankMonitorPlugin extends Plugin {
                 .setContentTitle(title).setContentText(compact).setStyle(new Notification.BigTextStyle().bigText(body))
                 .setContentIntent(openApp()).setOngoing(ongoing).setOnlyAlertOnce(true).setAutoCancel(!ongoing).build();
         }
-        private void status(String body){notifications.notify(FOREGROUND_ID,notification(STATUS,"TroutSense",body,true));}
-        private void refreshStatus(boolean force){
-            long now=SystemClock.elapsedRealtime();
-            if(!force&&now-lastStatusElapsed<5000)return;
-            lastStatusElapsed=now;
-            String body;
-            if(lastReadingAt==0)body="Waiting for first Bluetooth reading";
-            else body="Last Bluetooth reading: "+android.text.format.DateFormat.getTimeFormat(this).format(new Date(lastReadingAt))+"\nTank: "+lastReadingTank;
-            body+="\nBluetooth packets: "+callbacks+" · Sensor packets: "+payloads+" · Readings: "+matchedReadings;
-            body+="\nScan: "+scanStatus+" · Attempts: "+scanAttempts;
-            status(body);
-        }
+        // Keep the required foreground notification static: do not recreate a dismissed card on each reading.
+        private void refreshStatus(boolean force) { /* scan telemetry remains internal */ }
         private Set<String> configuredAddresses(){
             Set<String> out=new HashSet<>();
             for(int i=0;i<config.length();i++){
@@ -187,7 +177,7 @@ public class TankMonitorPlugin extends Plugin {
             return out;
         }
         @Override public int onStartCommand(Intent intent,int flags,int startId){
-            startForeground(FOREGROUND_ID,notification(STATUS,"TroutSense","Starting Bluetooth monitoring",true));
+            if(!foregroundStarted){startForeground(FOREGROUND_ID,notification(STATUS,"TroutSense","Bluetooth monitoring",true));foregroundStarted=true;}
             try{config=new JSONArray(prefs(this).getString(CONFIG,"[]"));}catch(Exception e){config=new JSONArray();}
             if(config.length()==0){stopSelf();return START_NOT_STICKY;}
             Set<String> keep=new HashSet<>();

@@ -779,7 +779,7 @@ function loadAlertFields(a){
  $('alertEmailVerification').hidden=!f.enableEmail.checked;$('alertEmailCode').value='';$('alertEmailCodeFields').hidden=true;
  alertDraft=false;
 }
-$('cloudAlerts').addEventListener('input',()=>{alertDraft=true;});
+$('cloudAlerts').addEventListener('input',e=>{if(['enableEmail','enablePush','email'].includes(e.target.name))alertDraft=true;});
 async function refreshCloudSettings(manual=false){
  const button=$('refreshCloudSettings');
  if(!demoCloud?.signedIn||cloudSaveBusy||button.disabled)return;
@@ -795,6 +795,7 @@ async function refreshCloudSettings(manual=false){
   if(alerts&&account===demoCloud.active&&!edited&&!cloudSaveBusy){
    loadAlertFields(alerts);
    if(manual)cloudSaveResult('Cloud settings refreshed.');
+   if(realCloud&&alerts.enableEmail)void refreshEmailDeliveryStatus();
   }
  }catch{
   if(account===demoCloud.active&&!edited)cloudSaveResult('Unable to refresh Cloud Notifications. Your displayed settings are unchanged.',true);
@@ -1153,6 +1154,22 @@ async function refreshRemoteCloud(){
  return remoteRefresh;
 }
 if(realCloud)setInterval(()=>{if(remoteViewer)void refreshRemoteCloud();},15000);
+async function refreshEmailDeliveryStatus(){
+ const target=$('cloudEmailDeliveryStatus');
+ try{
+  const result=await demoCloud.emailStatus();
+  const last=result.lastDelivery;
+  target.textContent=(result.verified?'Alert email confirmed.':'Alert email not confirmed.')+(last?' Last tank email: '+last.state+' ('+new Date(last.eventAt).toLocaleString()+').':' No tank emails queued for this address.');
+ }catch(error){target.textContent='Unable to check email delivery: '+error.message;}
+}
+$('testCloudEmail').onclick=async()=>{
+ if(!realCloud||!demoCloud?.signedIn||cloudSaveBusy||cloudAccountBusy)return;
+ if(alertDraft){cloudSaveResult('Save Alert Settings before sending a test email.',true);return;}
+ const button=$('testCloudEmail');button.disabled=true;cloudSaveBusy=true;
+ try{await demoCloud.testAlertEmail();cloudSaveResult('Test email sent. Check your inbox and spam folder.');}
+ catch(error){cloudSaveResult('Email test failed: '+error.message,true);}
+ finally{button.disabled=false;cloudSaveBusy=false;void refreshEmailDeliveryStatus();}
+};
 async function confirmAlertEmail(withCode){
  if(!realCloud||!demoCloud?.signedIn||cloudSaveBusy||cloudAccountBusy)return;
  if(alertDraft){cloudSaveResult('Save Alert Settings before confirming your email.',true);return;}
@@ -1163,6 +1180,7 @@ async function confirmAlertEmail(withCode){
   $('alertEmailCode').value='';
   $('alertEmailCodeFields').hidden=result.status!=='sent';
   cloudSaveResult(result.status==='sent'?'Confirmation email sent. Enter the code below.':'Alert email address confirmed. Future tank alerts will be emailed.');
+  void refreshEmailDeliveryStatus();
  }catch(error){cloudSaveResult(error.message,true);}
  finally{cloudSaveBusy=false;control.disabled=confirmButton.disabled=false;}
 }

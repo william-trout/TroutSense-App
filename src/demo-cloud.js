@@ -77,6 +77,7 @@ export class DemoCloud {
    this.#account={...this.#account,...data};
   });
  }
+ testAlertEmail(){return this.#request('POST','/notifications/email',{test:true});}
  emailStatus(){return this.#request('GET','/notifications/email');}
  verifyAlertEmail(code){return this.#request('POST','/notifications/email',code===undefined?{}:{code});}
  nativePushReady(){return this.#request('GET','/notifications/native-push/ready');}
