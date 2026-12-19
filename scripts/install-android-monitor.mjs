@@ -1,4 +1,21 @@
 import {readFileSync,writeFileSync,copyFileSync} from 'node:fs';
+// Android 12+: Tank Monitor never derives physical location from BLE data.
+// Keep location permissions only for older Android versions that require them.
+export function bluetoothPermissions(manifest){
+ const permissions=[
+  ['ACCESS_COARSE_LOCATION','android:maxSdkVersion="30"'],
+  ['ACCESS_FINE_LOCATION','android:maxSdkVersion="30"'],
+  ['BLUETOOTH_SCAN','android:usesPermissionFlags="neverForLocation"']
+ ];
+ for(const [name,attributes] of permissions){
+  const full='android.permission.'+name;
+  const tag='<uses-permission android:name="'+full+'" '+attributes+' />';
+  const existing=new RegExp('<uses-permission\\s[^>]*android:name=["\\\']'+full.replaceAll('.','\\.')+'["\\\'][^>]*/\\s*>','g');
+  if(existing.test(manifest))manifest=manifest.replace(existing,tag);
+  else manifest=manifest.replace('</manifest>',tag+'\n</manifest>');
+ }
+ return manifest;
+}
 export function installAndroidMonitor(){
  const root='android/app/src/main',java=root+'/java/com/xm126/tankmonitor/';
  copyFileSync('native/android/TankMonitorPlugin.java',java+'TankMonitorPlugin.java');
@@ -20,5 +37,5 @@ export function installAndroidMonitor(){
  if(!manifest.includes('TankMonitorPlugin$ScanReceiver')){
   manifest=manifest.replace('</application>', '<receiver android:name=".TankMonitorPlugin$ScanReceiver" android:exported="false" />\n</application>');
  }
- writeFileSync(path,manifest);
+ writeFileSync(path,bluetoothPermissions(manifest));
 }
