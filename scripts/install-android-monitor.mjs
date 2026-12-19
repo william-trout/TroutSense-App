@@ -3,6 +3,7 @@ export function installAndroidMonitor(){
  const root='android/app/src/main',java=root+'/java/com/xm126/tankmonitor/';
  copyFileSync('native/android/TankMonitorPlugin.java',java+'TankMonitorPlugin.java');
  copyFileSync('native/android/TankAlertState.java',java+'TankAlertState.java');
+ copyFileSync('native/android/TankScanIdentity.java',java+'TankScanIdentity.java');
  const activity=java+'MainActivity.java';
  let source=readFileSync(activity,'utf8');
  if(!source.includes('registerPlugin(TankMonitorPlugin.class)')){

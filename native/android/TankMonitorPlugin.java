@@ -107,13 +107,26 @@ public class TankMonitorPlugin extends Plugin {
         private JSONArray config=new JSONArray();
         private NotificationManager notifications;
         private boolean scanning;
+        private long lastCallbackElapsed, scanStartedElapsed, lastStatusElapsed, lastReadingAt;
+        private long callbacks, payloads, matchedReadings;
+        private String lastReadingTank="";
+        private Set<String> activeAddresses=new HashSet<>();
+        private final Map<String,String> lastFingerprints=new HashMap<>();
+        private final Map<String,Long> lastMatchedAt=new HashMap<>();
         private final Map<String,String> knownAddresses=new HashMap<>();
         private final ScanCallback callback=new ScanCallback(){
             @Override public void onScanResult(int type,ScanResult result){handler.post(()->receive(result));}
             @Override public void onBatchScanResults(List<ScanResult> results){for(ScanResult r:results)handler.post(()->receive(r));}
-            @Override public void onScanFailed(int error){handler.post(()->{stopScan();status("Bluetooth scan needs attention; retrying");});}
+            @Override public void onScanFailed(int error){handler.post(()->{stopScan();status("Bluetooth scan error "+error+"; retrying");});}
         };
-        private final Runnable retry=new Runnable(){public void run(){if(!scanning)startScan();handler.postDelayed(this,30000);}};
+        private final Runnable retry=new Runnable(){public void run(){
+            long now=SystemClock.elapsedRealtime();
+            // Sensors can sleep for an hour. Silence alone is not a fault; a
+            // bounded rescan after five quiet minutes recovers silent scan failures.
+            if(scanning&&now-Math.max(scanStartedElapsed,lastCallbackElapsed)>=300000){stopScan();}
+            if(!scanning)startScan();else refreshStatus(true);
+            handler.postDelayed(this,30000);
+        }};
         @Override public IBinder onBind(Intent i){return null;}
         @Override public void onCreate(){
             super.onCreate();notifications=getSystemService(NotificationManager.class);
@@ -130,6 +143,26 @@ public class TankMonitorPlugin extends Plugin {
                 .setContentIntent(openApp()).setOngoing(ongoing).setAutoCancel(!ongoing).build();
         }
         private void status(String body){notifications.notify(FOREGROUND_ID,notification(STATUS,"TroutSense",body,true));}
+        private void refreshStatus(boolean force){
+            long now=SystemClock.elapsedRealtime();
+            if(!force&&now-lastStatusElapsed<5000)return;
+            lastStatusElapsed=now;
+            String body="Monitoring "+config.length()+" tank(s) via Bluetooth";
+            if(lastReadingAt==0)body+="\nWaiting for first background reading";
+            else body+="\nLast background reading: "+android.text.format.DateFormat.getTimeFormat(this).format(new Date(lastReadingAt))+" ("+lastReadingTank+")";
+            body+="\nBluetooth packets: "+callbacks+" · Sensor packets: "+payloads+" · Readings: "+matchedReadings;
+            status(body);
+        }
+        private Set<String> configuredAddresses(){
+            Set<String> out=new HashSet<>();
+            for(int i=0;i<config.length();i++){
+                JSONObject t=config.optJSONObject(i);if(t==null)continue;
+                for(String address:new String[]{t.optString("radioAddress"),t.optString("sensorMac")}){
+                    address=TankScanIdentity.mac(address);if(!address.isEmpty())out.add(address);
+                }
+            }
+            return out;
+        }
         @Override public int onStartCommand(Intent intent,int flags,int startId){
             startForeground(FOREGROUND_ID,notification(STATUS,"TroutSense","Starting Bluetooth monitoring",true));
             try{config=new JSONArray(prefs(this).getString(CONFIG,"[]"));}catch(Exception e){config=new JSONArray();}
@@ -137,7 +170,9 @@ public class TankMonitorPlugin extends Plugin {
             Set<String> keep=new HashSet<>();
             for(int i=0;i<config.length();i++){JSONObject t=config.optJSONObject(i);if(t!=null)keep.add(t.optString("id"));}
             synchronized(TankMonitorPlugin.class){states.keySet().retainAll(keep);}
-            handler.removeCallbacks(retry);if(!scanning)startScan();else status("Monitoring "+config.length()+" tank(s) via Bluetooth");
+            handler.removeCallbacks(retry);
+            if(scanning&&!configuredAddresses().equals(activeAddresses))stopScan();
+            if(!scanning)startScan();else refreshStatus(true);
             handler.postDelayed(retry,30000);
             return START_STICKY;
         }
@@ -148,9 +183,17 @@ public class TankMonitorPlugin extends Plugin {
                 BluetoothAdapter adapter=mgr.getAdapter();
                 if(adapter==null||!adapter.isEnabled())throw new IllegalStateException();
                 scanner=adapter.getBluetoothLeScanner();if(scanner==null)throw new IllegalStateException();
-                scanner.startScan(Collections.singletonList(new ScanFilter.Builder().setServiceData(BTHOME,new byte[]{0x40}).build()),
-                    new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_POWER).setReportDelay(0).build(),callback);
-                scanning=true;status("Monitoring "+config.length()+" tank(s) via Bluetooth");
+                // Keep real filters so Android can continue scanning with the display off.
+                // Address filters also catch short-name telemetry and separate full-name
+                // advertisements without depending on service-data filter offloading.
+                activeAddresses=configuredAddresses();
+                List<ScanFilter> filters=new ArrayList<>();
+                for(String address:activeAddresses)filters.add(new ScanFilter.Builder().setDeviceAddress(address).build());
+                filters.add(new ScanFilter.Builder().setServiceData(BTHOME,new byte[]{0x40}).build());
+                filters.add(new ScanFilter.Builder().setServiceData(BTHOME,new byte[]{(byte)0xd2,(byte)0xfc,0x40}).build());
+                scanner.startScan(filters,new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                    .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES).setReportDelay(0).build(),callback);
+                scanning=true;scanStartedElapsed=SystemClock.elapsedRealtime();refreshStatus(true);
             }catch(RuntimeException e){scanning=false;status("Bluetooth unavailable; open Tank Monitor to check permissions");}
         }
         private void stopScan(){if(scanner!=null)try{scanner.stopScan(callback);}catch(RuntimeException ignored){}scanner=null;scanning=false;}
@@ -168,22 +211,44 @@ public class TankMonitorPlugin extends Plugin {
         }
         private void receive(ScanResult r){
             if(!scanning||r.getScanRecord()==null)return;
-            byte[] data=r.getScanRecord().getServiceData(BTHOME);int mm=distance(data);if(mm<0)return;
-            String advertised=r.getScanRecord().getDeviceName();
-            String mac="";
-            if(advertised!=null&&advertised.matches("(?i)^XM126\\s*(?:-\\s*)?[0-9a-f]{2}(?::[0-9a-f]{2}){5}$"))mac=advertised.substring(advertised.length()-17);
-            // The local name can be in a separate scan response. The physical
-            // Android Bluetooth address is also an identity for this sensor.
-            try{String address=r.getDevice().getAddress();if(!mac.isEmpty())knownAddresses.put(address,mac);else mac=knownAddresses.getOrDefault(address,address);}catch(SecurityException ignored){}
-            if(mac.isEmpty())return;
+            callbacks++;lastCallbackElapsed=SystemClock.elapsedRealtime();
+            String address="",advertised=r.getScanRecord().getDeviceName();
+            try{
+                address=TankScanIdentity.mac(r.getDevice().getAddress());
+                // Android may have cached the full local name from a separate advertisement.
+                if(TankScanIdentity.advertisedMac(advertised).isEmpty()){
+                    String cached=r.getDevice().getName();
+                    if(!TankScanIdentity.advertisedMac(cached).isEmpty())advertised=cached;
+                }
+            }catch(SecurityException ignored){}
+            String named=TankScanIdentity.advertisedMac(advertised);
+            if(!address.isEmpty()&&!named.isEmpty())knownAddresses.put(address,named);
+            String learned=knownAddresses.getOrDefault(address,"");
+            byte[] data=r.getScanRecord().getServiceData(BTHOME);int mm=distance(data);
+            if(mm<0){refreshStatus(false);return;}
+            payloads++;
             StringBuilder hex=new StringBuilder();
             int first=data.length>=3&&u(data[0])==0xd2&&u(data[1])==0xfc?2:0;
             for(int i=first;i<data.length;i++)hex.append(String.format(Locale.US,"%02x",u(data[i])));
-            long now=System.currentTimeMillis();
+            String fingerprint=hex.toString();
+            JSONObject match=null;
             for(int i=0;i<config.length();i++){
                 JSONObject t=config.optJSONObject(i);
-                if(t!=null&&mac.equalsIgnoreCase(t.optString("sensorMac")))evaluateReading(this,t,mm,hex.toString(),now);
+                if(t!=null&&TankScanIdentity.matches(t.optString("sensorMac"),t.optString("radioAddress"),address,named,learned)){
+                    if(match!=null){refreshStatus(false);return;} // Ambiguous identity: never alert the wrong tank.
+                    match=t;
+                }
             }
+            if(match!=null){
+                String id=match.optString("id");long now=System.currentTimeMillis();
+                // Count measurements, not every repeated radio packet within a burst.
+                if(!fingerprint.equals(lastFingerprints.get(id))||now-lastMatchedAt.getOrDefault(id,0L)>=10000){
+                    lastFingerprints.put(id,fingerprint);lastMatchedAt.put(id,now);
+                    lastReadingAt=now;lastReadingTank=match.optString("name");matchedReadings++;
+                    evaluateReading(this,match,mm,fingerprint,now);
+                }
+            }
+            refreshStatus(false);
         }
     }
 }

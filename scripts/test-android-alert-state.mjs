@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 const dir=mkdtempSync(join(tmpdir(),'tank-alert-test-'));
 const engine=readFileSync(new URL('../native/android/TankAlertState.java',import.meta.url),'utf8').replace(/^package .*?;\s*/,'');
+const identity=readFileSync(new URL('../native/android/TankScanIdentity.java',import.meta.url),'utf8').replace(/^package .*?;\s*/,'');
 const test=`
 class TankAlertStateTest {
  static void check(boolean value,String message){if(!value)throw new AssertionError(message);}
@@ -27,11 +28,26 @@ class TankAlertStateTest {
   TankAlertState resumed=new TankAlertState(180000);
   check(!sample(resumed,"packet9",181000,43),"restart confirmation");
   check(!sample(resumed,"packet10",191000,43),"restart retains cooldown");
-  System.out.println("Android shared alert state tests passed.");
+  TankAlertState fast=new TankAlertState(0);
+  check(!fast.sample("fast","a",100000,90,true,40,2,3,120000),"first five-second reading");
+  check(!fast.sample("fast","b",105000,90,true,40,2,3,120000),"second five-second reading");
+  check(fast.sample("fast","c",110000,90,true,40,2,3,120000),"third five-second reading alerts");
+  fast.delivered(110000);
+  check(!fast.sample("fast","d",229999,90,true,40,2,3,120000),"before repeat deadline");
+  check(fast.sample("fast","e",230000,90,true,40,2,3,120000),"repeat at two minutes");
+  String sensor="AA:BB:CC:DD:EE:FF", radio="11:22:33:44:55:66", other="12:22:33:44:55:66";
+  check(TankScanIdentity.advertisedMac("XM126 - aa:bb:cc:dd:ee:ff").equals(sensor),"full advertised name");
+  check(TankScanIdentity.advertisedMac("XM126").isEmpty(),"short telemetry name");
+  check(TankScanIdentity.matches(sensor,radio,radio,"",""),"persisted address works after reboot without name");
+  check(TankScanIdentity.matches(sensor,"",sensor,"",""),"physical MAC fallback");
+  check(TankScanIdentity.matches(sensor,"",radio,"",sensor),"separately learned identity");
+  check(!TankScanIdentity.matches(sensor,radio,radio,other,""),"explicit conflicting identity rejected");
+  check(!TankScanIdentity.matches(sensor,radio,other,"",""),"unconfigured address rejected");
+  System.out.println("Android shared alert state and background identity tests passed.");
  }
 }
 `;
 try{
- const file=join(dir,'TankAlertStateTest.java');writeFileSync(file,test+'\n'+engine);
+ const file=join(dir,'TankAlertStateTest.java');writeFileSync(file,'import java.util.Locale;\nimport java.util.regex.Matcher;\nimport java.util.regex.Pattern;\n'+test+'\n'+engine+'\n'+identity.replace(/^import .*?;\s*/gm,''));
  const run=spawnSync('java',[file],{encoding:'utf8'});process.stdout.write(run.stdout??'');process.stderr.write(run.stderr??'');assert.equal(run.status,0);
 }finally{rmSync(dir,{recursive:true,force:true});}

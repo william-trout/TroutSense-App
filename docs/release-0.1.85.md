@@ -1,0 +1,5 @@
+# Tank Monitor v0.1.85
+
+Android background monitoring now uses address filters derived from each tank's configured sensor MAC and the locally observed Bluetooth address, in addition to BTHome service-data filters. It requests low-latency scanning with all matching results and no batching. Full sensor names can be learned separately from telemetry; ambiguous matches are ignored. The ongoing monitoring notification shows the most recent accepted background reading and raw, valid sensor packet, and distinct reading counts. A scan with no callbacks for five minutes is restarted, in addition to the existing error retry. The shared alert evaluator and signed build process are unchanged. This release includes the v0.1.84 account deletion changes.
+
+Verify on an actual Android device after installing the signed APK: wait for background readings after exiting the app, wait through the repeat alert interval, then reboot and confirm the reading timestamp and alerts advance without opening the app. Check phone battery impact before choosing production scan duty-cycle settings.

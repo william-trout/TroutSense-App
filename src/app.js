@@ -141,7 +141,7 @@ const androidMonitor=Capacitor.getPlatform()==='android'&&!demoMode?registerPlug
 let nativeMonitorSignature=null,nativeMonitorBusy=false;
 async function syncNativeMonitor(){
  if(!androidMonitor||nativeMonitorBusy)return;
- const config=localNotificationEnabled&&monitoringWanted!==false?tanks.filter(t=>t.alert.enabled&&tankMacs[t.id]&&!cloudView?.relays.some(r=>r.tankIds.includes(t.id))).map(t=>({id:t.id,name:t.name,sensorMac:tankMacs[t.id],fullMm:t.fullMm,emptyMm:t.emptyMm,alert:t.alert})):[];
+ const config=localNotificationEnabled&&monitoringWanted!==false?tanks.filter(t=>t.alert.enabled&&tankMacs[t.id]&&!cloudView?.relays.some(r=>r.tankIds.includes(t.id))).map(t=>({id:t.id,name:t.name,sensorMac:tankMacs[t.id],radioAddress:aliases[t.id]??"",fullMm:t.fullMm,emptyMm:t.emptyMm,alert:t.alert})):[];
  const signature=JSON.stringify(config);if(signature===nativeMonitorSignature)return;
  nativeMonitorBusy=true;
  try{await androidMonitor.configure({config:signature});nativeMonitorSignature=signature;}
