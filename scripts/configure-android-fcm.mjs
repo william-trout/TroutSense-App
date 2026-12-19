@@ -2,8 +2,10 @@
 // client configuration is not the server service account.
 import {writeFileSync,existsSync} from 'node:fs';
 import {installAndroidIcons} from './app-icon.mjs';
+import {installAndroidMonitor} from './install-android-monitor.mjs';
 if(!existsSync('android/app'))throw Error('Run npx cap add android first.');
 installAndroidIcons('android/app/src/main/res');
+installAndroidMonitor();
 const value=process.env.FCM_ANDROID_CONFIG_JSON;
 if(!value){console.log('Firebase Android configuration not supplied; APK can build, native push cannot register until configured.');process.exit(0);}
 let config;
