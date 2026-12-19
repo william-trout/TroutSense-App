@@ -49,6 +49,7 @@ function installerRelay(){try{return JSON.parse(sessionStorage.getItem(installer
 function rememberInstaller(id){try{sessionStorage.setItem(installerKey,JSON.stringify({account:demoCloud.active,id}));}catch{}}
 
 let accountConfigSync=null,accountConfigurationOwner=null;
+let emailStatusRequest=0;
 let alertDraft=false,cloudFormAccount=null,localNotificationEnabled=false,cloudAccountBusy=false,accountDeletionBusy=false,relaySetupBusy=false,cloudSaveBusy=false;
 const sandboxStorage=new Map();
 const $=id=>document.getElementById(id),load=(k,f)=>{try{return JSON.parse(demoMode?sandboxStorage.get(k)??'null':localStorage.getItem(k))??f;}catch{return f;}},save=(k,v)=>{const json=JSON.stringify(v);if(demoMode)sandboxStorage.set(k,json);else localStorage.setItem(k,json);};
@@ -772,14 +773,15 @@ function renderCloud(){
   loadAlertFields(account?.alerts);
  }
 }
-function loadAlertFields(a){
+function loadAlertFields(a,checkEmail=true){
  const f=$('cloudAlerts').elements;
  f.enableEmail.checked=!!a?.enableEmail;f.email.value=a?.email||demoCloud?.account?.email||'';
  f.enablePush.checked=a?.enablePush??true;f.email.required=f.enableEmail.checked;
- $('alertEmailVerification').hidden=!f.enableEmail.checked;$('alertEmailCode').value='';$('alertEmailCodeFields').hidden=true;
  alertDraft=false;
+ resetEmailControls();
+ if(checkEmail&&realCloud&&a?.enableEmail)void refreshEmailDeliveryStatus();
 }
-$('cloudAlerts').addEventListener('input',e=>{if(['enableEmail','enablePush','email'].includes(e.target.name))alertDraft=true;});
+$('cloudAlerts').addEventListener('input',e=>{if(['enableEmail','enablePush','email'].includes(e.target.name)){alertDraft=true;resetEmailControls('Save Alert Settings to check email confirmation.');}});
 async function refreshCloudSettings(manual=false){
  const button=$('refreshCloudSettings');
  if(!demoCloud?.signedIn||cloudSaveBusy||button.disabled)return;
@@ -795,7 +797,6 @@ async function refreshCloudSettings(manual=false){
   if(alerts&&account===demoCloud.active&&!edited&&!cloudSaveBusy){
    loadAlertFields(alerts);
    if(manual)cloudSaveResult('Cloud settings refreshed.');
-   if(realCloud&&alerts.enableEmail)void refreshEmailDeliveryStatus();
   }
  }catch{
   if(account===demoCloud.active&&!edited)cloudSaveResult('Unable to refresh Cloud Notifications. Your displayed settings are unchanged.',true);
@@ -832,7 +833,7 @@ $('cloudAccountDialog').addEventListener('cancel',e=>{e.preventDefault();$('canc
 function cloudSaveResult(message='',warning=false){
  const line=$('cloudSaveResult');line.textContent=message;line.hidden=!message;line.classList.toggle('warn',warning);
 }
-$('cloudAlerts').elements.enableEmail.onchange=e=>{$('cloudAlerts').elements.email.required=e.target.checked;$('alertEmailVerification').hidden=!e.target.checked;cloudSaveResult();};
+$('cloudAlerts').elements.enableEmail.onchange=e=>{$('cloudAlerts').elements.email.required=e.target.checked;cloudSaveResult();};
 $('cloudAlerts').elements.enablePush.onchange=()=>cloudSaveResult();
 $('cloudAlerts').elements.email.oninput=()=>cloudSaveResult();
 $('cloudAlerts').onsubmit=async e=>{
@@ -855,14 +856,14 @@ $('cloudAlerts').onsubmit=async e=>{
   await demoCloud.saveAlerts(settings);
   if(realCloud){try{if(settings.enablePush&&!phoneIssue)await enableCloudPush(demoCloud);else if(!settings.enablePush)await disableCloudPush(demoCloud);}catch(error){phoneIssue=error.message;}}
   if(!settings.enablePush)disablePhoneNotifications();
-  loadAlertFields(demoCloud.account.alerts);
+  loadAlertFields(demoCloud.account.alerts,false);
   const channels='Cloud Push: '+(settings.enablePush?'On':'Off')+' · Email: '+(settings.enableEmail?'On':'Off');
   const phone=settings.enablePush?(phoneIssue?' '+phoneIssue:' Phone notifications enabled on this device.'):' Phone notifications disabled on this device.';
   // Cloud preference is account-wide; a denied device permission must not
   // switch off the saved push setting for another phone on the same account.
   let emailNotice='';
-  if(realCloud&&settings.enableEmail){try{const result=await demoCloud.emailStatus();if(!result.verified)emailNotice=result.simulated?' Use a real email address for alert emails.':' Confirm your alert email address below before email alerts can be delivered.';}catch{emailNotice=' Check alert email verification before relying on email alerts.';}}
-  $('cloudDetails').open=!!emailNotice;
+  if(realCloud&&settings.enableEmail){const result=await refreshEmailDeliveryStatus();if(!result)emailNotice=' Check alert email verification before relying on email alerts.';else if(!result.verified)emailNotice=result.simulated?' Use a real email address for alert emails.':result.ready?' Confirm your alert email address below before email alerts can be delivered.':' Email delivery is not configured.';}
+  $('cloudDetails').open=!!emailNotice||settings.enableEmail;
   cloudSaveResult('Alert settings saved. '+channels+'.'+phone+(realCloud?' '+(phoneIssue?'Cloud push registration needs attention.':settings.enablePush?'Cloud push enabled on this device.':'Cloud push disabled.'):' Cloud delivery is simulated in Demo Mode.')+emailNotice,!!phoneIssue||!!emailNotice);
  }catch(error){
   $('cloudDetails').open=true;
@@ -1154,17 +1155,47 @@ async function refreshRemoteCloud(){
  return remoteRefresh;
 }
 if(realCloud)setInterval(()=>{if(remoteViewer)void refreshRemoteCloud();},15000);
+function resetEmailControls(message='Checking email confirmation…'){
+ ++emailStatusRequest;
+ const enabled=realCloud&&!!demoCloud?.signedIn&&$('cloudAlerts').elements.enableEmail.checked;
+ $('alertEmailVerification').hidden=!enabled;
+ $('sendAlertEmailCode').hidden=true;
+ $('testCloudEmail').hidden=true;
+ $('alertEmailCodeFields').hidden=true;
+ $('alertEmailCode').value='';
+ $('cloudEmailDeliveryStatus').textContent=enabled?message:'';
+}
 async function refreshEmailDeliveryStatus(){
+ const request=++emailStatusRequest,account=demoCloud?.active;
+ const form=$('cloudAlerts').elements;
+ if(!realCloud||!demoCloud?.signedIn||!form.enableEmail.checked||alertDraft)return null;
+ const email=form.email.value.trim();
+ const current=()=>request===emailStatusRequest&&account===demoCloud?.active&&form.enableEmail.checked&&form.email.value.trim()===email&&!alertDraft;
  const target=$('cloudEmailDeliveryStatus');
  try{
   const result=await demoCloud.emailStatus();
+  if(!current())return null;
+  const confirmed=result.enabled&&result.verified&&!result.simulated;
+  const canConfirm=result.enabled&&!confirmed&&!result.simulated&&result.ready;
+  $('sendAlertEmailCode').hidden=!canConfirm;
+  $('testCloudEmail').hidden=!confirmed||!result.ready;
+  if(!canConfirm){$('alertEmailCodeFields').hidden=true;$('alertEmailCode').value='';}
   const last=result.lastDelivery;
-  target.textContent=(result.verified?'Alert email confirmed.':'Alert email not confirmed.')+(last?' Last tank email: '+last.state+' ('+new Date(last.eventAt).toLocaleString()+').':' No tank emails queued for this address.');
- }catch(error){target.textContent='Unable to check email delivery: '+error.message;}
+  target.textContent=confirmed?'Email confirmed.':result.simulated?'Use a real email address for alert emails.':!result.enabled?'Save Alert Settings to enable email alerts.':'Email not confirmed.';
+  if(!result.ready)target.textContent+=' Email delivery is not configured.';
+  if(confirmed)target.textContent+=last?' Last tank email: '+last.state+' ('+new Date(last.eventAt).toLocaleString()+').':' No tank emails queued for this address.';
+  return result;
+ }catch(error){
+  if(current()){
+   $('sendAlertEmailCode').hidden=true;$('testCloudEmail').hidden=true;$('alertEmailCodeFields').hidden=true;
+   target.textContent='Unable to check email confirmation: '+error.message+'. Refresh Cloud Settings to retry.';
+  }
+  return null;
+ }
 }
 $('testCloudEmail').onclick=async()=>{
  if(!realCloud||!demoCloud?.signedIn||cloudSaveBusy||cloudAccountBusy)return;
- if(alertDraft){cloudSaveResult('Save Alert Settings before sending a test email.',true);return;}
+ if(alertDraft||$('testCloudEmail').hidden)return;
  const button=$('testCloudEmail');button.disabled=true;cloudSaveBusy=true;
  try{await demoCloud.testAlertEmail();cloudSaveResult('Test email sent. Check your inbox and spam folder.');}
  catch(error){cloudSaveResult('Email test failed: '+error.message,true);}
@@ -1172,13 +1203,14 @@ $('testCloudEmail').onclick=async()=>{
 };
 async function confirmAlertEmail(withCode){
  if(!realCloud||!demoCloud?.signedIn||cloudSaveBusy||cloudAccountBusy)return;
- if(alertDraft){cloudSaveResult('Save Alert Settings before confirming your email.',true);return;}
+ if(alertDraft||$('sendAlertEmailCode').hidden)return;
  const control=$('sendAlertEmailCode'),confirmButton=$('confirmAlertEmailCode');
  cloudSaveBusy=true;control.disabled=confirmButton.disabled=true;
  try{
   const result=await demoCloud.verifyAlertEmail(withCode?$('alertEmailCode').value.trim():undefined);
   $('alertEmailCode').value='';
   $('alertEmailCodeFields').hidden=result.status!=='sent';
+  if(result.status==='verified')$('sendAlertEmailCode').hidden=true;
   cloudSaveResult(result.status==='sent'?'Confirmation email sent. Enter the code below.':'Alert email address confirmed. Future tank alerts will be emailed.');
   void refreshEmailDeliveryStatus();
  }catch(error){cloudSaveResult(error.message,true);}
