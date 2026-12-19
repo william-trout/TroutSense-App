@@ -44,6 +44,7 @@ export class DemoCloud {
  get active(){return this.#account?.id??null;}
  get signedIn(){return !!this.#account;}
  signOut(){try{if(this.signedIn&&this.online){const result=this.#request('DELETE','/sessions/current');if(result instanceof Promise)result.catch(()=>{});}}finally{this.#session=null;this.#account=null;this.#emailVerification=null;this.#events=[];this.#eventsLoaded=false;this.#alertStates={};this.#relayState.clear();this.#config.clear();}}
+ async deleteAccount(password){const owner=this.active,result=await this.#request('POST','/accounts/current/delete',{password,confirm:true});for(const [id,r] of this.#registered)if(r.owner===owner){this.#registered.delete(id);this.#devices.delete(id);}this.#account=null;this.signOut();return result;}
  async sample(){if(this.signedIn)return;try{return await this.authenticate(DEFAULT_CLOUD_URL,SAMPLE_ACCOUNT,SAMPLE_PASSWORD,false);}catch(e){if(e.code!=='INVALID_LOGIN')throw e;return this.authenticate(DEFAULT_CLOUD_URL,SAMPLE_ACCOUNT,SAMPLE_PASSWORD,true,null,SAMPLE_EMAIL);}}
  claim(id,code,alerts){return map(this.#request('POST','/relay-claims',{relayId:id,ownershipCode:code,...(alerts===undefined?{}:{alerts})}),x=>{this.#account=x.account;this.#emailVerification=null;this.#adoptClaim(x.claim);});}
  async ensureDemoCredential(id){if(!this.owned(id))throw Error("Sign in as the relay owner.");if(!this.#devices.has(id)){const result=await this.#request("POST","/relays/"+id+"/demo-credential",{});this.#adoptClaim({relayId:id,...result});}}

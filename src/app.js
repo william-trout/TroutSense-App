@@ -49,7 +49,7 @@ function installerRelay(){try{return JSON.parse(sessionStorage.getItem(installer
 function rememberInstaller(id){try{sessionStorage.setItem(installerKey,JSON.stringify({account:demoCloud.active,id}));}catch{}}
 
 let accountConfigSync=null,accountConfigurationOwner=null;
-let alertDraft=false,cloudFormAccount=null,localNotificationEnabled=false,cloudAccountBusy=false,relaySetupBusy=false,cloudSaveBusy=false;
+let alertDraft=false,cloudFormAccount=null,localNotificationEnabled=false,cloudAccountBusy=false,accountDeletionBusy=false,relaySetupBusy=false,cloudSaveBusy=false;
 const sandboxStorage=new Map();
 const $=id=>document.getElementById(id),load=(k,f)=>{try{return JSON.parse(demoMode?sandboxStorage.get(k)??'null':localStorage.getItem(k))??f;}catch{return f;}},save=(k,v)=>{const json=JSON.stringify(v);if(demoMode)sandboxStorage.set(k,json);else localStorage.setItem(k,json);};
 let tanks=load('tanks',[]).map(({capacityLiters,...t})=>({...t,alert:{...t.alert,hysteresis:DEFAULT_ALERT.hysteresis}})),readings=load('readings',{}),aliases=load('aliases',{}),sensorNames=load('sensorNames',{}),states=load('alerts',{}),devices=new Map(),latestDiag=null,scanActive=false;
@@ -671,6 +671,7 @@ function renderAccountPanels(){
   if(panel.dataset.identity!==identity){panel.dataset.identity=identity;resetAccountFields(panel,account);}
   for(const control of panel.querySelector('[data-account-fields]').querySelectorAll('input,button'))control.disabled=!cloudAccountAvailable||cloudAccountBusy;
   const signOut=panel.querySelector('[data-account-signout]');signOut.hidden=!account;signOut.disabled=cloudAccountBusy||relaySetupBusy;
+  const remove=panel.querySelector('[data-account-delete]');remove.hidden=!account;remove.disabled=cloudAccountBusy||relaySetupBusy||cloudSaveBusy||remoteWriteBusy;
  }
 }
 function clearCloudCredentials(){
@@ -733,6 +734,31 @@ for(const panel of optionalAccountPanels){
  panel.addEventListener('toggle',()=>{if(!panel.open)resetAccountFields(panel,demoCloud?.account);});
 }
 $('editor').addEventListener('close',()=>{remoteTankEdit=null;$('tankCloudAccount').open=false;resetAccountFields($('tankCloudAccount'),demoCloud?.account);});
+for(const panel of optionalAccountPanels)panel.querySelector('[data-account-delete]').onclick=()=>{
+ if(!demoCloud?.signedIn||cloudAccountBusy||relaySetupBusy||cloudSaveBusy||remoteWriteBusy)return;
+ const f=$('deleteAccountForm');f.reset();$('deleteAccountError').textContent='';$('deleteAccountName').textContent=demoCloud.account.name;$('deleteAccountDialog').showModal();
+};
+$('cancelDeleteAccount').onclick=()=>$('deleteAccountDialog').close();
+$('deleteAccountDialog').addEventListener('cancel',e=>{if(accountDeletionBusy)e.preventDefault();});
+$('deleteAccountForm').onsubmit=async e=>{
+ e.preventDefault();if(!demoCloud?.signedIn||cloudAccountBusy||relaySetupBusy||cloudSaveBusy||remoteWriteBusy)return;
+ const f=e.currentTarget,owner=demoCloud.active,relayIds=new Set(demoCloud.account.relayIds);
+ accountDeletionBusy=cloudAccountBusy=true;renderAccountPanels();$('deleteAccountError').textContent='';
+ const controls=[...f.querySelectorAll('button,input')];for(const x of controls)x.disabled=true;
+ try{
+  if(liveDelivery)await liveDelivery;if(remoteRefresh)await remoteRefresh;
+  await demoCloud.deleteAccount(f.elements.password.value);
+  dropCloudOnlyTanks(owner);
+  for(const [id,account] of Object.entries(tankCloudOwners))if(account===owner)delete tankCloudOwners[id];
+  delete tankCloudBases[owner];delete tankSyncQueues[owner];delete relayReleaseQueues[owner];syncStorage();save('relayReleaseQueues',relayReleaseQueues);
+  relays=relays.filter(r=>!relayIds.has(r.id));save('relays',relays);
+  if(installerRelay()?.account===owner)sessionStorage.removeItem(installerKey);
+  accountConfigSync=null;cloudView=null;healthRelayId='';cloudFormAccount=null;liveAssignmentBaseline.clear();remoteViewer=realAccountMode;
+  clearCloudCredentials();persist();$('deleteAccountDialog').close();f.reset();if(demoMode)drawDemo();else{renderTanks();renderRelays();renderCloud();}
+  status('Cloud account permanently deleted. Local Bluetooth tanks are retained.');
+ }catch(error){$('deleteAccountError').textContent=error.message??String(error);}
+ finally{accountDeletionBusy=cloudAccountBusy=false;for(const x of controls)x.disabled=false;renderAccountPanels();}
+};
 for(const panel of optionalAccountPanels)panel.querySelector('[data-account-signout]').onclick=e=>{e.preventDefault();e.stopPropagation();signOutCloud();};
 $('relayCloudDetails').addEventListener('toggle',()=>{if(!$('relayCloudDetails').open){const f=$('relayForm').elements;if(!f.password.required)f.password.value='';setPasswordVisibility($('relayShowCloudPassword'),false);}});
 function renderCloud(){
@@ -1110,7 +1136,7 @@ $('resumeVirtualRelay').onclick=()=>run(async()=>{
  finally{cloudAccountBusy=false;drawDemo();void deliverDemoRelay();}
 });
 async function refreshRemoteCloud(){
- if(!remoteViewer||!demoCloud?.signedIn||!demoCloud.online)return;
+ if(accountDeletionBusy||!remoteViewer||!demoCloud?.signedIn||!demoCloud.online)return;
  if(remoteRefresh)return remoteRefresh;
  const owner=demoCloud.active;
  remoteRefresh=(async()=>{
@@ -1199,7 +1225,7 @@ function deliverLiveDemoRelay(){
  return liveDelivery;
 }
 function deliverDemoRelay(){
- if(!demoMode)return;
+ if(accountDeletionBusy||!demoMode)return;
  if(liveDemo)return deliverLiveDemoRelay();
  syncDemoAccount();
  const configured=demoRelayConfigured();

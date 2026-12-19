@@ -135,6 +135,14 @@ export class MockCloudApi {
    return [200,{ok:true,command}];
   }
   const a=this.#account(url,bearer);
+  if(method==='POST'&&p==='/accounts/current/delete')return (async()=>{
+   if(b?.confirm!==true)reject(400,'CONFIRM_DELETE','Confirm permanent deletion.');
+   if(!validLoginPassword(b?.password)||await passwordDigest(b.password)!==a.digest)reject(401,'INVALID_LOGIN','Invalid demo account or password.');
+   for(const [key,value] of this.#sessions)if(value===a)this.#sessions.delete(key);
+   for(const [key,value] of this.#keys)if(value.owner===a)this.#keys.delete(key);
+   for(const [key,value] of this.#relays)if(value.owner===a)this.#relays.delete(key);
+   this.#accounts.delete(JSON.stringify([url,a.name.toLowerCase()]));return [200,{ok:true}];
+  })();
   if(method==='GET'&&p==='/sessions/current')return [200,{account:this.#public(a)}];
   if(method==='DELETE'&&p==='/sessions/current'){this.#sessions.delete(bearer);return [200,{ok:true}];}
   if(method==='POST'&&p==='/relay-claims'){
