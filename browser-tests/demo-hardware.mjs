@@ -416,6 +416,9 @@ try{
  const isolated=await page.evaluate(keys=>({data:Object.fromEntries(keys.map(k=>[k,localStorage.getItem(k)])),token:sessionStorage.getItem('cloudToken')}),Object.keys(sentinel));
  assert.deepEqual(isolated.data,sentinel);assert.equal(isolated.token,'real-token-sentinel');
  assert.deepEqual(externalRequests,[]);
+ await page.locator('#demoSettings').evaluate(e=>e.open=false);
+ assert.equal(await page.locator('#demoSettings').getAttribute('open'),null);
+ assert.equal(await page.locator('#demoExit').isVisible(),true);
  await page.locator('#demoExit').click();await page.waitForURL(u=>!u.searchParams.has('demo'));
  await page.locator('#tanks').getByText('REAL TANK',{exact:true}).waitFor();
  assert.equal(await page.locator('#tanks article').count(),1);

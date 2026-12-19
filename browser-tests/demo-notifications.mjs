@@ -33,6 +33,7 @@ try{
  const openAlerts=async tank=>{await tank.getByRole('button',{name:'Alerts',exact:true}).click();await page.locator('#alertsDialog').waitFor();};
  const closeAlerts=async()=>{await page.locator('#cancelAlerts').click();await page.locator('#alertsDialog').waitFor({state:'hidden'});};
  await openAlerts(fresh);
+ assert.equal(await page.locator('#alertForm input[name="confirm"]').inputValue(),'1');
  assert.equal(await toggle.isVisible(),true);
  await toggle.click();
  await page.waitForFunction(()=>!document.getElementById('notification').disabled&&window.permissionRequests===1);

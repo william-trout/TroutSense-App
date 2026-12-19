@@ -70,7 +70,7 @@ public class TankMonitorPlugin extends Plugin {
         if(s==null){s=new TankAlertState(prefs(c).getLong("sent:"+id,0));states.put(id,s);}
         double threshold=a.optDouble("threshold"),h=a.optDouble("hysteresis",2);
         boolean over="over".equals(a.optString("direction"));
-        int confirm=a.optInt("confirm",3);
+        int confirm=a.optInt("confirm",1);
         long repeat=(long)(a.optDouble("repeatMinutes",60)*60000);
         String settings=full+":"+empty+":"+over+":"+threshold+":"+confirm+":"+repeat+":"+h;
         double percent=Double.isFinite(mm)&&mm>=0?Math.max(0,Math.min(100,100*(empty-mm)/(empty-full))):Double.NaN;

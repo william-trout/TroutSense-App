@@ -1320,7 +1320,7 @@ $('demoApiMode').onchange=()=>{
  // Replace rather than add a history entry for the obsolete API session.
  rememberDemoApiMode(mode);url.searchParams.set('demo','1');url.searchParams.set('demoApi',mode);url.searchParams.set('appBuild',__TANK_APP_VERSION__);location.replace(url.href);
 };
-$('demoToggle').onclick=$('demoExit').onclick=()=>run(async()=>{pauseDemo();await ble.stop();navigateMode(!demoMode);});
+$('demoToggle').onclick=$('demoExit').onclick=e=>{e.preventDefault();e.stopPropagation();return run(async()=>{pauseDemo();await ble.stop();navigateMode(!demoMode);});};
 $('demoPause').onclick=()=>run(async()=>{if(!demoMode)return;if(demoBrowserInterrupted||!ble.isScanning()){demo.phonePaused=false;await startMonitoring({manual:true});}else demo.phonePaused=!demo.phonePaused;drawDemo();});
 $('demoStep').onclick=()=>{if(!demoMode)return;pauseDemo();stepDemo(true);};
 $('demoReset').onclick=()=>{if(demoMode&&confirm('Reset virtual devices, tanks and relay settings? Live settings will not change.'))location.reload();};

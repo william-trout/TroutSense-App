@@ -1,5 +1,5 @@
 export const MINUTE=60000;
-export const DEFAULT_ALERT={enabled:false,direction:'over',threshold:80,confirm:3,repeatMinutes:60,hysteresis:2};
+export const DEFAULT_ALERT={enabled:false,direction:'over',threshold:80,confirm:1,repeatMinutes:60,hysteresis:2};
 export function validTank(t){return t&&typeof t.id==='string'&&t.id.length<=80&&typeof t.name==='string'&&t.name.trim().length>0&&t.name.length<=80&&Number.isFinite(t.fullMm)&&t.fullMm>=0&&Number.isFinite(t.emptyMm)&&t.emptyMm>t.fullMm&&t.emptyMm<=15000&&typeof t.alert?.enabled==='boolean'&&['over','under'].includes(t.alert.direction)&&Number.isFinite(t.alert.threshold)&&t.alert.threshold>=0&&t.alert.threshold<=100&&Number.isInteger(t.alert.confirm)&&t.alert.confirm>=1&&t.alert.confirm<=20&&Number.isFinite(t.alert.repeatMinutes)&&t.alert.repeatMinutes>=1&&t.alert.repeatMinutes<=1440&&Number.isFinite(t.alert.hysteresis)&&t.alert.hysteresis>=0&&t.alert.hysteresis<=20;}
 export function level(t,r){if(!r||r.distanceMm==null||!Number.isFinite(r.distanceMm)||!validTank(t))return null;return Math.max(0,Math.min(100,100*(t.emptyMm-r.distanceMm)/(t.emptyMm-t.fullMm)));}
 export function fresh(r,now=Date.now(),minutes=35){return !!r&&Number.isFinite(r.observedAt)&&r.observedAt<=now+5000&&now-r.observedAt<=minutes*MINUTE;}

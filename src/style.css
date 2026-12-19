@@ -94,3 +94,7 @@ dialog .cloud-account-panel{padding:9px;border:1px solid #d5e1e3;border-radius:7
 dialog{overflow-anchor:none;scrollbar-gutter:stable}
 dialog h2[autofocus]:focus:not(:focus-visible){outline:none}
 #captureEmptyDistance{padding:0;min-height:36px;font-size:inherit}
+
+/* Keep Exit Demo available even when the demo settings are collapsed. */
+#demoSettings>summary .demo-settings-heading{display:inline-flex;align-items:center;justify-content:space-between;gap:8px;vertical-align:middle;width:calc(100% - 1.25em);min-width:0}
+#demoExit{flex:none;white-space:nowrap;margin:0 0 0 auto;padding:4px 0;min-height:36px}

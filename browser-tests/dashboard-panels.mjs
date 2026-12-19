@@ -45,7 +45,9 @@ try{
  }
  await page.setViewportSize({width:384,height:832});
  // Demo has separate state. Discovery alone must not count as a defined device.
- await page.goto(base+'?demo=1');assert.equal(await page.locator('#demoSettings').getAttribute('open'),null);await page.locator('#demoSettings > summary').click();
+ await page.goto(base+'?demo=1');assert.equal(await page.locator('#demoSettings').getAttribute('open'),null);
+ for(const width of [320,384,768]){await page.setViewportSize({width,height:832});assert.equal(await page.locator('#demoExit').isVisible(),true);assert.equal(await page.locator('#demoSettings > summary').evaluate(e=>e.scrollWidth<=e.clientWidth),true);}
+ await page.setViewportSize({width:384,height:832});await page.locator('#demoSettings > summary').click();
  await page.getByText('4 Qualified Devices Found',{exact:true}).waitFor();
  await assertPanels(false,false,true);
  await page.locator('#demoSamples').click();
