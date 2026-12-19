@@ -47,9 +47,66 @@ jobs:
         env:
           FCM_ANDROID_CONFIG_JSON: ${{ secrets.FCM_ANDROID_CONFIG_JSON }}
       - run: npx cap sync android
-      - run: cd android && ./gradlew assembleDebug
+      - name: Build and verify signed Android release
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing required signing secret: $name"
+              exit 1
+            fi
+          done
+          umask 077
+          export ANDROID_KEYSTORE_FILE="$(mktemp "$RUNNER_TEMP/troutsense-XXXXXX.jks")"
+          trap 'rm -f "$ANDROID_KEYSTORE_FILE"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_FILE"
+          unset ANDROID_KEYSTORE_BASE64
+          keytool -list -keystore "$ANDROID_KEYSTORE_FILE" -storepass:env ANDROID_KEYSTORE_PASSWORD -alias "$ANDROID_KEY_ALIAS" >/dev/null
+          cat >> android/app/build.gradle <<'GRADLE'
+
+          android {
+              signingConfigs {
+                  troutsenseRelease {
+                      storeFile file(System.getenv("ANDROID_KEYSTORE_FILE"))
+                      storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                      keyAlias System.getenv("ANDROID_KEY_ALIAS")
+                      keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+                  }
+              }
+              buildTypes {
+                  release {
+                      signingConfig signingConfigs.troutsenseRelease
+                  }
+              }
+          }
+          GRADLE
+          (cd android && ./gradlew --no-daemon assembleRelease bundleRelease)
+          apksigner="$(find "${ANDROID_HOME:?}/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          test -x "$apksigner"
+          expected="$(keytool -exportcert -keystore "$ANDROID_KEYSTORE_FILE" -storepass:env ANDROID_KEYSTORE_PASSWORD -alias "$ANDROID_KEY_ALIAS" | sha256sum | cut -d' ' -f1)"
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          bundle=android/app/build/outputs/bundle/release/app-release.aab
+          verification="$("$apksigner" verify --verbose --print-certs "$apk")"
+          printf '%s\n' "$verification"
+          actual="$(printf '%s\n' "$verification" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
+          test "$expected" = "$actual"
+          jarsigner -verify "$bundle"
+          bundle_cert="$(keytool -printcert -jarfile "$bundle" -rfc | openssl x509 -outform DER | sha256sum | cut -d' ' -f1)"
+          test "$expected" = "$bundle_cert"
+          echo "APK and AAB verified against the release signing certificate."
       - uses: actions/upload-artifact@v4
         with:
-          name: tank-monitor-debug-apk
-          path: android/app/build/outputs/apk/debug/*.apk
-
+          name: tank-monitor-release-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tank-monitor-release-aab
+          path: android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
