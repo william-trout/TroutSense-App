@@ -38,6 +38,8 @@ try{
    return [read('myTanksPanel'),read('cloudAccountSettings')];
   });
   assert.deepEqual(styles[0],styles[1]);
+  const headingSizes=await page.locator('details > summary').evaluateAll(headers=>[...new Set(headers.map(h=>getComputedStyle(h).fontSize))]);
+  assert.deepEqual(headingSizes,[styles[0][1]],'Every collapsible heading has the same font size');
   assert.equal(await account.locator('summary').evaluate(e=>e.scrollWidth<=e.clientWidth),true);
   assert.equal(await accountState.evaluate(e=>getComputedStyle(e).whiteSpace), 'normal');
  }
@@ -94,3 +96,4 @@ try{
  assert.deepEqual(errors,[]);
  console.log('Dashboard disclosure regression passed: startup matrix, consistent account heading, required relay account, sign-out/in, independent manual panels, discovery/reading redraws, add and remove transitions.');
 }finally{await browser?.close();server.kill();}
+
