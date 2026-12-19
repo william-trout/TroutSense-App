@@ -37,7 +37,16 @@ try{sessionStorage.removeItem('tankMonitor.liveDemoRegistration');}catch{}
 for(const links of document.querySelectorAll('[data-recovery-links]')){links.hidden=demoMode&&!liveDemo;if(!links.hidden){links.querySelector('[data-forgot-username]').href=deployment.cloudUrl+'/forgot-username';links.querySelector('[data-forgot-password]').href=deployment.cloudUrl+'/forgot-password';links.querySelector('[data-account-settings]').href=deployment.cloudUrl+'/account';}}
 const cloudEnvironment=deployment.environment==='staging'?'Staging':'Production';
 installModalScrollLock();
-let demo=demoMode?new DemoHardware(Date.now(),liveDemo?{relayId:'02'+Array.from(crypto.getRandomValues(new Uint8Array(5)),n=>n.toString(16).padStart(2,'0')).join('').toUpperCase(),realClock:true}:{}):null,demoTimer=null,demoHiddenAt=null,demoBrowserInterrupted=false,demoCatchingUp=false;
+function persistentVirtualRelayMac(){
+ const key='tankMonitor.virtualRelayMac';
+ try{
+  const saved=localStorage.getItem(key)??JSON.parse(localStorage.getItem('tankMonitor.virtualInstaller')??sessionStorage.getItem('tankMonitor.virtualInstaller')??'null')?.id;
+  if(/^02[A-F0-9]{10}$/.test(saved??'')){localStorage.setItem(key,saved);return saved;}
+ }catch{}
+ const id='02'+Array.from(crypto.getRandomValues(new Uint8Array(5)),n=>n.toString(16).padStart(2,'0')).join('').toUpperCase();
+ try{localStorage.setItem(key,id);}catch{}return id;
+}
+let demo=demoMode?new DemoHardware(Date.now(),liveDemo?{relayId:persistentVirtualRelayMac(),realClock:true}:{}):null,demoTimer=null,demoHiddenAt=null,demoBrowserInterrupted=false,demoCatchingUp=false;
 const ble=demoMode?demo:realBle;
 const realAccountMode=!demoMode&&deployment.environment==='staging'&&deployment.allowLiveDemoApi;
 const realCloud=liveDemo||realAccountMode,cloudAccountAvailable=demoMode||realAccountMode;
@@ -46,7 +55,7 @@ let remoteViewer=realAccountMode,cloudView=null,remoteRefresh=null,remoteTankEdi
 let liveAssignmentBaseline=new Map();
 const installerKey='tankMonitor.virtualInstaller';
 function installerRelay(){try{return JSON.parse(localStorage.getItem(installerKey)??sessionStorage.getItem(installerKey));}catch{return null;}}
-function rememberInstaller(id){try{const value=JSON.stringify({account:demoCloud.active,id});localStorage.setItem(installerKey,value);sessionStorage.setItem(installerKey,value);}catch{}}
+function rememberInstaller(id){try{const value=JSON.stringify({account:demoCloud.active,id});localStorage.setItem(installerKey,value);localStorage.setItem('tankMonitor.virtualRelayMac',id);sessionStorage.setItem(installerKey,value);}catch{}}
 function existingVirtualRelayIds(){return liveDemo?(demoCloud?.account?.relayIds??[]).filter(id=>/^02[A-F0-9]{10}$/.test(id)):[];}
 function updateResumeRelayControls(){
  const ids=existingVirtualRelayIds(),show=remoteViewer&&ids.length>0;
@@ -338,6 +347,7 @@ $('relayForm').onsubmit=async e=>{e.preventDefault();if(relaySetupBusy||cloudAcc
    for(const b of buttons)b.disabled=true;
    relaySubmitStatus(demoMode&&!demoCloud.owned(id)?'Provisioning Relay…':'Saving Relay…');
    if(demoMode){
+    if(liveDemo&&liveDelivery)await liveDelivery;
     if(demo.relay.busy)throw Error('Wait for the relay firmware update to finish.');
     const prior=relays.find(r=>r.id===id);
     const simulateFailure=$('demoWifiFailure').checked&&network!==prior?.network&&!!network;
@@ -358,7 +368,7 @@ $('relayForm').onsubmit=async e=>{e.preventDefault();if(relaySetupBusy||cloudAcc
     }
     // Do not create an incomplete new relay on cancel or failed registration.
     if(liveDemo){if(!claiming&&remoteViewer)throw Error('This relay is already managed by another installation. View its cloud readings without provisioning it again.');remoteViewer=false;cloudView=null;rememberInstaller(id);await demoCloud.ensureDemoCredential(id);}
-    saveDemoRelay(id,name,tankIds,network);if(liveDemo)await deliverDemoRelay();if(demoCloud.account){const login=$('cloud').elements;login.account.value=demoCloud.account.name;login.url.value=demoCloud.account.url;}clearRelaySecrets();$('relayDialog').close();
+    if(liveDemo)await commitLiveRelaySetup(id,name,tankIds,network);else saveDemoRelay(id,name,tankIds,network);if(demoCloud.account){const login=$('cloud').elements;login.account.value=demoCloud.account.name;login.url.value=demoCloud.account.url;}clearRelaySecrets();$('relayDialog').close();
     if(claiming&&demoCloud.account.alerts.enablePush){
      const phoneIssue=!localNotificationEnabled?await enablePhoneNotifications():'';
      if(liveDemo&&!phoneIssue){try{await enableCloudPush(demoCloud);}catch(error){cloudSaveResult('Cloud preferences saved. '+error.message+' Use Send Cloud Push Test in Cloud Notifications to enable push on this device.',true);}}
@@ -374,11 +384,25 @@ $('relayForm').onsubmit=async e=>{e.preventDefault();if(relaySetupBusy||cloudAcc
    }else{
     relays=[...relays.filter(x=>x.id!==id),{id,name,tankIds}];save('relays',relays);$('relayDialog').close();renderRelays();renderTanks();
    }
-  }catch(e){showRelayError(e);}finally{relaySetupBusy=false;for(const b of buttons)b.disabled=false;}
+  }catch(e){showRelayError(e);if(liveDemo&&demoCloud?.owned(editingRelay))updateRelayAccountControls();}finally{relaySetupBusy=false;for(const b of buttons)b.disabled=false;if(liveDemo)void deliverDemoRelay();}
 };
 $('cancelRelay').onclick=()=>{if(relaySetupBusy)return;clearRelaySecrets();$('relayDialog').close();};
 $('relayDialog').addEventListener('cancel',e=>{e.preventDefault();$('cancelRelay').click();});
-$('removeRelay').onclick=()=>run(async()=>{if(remoteRelayEdit){const {owner,prior}=remoteRelayEdit;if(owner!==demoCloud.active||!confirm('Remove and release this relay from the Cloud account? Its ownership code can be reused. Tank settings will be retained.'))return;if(!Number.isSafeInteger(prior.claimedAt))throw Error('Refresh Cloud settings before releasing this relay.');relayReleaseQueues[owner]=[...(relayReleaseQueues[owner]??[]).filter(op=>op.id!==prior.relayId),{id:prior.relayId,claimedAt:prior.claimedAt}];save('relayReleaseQueues',relayReleaseQueues);relays=relays.filter(r=>r.id!==prior.relayId);save('relays',relays);$('relayDialog').close();renderRelays();status('Relay removed locally. Cloud release pending.');await refreshRemoteCloud();return;}if(relaySetupBusy||!confirm('Remove this relay from this phone? Tank settings will be retained.'))return;relays=relays.filter(r=>r.id!==editingRelay);save('relays',relays);if(demoMode){deliverDemoRelay();drawDemo();}clearRelaySecrets();$('relayDialog').close();renderRelays();renderTanks();});
+$('removeRelay').onclick=()=>run(async()=>{if(remoteRelayEdit){const {owner,prior}=remoteRelayEdit;if(owner!==demoCloud.active||!confirm('Remove and release this relay from the Cloud account? Its ownership code can be reused. Tank settings will be retained.'))return;if(!Number.isSafeInteger(prior.claimedAt))throw Error('Refresh Cloud settings before releasing this relay.');relayReleaseQueues[owner]=[...(relayReleaseQueues[owner]??[]).filter(op=>op.id!==prior.relayId),{id:prior.relayId,claimedAt:prior.claimedAt}];save('relayReleaseQueues',relayReleaseQueues);relays=relays.filter(r=>r.id!==prior.relayId);save('relays',relays);$('relayDialog').close();renderRelays();status('Relay removed locally. Cloud release pending.');await refreshRemoteCloud();return;}if(liveDemo&&demoCloud.owned(editingRelay)){
+ if(relaySetupBusy||!confirm('Release this virtual relay from the Cloud account? Its original ownership code can be reused for the same relay. Tank settings will be retained.'))return;
+ const id=editingRelay;relaySetupBusy=true;
+ try{
+  if(liveDelivery)await liveDelivery;
+  await demoCloud.refreshRelays();
+  const r=demoCloud.relayState(id);if(!r||!Number.isSafeInteger(r.claimedAt))throw Error('Refresh Cloud settings before releasing this relay.');
+  await demoCloud.releaseRelay(id,r.claimedAt);
+  relays=relays.filter(r=>r.id!==id);save('relays',relays);
+  demo.relayOnline=false;demo.queue.clear();demo.delivered.clear();liveAssignmentBaseline.delete(id);
+  await demoCloud.refreshRelays();
+  clearRelaySecrets();$('relayDialog').close();drawDemo();status('Relay released. Reuse the original ownership code for this same virtual relay.');
+ }finally{relaySetupBusy=false;void deliverDemoRelay();}
+ return;
+ }if(relaySetupBusy||!confirm('Remove this relay from this phone? Tank settings will be retained.'))return;relays=relays.filter(r=>r.id!==editingRelay);save('relays',relays);if(demoMode){deliverDemoRelay();drawDemo();}clearRelaySecrets();$('relayDialog').close();renderRelays();renderTanks();});
 function tankGraphic(t,p){const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 110 84');svg.setAttribute('role','img');svg.setAttribute('aria-label',p===null?'Level unknown':p.toFixed(1)+' percent full');svg.classList.add('tank-graphic');
  const shape=(tag,attrs)=>{const e=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,v);svg.append(e);return e;};
  const color=tankColor(t);shape('rect',{x:5,y:7,width:100,height:70,rx:7,fill:'#e7eef0'});
@@ -1030,6 +1054,37 @@ $('relayRestart').onclick=()=>run(()=>{
 function accountTankDefinitions(){
  return tanks.filter(t=>tankMacs[t.id]).map(t=>({id:t.id,name:t.name,color:tankColorKey(t),fullMm:t.fullMm,emptyMm:t.emptyMm,sensorMac:tankMacs[t.id],alert:{...t.alert}}));
 }
+// Provision owns the selected sensor MACs. Merge missing definitions without
+// replacing existing cloud settings, then explicitly save the relay assignment.
+async function commitLiveRelaySetup(id,name,tankIds,network){
+ const selected=new Set(tankIds.map(id=>tankMacs[id]).filter(Boolean).map(mac=>mac.toUpperCase()));
+ const local=accountTankDefinitions();
+ const remote=await demoCloud.readAccountConfiguration();
+ const merged=[...(remote.tanks??[])];
+ for(const def of local){
+  if(!merged.some(t=>t.sensorMac.toUpperCase()===def.sensorMac.toUpperCase())){
+   merged.push(merged.some(t=>t.id===def.id)?{...def,id:crypto.randomUUID()}:def);
+  }
+ }
+ let revision=remote.revision;
+ if(JSON.stringify(merged)!==JSON.stringify(remote.tanks)){
+  const saved=await demoCloud.saveAccountConfiguration(merged,revision);revision=saved.revision;
+ }
+ const chosen=merged.filter(t=>selected.has(t.sensorMac.toUpperCase()));
+ if(chosen.length!==selected.size)throw Error('A selected tank could not be matched. Review the tank assignments and save again.');
+ await demoCloud.refreshRelays();
+ const prior=demoCloud.relayState(id);
+ if(!prior)throw Error('Relay registered, but its Cloud configuration is not yet available. Retry Setup.');
+ await demoCloud.saveRelaySettings(id,chosen,name,prior.tankIds,prior.name);
+ await demoCloud.refreshRelays();
+ const confirmed=demoCloud.relayState(id);
+ const ids=chosen.map(t=>t.id);
+ if(!confirmed||JSON.stringify([...confirmed.tankIds].sort())!==JSON.stringify([...ids].sort()))throw Error('Relay registered, but tank assignments could not be confirmed. Retry Setup.');
+ restoreAccountTanks(merged);
+ accountConfigurationOwner=demoCloud.active;accountConfigSync={id:demoCloud.active,revision,signature:JSON.stringify(accountTankDefinitions()),blocked:false};
+ liveAssignmentBaseline.set(id,JSON.stringify([name,[...ids].sort()]));
+ saveDemoRelay(id,name,ids,network);
+}
 function restoreAccountTanks(definitions){
  const prior=tankMacs,priorTanks=new Map(tanks.map(t=>[t.id,t]));
  tanks=definitions.map(({sensorMac,...t})=>t);
@@ -1262,7 +1317,7 @@ async function syncLiveAssignments(){
 let liveDelivery=null;
 function deliverLiveDemoRelay(){
  if(remoteViewer)return refreshRemoteCloud();
- if(cloudAccountBusy)return liveDelivery;
+ if(cloudAccountBusy||relaySetupBusy)return liveDelivery;
  if(liveDelivery)return liveDelivery;
  liveDelivery=(async()=>{
   {
@@ -1351,7 +1406,7 @@ function drawDemo(){
   };
   root.append(el('div',liveDemo?new Date(e.time).toLocaleTimeString()+' · '+cloudEnvironment.toUpperCase()+' ALERT EVENT · '+e.text+' · Email: '+details('email')+' · Push: '+details('push'):'+'+Math.round((e.time-demo.start)/60000)+' min · CLOUD DELIVERY · '+e.text+' · '+[e.email?'Email':'',e.push?'Notification':''].filter(Boolean).join(' + ')+' (Simulated)','demo-event demo-alert'));
  }
- for(const e of demo.events){const item=el('div','+'+e.minute+' min · '+(e.kind==='initial'?'ALERT':e.kind==='repeat'?'REPEAT':'CLEARED')+' · '+e.text+' · '+e.source,'demo-event '+(e.kind==='cleared'?'cleared':'demo-alert'));root.append(item);}
+ for(const e of demo.events){const item=el('div','+'+e.minute+' min · '+(e.kind==='initial'?'ALERT':e.kind==='repeat'?'REPEAT':'CLEARED')+' · '+e.text+' · Phone/local: '+e.source,'demo-event '+(e.kind==='cleared'?'cleared':'demo-alert'));root.append(item);}
  renderScanStatus();
  $('demoSamples').disabled=tanks.length>0;
  $('demoSampleRelay').disabled=!demoHasThreeTanks()||!!(configured&&demoCloud.owned(configured.id))||existingVirtualRelayIds().length>0;
