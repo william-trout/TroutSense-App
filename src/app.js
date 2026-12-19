@@ -853,8 +853,11 @@ $('cloudAlerts').onsubmit=async e=>{
   // A saved push opt-out also disables app-level phone alerts on this device.
   if(settings.enablePush)phoneIssue=await enablePhoneNotifications();
   if(demoCloud.active!==account)throw Error('Cloud account changed. Review alert settings and try again.');
+  // Register before enabling cloud push so an alert cannot be queued in the gap before the device exists.
+  if(realCloud&&settings.enablePush&&!phoneIssue){try{await enableCloudPush(demoCloud);}catch(error){phoneIssue=error.message;}}
+  if(demoCloud.active!==account)throw Error('Cloud account changed. Review alert settings and try again.');
   await demoCloud.saveAlerts(settings);
-  if(realCloud){try{if(settings.enablePush&&!phoneIssue)await enableCloudPush(demoCloud);else if(!settings.enablePush)await disableCloudPush(demoCloud);}catch(error){phoneIssue=error.message;}}
+  if(realCloud&&!settings.enablePush){try{await disableCloudPush(demoCloud);}catch(error){phoneIssue=error.message;}}
   if(!settings.enablePush)disablePhoneNotifications();
   loadAlertFields(demoCloud.account.alerts,false);
   const channels='Cloud Push: '+(settings.enablePush?'On':'Off')+' · Email: '+(settings.enableEmail?'On':'Off');
@@ -1321,7 +1324,15 @@ function drawDemo(){
  else if(configured&&demo.relayOnline&&!demoCloud.online)$('demoRelayStatus').textContent='Relay Wi-Fi Connected · Cloud API Unavailable · '+demo.queue.size+' latest readings queued';
  const root=$('demoEvents');root.replaceChildren();
  if(!demo.events.length&&!demoCloud.visibleEvents().length)root.append(el('p','No simulated alerts yet.'));
- for(const e of demoCloud.visibleEvents())root.append(el('div',(liveDemo?new Date(e.time).toLocaleTimeString()+' · '+cloudEnvironment.toUpperCase()+' ALERT EVENT · ':'+'+Math.round((e.time-demo.start)/60000)+' min · CLOUD DELIVERY · ')+e.text+' · '+[e.email?'Email':'',e.push?'Notification':''].filter(Boolean).join(' + ')+' (Simulated)','demo-event demo-alert'));
+ for(const e of demoCloud.visibleEvents()){
+  const details=channel=>{
+   const jobs=e.delivery?.filter(d=>d.channel===channel);
+   if(!jobs)return 'unknown (refresh cloud app)';
+   if(!jobs.length)return 'not queued';
+   return jobs.map(d=>d.state+(d.sentAt?' '+new Date(d.sentAt).toLocaleTimeString():'')).join(', ');
+  };
+  root.append(el('div',liveDemo?new Date(e.time).toLocaleTimeString()+' · '+cloudEnvironment.toUpperCase()+' ALERT EVENT · '+e.text+' · Email: '+details('email')+' · Push: '+details('push'):'+'+Math.round((e.time-demo.start)/60000)+' min · CLOUD DELIVERY · '+e.text+' · '+[e.email?'Email':'',e.push?'Notification':''].filter(Boolean).join(' + ')+' (Simulated)','demo-event demo-alert'));
+ }
  for(const e of demo.events){const item=el('div','+'+e.minute+' min · '+(e.kind==='initial'?'ALERT':e.kind==='repeat'?'REPEAT':'CLEARED')+' · '+e.text+' · '+e.source,'demo-event '+(e.kind==='cleared'?'cleared':'demo-alert'));root.append(item);}
  renderScanStatus();
  $('demoSamples').disabled=tanks.length>0;
