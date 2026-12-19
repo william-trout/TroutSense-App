@@ -97,8 +97,8 @@ try{
  // request a relay credential or write its empty configuration into the account.
  const wife=await browser.newPage({viewport:{width:384,height:832},isMobile:true,hasTouch:true,serviceWorkers:'block'});
  wife.on('pageerror',e=>errors.push(e.message));
- const remoteTank={...tank,id:'remote-tank',name:'Shared Black Tank',sensorMac:'02:00:00:00:00:03'};
- const remoteRelay={relayId:'020102030405',tankIds:[remoteTank.id],lastSeen:Date.now(),health:null};
+ let remoteTank={...tank,id:'remote-tank',name:'Shared Black Tank',sensorMac:'02:00:00:00:00:03'};
+ let revision=7,remoteRelay={name:'My Relay',relayId:'020102030405',tankIds:[remoteTank.id],lastSeen:Date.now(),health:null};
  const household={id:'shared-account',name:'household',url:'https://tank-monitor.trout-william-p.workers.dev',email:'household@example.test',relayIds:[remoteRelay.relayId],alerts:{enableEmail:false,email:'household@example.test',enablePush:true}};
  const requests=[];
  await wife.route('https://tank-monitor.trout-william-p.workers.dev/api/v1/**',async route=>{
@@ -108,7 +108,9 @@ try{
   requests.push(m+' '+path);
   let data;
   if(path==='/sessions'&&m==='POST')data={sessionToken:'viewer-session',account:household};
-  else if(path==='/configuration'&&m==='GET')data={revision:7,tanks:[remoteTank]};
+  else if(path==='/configuration'&&m==='GET')data={revision,tanks:[remoteTank]};
+  else if(path==='/configuration'&&m==='PUT'){const value=req.postDataJSON();assert.equal(value.revision,revision);remoteTank=value.tanks[0];revision++;data={revision,tanks:[remoteTank]};}
+  else if(path==='/relays/'+remoteRelay.relayId+'/configuration'&&m==='PUT'){const value=req.postDataJSON();assert.deepEqual(value.expectedTankIds,remoteRelay.tankIds);remoteRelay={...remoteRelay,name:value.name,tankIds:value.tanks.map(t=>t.id)};data={ok:true};}
   else if(path==='/readings/latest'&&m==='GET')data={readings:{[remoteTank.id]:{distanceMm:60,observedAt:Date.now(),batteryPct:90}},alertStates:{}};
   else if(path==='/relays'&&m==='GET')data={relays:[remoteRelay]};
   else if(path==='/notifications/events'&&m==='GET')data={events:[]};
@@ -126,10 +128,24 @@ try{
  await wife.getByText('Shared Black Tank',{exact:true}).waitFor();
  assert.equal(await wife.locator('#tanks article').count(),1);
  assert.equal(await wife.locator('#relays article').count(),1);
- assert.equal(await wife.locator('#tanks article').getByRole('button',{name:'Setup',exact:true}).count(),0);
+ assert.equal(await wife.locator('#tanks article').getByRole('button',{name:'Setup',exact:true}).count(),1);
+ await wife.locator('#tanks article').getByRole('button',{name:'Alerts',exact:true}).click();
+ await wife.locator('#alertForm [name=enabled]').check();
+ await wife.locator('#alertForm [name=threshold]').fill('92');
+ await wife.locator('#alertForm button[type=submit],#alertForm button:not([type])').first().click();
+ await wife.locator('#alertsDialog').waitFor({state:'hidden'});
+ assert.equal(remoteTank.alert.threshold,92);assert.equal(remoteTank.alert.enabled,true);
+ await wife.locator('#relays article').getByRole('button',{name:'Health',exact:true}).click();
+ await wife.locator('#relayHealthDialog').waitFor();assert.match(await wife.locator('#relayHealthStats').innerText(),/No report available/);
+ await wife.locator('#relayHealthClose').click();
+ await wife.locator('#relays article').getByRole('button',{name:'Setup',exact:true}).click();
+ await wife.locator('#relayForm [name=name]').fill('Our RV');
+ await wife.locator('#saveRelay').click();await wife.locator('#relayDialog').waitFor({state:'hidden'});
+ assert.equal(remoteRelay.name,'Our RV');
+
  assert.equal(await wife.locator('#cloudSetup').isVisible(),true);
  assert(requests.includes('GET /readings/latest'));
- assert(!requests.some(r=>r.includes('demo-credential')||r.startsWith('PUT ')||r.startsWith('POST /relays')));
+ assert(!requests.some(r=>r.includes('demo-credential')||r.startsWith('POST /relays')));
  await shared.getByRole('button',{name:'Sign Out',exact:true}).click();
  await wife.getByText('Shared Black Tank',{exact:true}).waitFor({state:'hidden'});
  await wife.close();

@@ -1,5 +1,10 @@
 {
   "appId": "com.xm126.tankmonitor",
   "appName": "Tank Monitor",
-  "webDir": "dist"
+  "webDir": "dist",
+  "plugins": {
+    "PushNotifications": {
+      "presentationOptions": ["sound", "alert"]
+    }
+  }
 }

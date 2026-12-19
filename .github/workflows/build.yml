@@ -43,6 +43,9 @@ jobs:
       - run: npm install --no-audit --no-fund
       - run: npm run build
       - run: npx cap add android
+      - run: node scripts/configure-android-fcm.mjs
+        env:
+          FCM_ANDROID_CONFIG_JSON: ${{ secrets.FCM_ANDROID_CONFIG_JSON }}
       - run: npx cap sync android
       - run: cd android && ./gradlew assembleDebug
       - uses: actions/upload-artifact@v4

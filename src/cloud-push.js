@@ -1,3 +1,4 @@
+import {isNativePush,enableNativePush,disableNativePush,testNativePush,nativePermissionGranted,reconcileNativeOwner} from './native-push.js';
 // Web Push is independent of the foreground local notification mechanism.
 const keyStore='troutsense.webpush.installation',ownerStore='troutsense.webpush.owner';
 function installation(){
@@ -5,12 +6,15 @@ function installation(){
 }
 function keyBytes(key){return Uint8Array.from(atob(key.replace(/-/g,'+').replace(/_/g,'/').padEnd(Math.ceil(key.length/4)*4,'=')),c=>c.charCodeAt(0));}
 async function registration(){
- if(!('serviceWorker'in navigator)||!('PushManager'in window)||!('Notification'in window))throw Error('Cloud push needs a supported browser or installed web app. Native push is not connected yet.');
+ if(!('serviceWorker'in navigator)||!('PushManager'in window)||!('Notification'in window))throw Error('Cloud push needs a supported browser or installed web app.');
  const reg=await navigator.serviceWorker.getRegistration('./');
  if(!reg?.active)throw Error('The app is still preparing its notification service. Reload and try again.');
  return reg;
 }
+export async function reconcileCloudPushOwner(cloud){if(isNativePush())return reconcileNativeOwner(cloud);const prior=localStorage.getItem(ownerStore);if(prior&&(prior!==cloud.active||!cloud.account?.alerts.enablePush))await disableCloudPush(prior===cloud.active?cloud:undefined);}
+export async function cloudPushPermissionGranted(){return isNativePush()?nativePermissionGranted():globalThis.Notification?.permission==='granted';}
 export async function enableCloudPush(cloud){
+ if(isNativePush())return enableNativePush(cloud);
  const owner=cloud.active;if(!owner)throw Error('Sign in to your Cloud account.');
  // Permission must be requested directly from the user gesture.
  if(!('Notification'in window)||await Notification.requestPermission()!=='granted')throw Error('Allow notifications in this browser to receive Cloud Push.');
@@ -28,6 +32,7 @@ export async function enableCloudPush(cloud){
  catch(error){await sub.unsubscribe();localStorage.removeItem(ownerStore);throw error;}
 }
 export async function disableCloudPush(cloud){
+ if(isNativePush())return disableNativePush(cloud);
  const reg=await navigator.serviceWorker?.getRegistration('./');
  const sub=await reg?.pushManager?.getSubscription();
  // Unsubscribe locally even if the cloud is unreachable, so this browser cannot
@@ -37,6 +42,7 @@ export async function disableCloudPush(cloud){
  if(cloud?.signedIn)try{await cloud.removePushSubscription(installation());}catch{/* revoked endpoint will be retired by the server */}
 }
 export async function testCloudPush(cloud){
+ if(isNativePush())return testNativePush(cloud);
  await enableCloudPush(cloud);
  return cloud.testPush(installation());
 }

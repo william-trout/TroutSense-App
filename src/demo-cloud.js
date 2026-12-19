@@ -77,6 +77,11 @@ export class DemoCloud {
  }
  emailStatus(){return this.#request('GET','/notifications/email');}
  verifyAlertEmail(code){return this.#request('POST','/notifications/email',code===undefined?{}:{code});}
+ nativePushReady(){return this.#request('GET','/notifications/native-push/ready');}
+ saveNativePush(installationId,token){return this.#request('PUT','/notifications/native-push/subscription',{installationId,token});}
+ removeNativePush(installationId){return this.#request('DELETE','/notifications/native-push/subscription',{installationId});}
+ testNativePush(installationId){return this.#request('POST','/notifications/native-push/test',{installationId});}
+ saveRelaySettings(id,tanks,name,expectedTankIds,expectedName){return this.#request('PUT','/relays/'+id+'/configuration',{tanks,name,expectedTankIds,expectedName});}
  pushKey(){return this.#request('GET','/notifications/push/key');}
  savePushSubscription(installationId,subscription){return this.#request('PUT','/notifications/push/subscription',{installationId,subscription});}
  removePushSubscription(installationId){return this.#request('DELETE','/notifications/push/subscription',{installationId});}
