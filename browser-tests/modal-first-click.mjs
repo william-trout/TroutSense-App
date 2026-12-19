@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { chromium } from 'playwright';
+const html=await readFile(new URL('../index.html',import.meta.url),'utf8');
+const css=await readFile(new URL('../src/style.css',import.meta.url),'utf8');
+const helper=await readFile(new URL('../src/modal-scroll.js',import.meta.url),'utf8');
+const browser=await chromium.launch({headless:true,...(process.env.DEMO_CHROMIUM?{executablePath:process.env.DEMO_CHROMIUM,args:['--no-sandbox']}:{})});
+try{
+ const page=await browser.newPage({viewport:{width:390,height:480}});
+ await page.setContent(html.replace(/<script type="module"[^>]*><\/script>/g,''));
+ await page.addStyleTag({content:css});
+ await page.addScriptTag({type:'module',content:helper+'\ninstallModalScrollLock(); window.modalTestReady=true;'});
+ await page.waitForFunction(()=>window.modalTestReady);
+ await page.evaluate(()=>{
+  document.body.style.minHeight='200vh';
+  window.scrollTo(0,200);
+  document.getElementById('editor').showModal();
+  window.captureClicks=0;
+  document.getElementById('captureEmptyDistance').addEventListener('click',()=>window.captureClicks++);
+ });
+ const editor=page.locator('#editor'),capture=page.locator('#captureEmptyDistance');
+ await page.waitForFunction(()=>document.documentElement.classList.contains('modal-open'));
+ assert.equal(await editor.evaluate(e=>document.activeElement===e.querySelector('h2')),true,'No editable field automatically focused');
+ assert.equal(await capture.evaluate(e=>getComputedStyle(e).textDecorationLine),'underline');
+ const background=await page.evaluate(()=>window.scrollY);
+ const box=await editor.boundingBox();
+ await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+ await page.mouse.wheel(0,240);
+ await page.waitForFunction(()=>document.getElementById('editor').scrollTop>0);
+ assert.equal(await page.evaluate(()=>window.scrollY),background,'Wheel does not scroll background');
+ await capture.scrollIntoViewIfNeeded();
+ const before=await editor.evaluate(e=>e.scrollTop);
+ const pos=await capture.boundingBox();
+ await page.mouse.click(pos.x+pos.width/2,pos.y+pos.height/2);
+ assert.equal(await page.evaluate(()=>window.captureClicks),1,'One real mouse click activates the text action');
+ assert.equal(await editor.evaluate(e=>e.scrollTop),before,'Click does not jump to the top');
+ await page.locator('#cancel').scrollIntoViewIfNeeded();
+ await page.evaluate(()=>document.getElementById('cancel').onclick=()=>document.getElementById('editor').close());
+ const cancel=await page.locator('#cancel').boundingBox();
+ await page.mouse.click(cancel.x+cancel.width/2,cancel.y+cancel.height/2);
+ await page.waitForFunction(()=>!document.getElementById('editor').open&&!document.documentElement.classList.contains('modal-open'));
+ await page.evaluate(()=>document.getElementById('supportDialog').showModal());
+ await page.waitForFunction(()=>document.documentElement.classList.contains('modal-open'));
+ assert.equal(await page.locator('#supportDialog').evaluate(e=>document.activeElement===e.querySelector('h2')),true);
+ await page.evaluate(()=>document.getElementById('supportDialog').close());
+ console.log('Modal scroll regression passed: backdrop lock, first click, scroll preservation, heading focus.');
+}finally{await browser.close();}

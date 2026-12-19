@@ -138,14 +138,14 @@ let scanStarting=false,scanStartedAt=0,scanError='',lastTelemetryAt=0,foreground
 let monitoringWanted=demoMode?true:load('monitoringWanted',null);
 const status=s=>{ $('status').textContent=s;$('status').hidden=!s; const d=document.querySelector('#cloudAccountDialog[open] .dialog-status')??document.querySelector('dialog[open] .dialog-status');if(d)d.textContent=s; };
 const androidMonitor=Capacitor.getPlatform()==='android'&&!demoMode?registerPlugin('TankMonitor'):null;
-let nativeMonitorSignature=null,nativeMonitorActive=false,nativeMonitorBusy=false;
+let nativeMonitorSignature=null,nativeMonitorBusy=false;
 async function syncNativeMonitor(){
  if(!androidMonitor||nativeMonitorBusy)return;
  const config=localNotificationEnabled&&monitoringWanted!==false?tanks.filter(t=>t.alert.enabled&&tankMacs[t.id]&&!cloudView?.relays.some(r=>r.tankIds.includes(t.id))).map(t=>({id:t.id,name:t.name,sensorMac:tankMacs[t.id],fullMm:t.fullMm,emptyMm:t.emptyMm,alert:t.alert})):[];
  const signature=JSON.stringify(config);if(signature===nativeMonitorSignature)return;
  nativeMonitorBusy=true;
- try{const result=await androidMonitor.configure({config:signature});nativeMonitorActive=result.active;nativeMonitorSignature=signature;}
- catch(error){nativeMonitorActive=false;phoneNotificationResult('Background monitoring needs attention: '+error.message);}
+ try{await androidMonitor.configure({config:signature});nativeMonitorSignature=signature;}
+ catch(error){phoneNotificationResult('Background monitoring needs attention: '+error.message);}
  finally{nativeMonitorBusy=false;}
 }
 const persist=()=>{save('tanks',tanks);save('aliases',aliases);save('tankSensorMacs',tankMacs);save('sensorNames',sensorNames);save('readings',readings);save('alerts',states);void syncNativeMonitor();};
@@ -483,12 +483,25 @@ function onDevice(d){
 function relayOwnsAlert(t){return realAccountMode?!!cloudView?.relays.some(r=>r.tankIds.includes(t.id)):demoMode&&relays.some(r=>r.provisioned&&demoNetworkValid(r.network)&&demoCloud.registered(r.id)&&r.tankIds.includes(t.id)&&DEMO_SENSORS.some(s=>s.mac===tankMacs[t.id]));}
 function acceptReading(t,r,source){
  const old=readings[t.id];if(sameBurst(old,r)||(demoMode&&old&&r.observedAt<old.observedAt))return;
- readings[t.id]={...r,source};if(relayOwnsAlert(t)){persist();if(!demoCatchingUp)renderTanks();return;}const prior=states[t.id],x=evaluate(t,r,prior,demoMode?demo.now:Date.now(),true);states[t.id]=x.state;persist();if(!demoCatchingUp)renderTanks();
+ readings[t.id]={...r,source};if(relayOwnsAlert(t)){persist();if(!demoCatchingUp)renderTanks();return;}const prior=states[t.id],x=evaluate(t,r,prior,demoMode?demo.now:Date.now(),true),nativeDelivery=!!(androidMonitor&&localNotificationEnabled&&monitoringWanted!==false&&t.alert.enabled);states[t.id]=nativeDelivery?{...x.state,lastSent:prior?.lastSent??null}:x.state;persist();if(!demoCatchingUp)renderTanks();
  if(demoMode){
   if(x.event||prior?.active&&!x.state.active){const kind=x.event??'cleared',message=kind==='cleared'?t.name+': alert cleared':alertText(t,x.percent);demo.events.unshift({kind,minute:demo.step*DEMO_MINUTES_PER_STEP,text:message,source});demo.events=demo.events.slice(0,30);if(x.event&&!document.hidden&&!demoCatchingUp)sendLocalAlert(message,kind);}
   return;
  }
- if(x.event&&!(nativeMonitorActive&&tankMacs[t.id]))sendLocalAlert(alertText(t,x.percent),x.event);
+ if(nativeDelivery){
+  // Do not suppress real alerts merely because startForegroundService was
+  // requested. Send every distinct foreground sample to the same native
+  // evaluator used by background scanning. Native owns the delivery cooldown.
+  void androidMonitor.ingest({tank:t,reading:{distanceMm:r.distanceMm,fingerprint:r.fingerprint}}).then(result=>{
+   if(result.delivered)phoneNotificationResult('Last phone notification submitted.');
+   else if(result.blocked){const message='Tank alert not sent. Check Android notification settings for Tank level alerts.';phoneNotificationResult(message);status(message);}
+   const current=readings[t.id];
+   if(!localNotificationEnabled||tanks.find(v=>v.id===t.id)!==t||relayOwnsAlert(t)||current?.observedAt!==r.observedAt||current?.fingerprint!==r.fingerprint)return;
+   if(Number.isFinite(result.lastSent)){states[t.id]={...states[t.id],lastSent:result.lastSent>0?result.lastSent:null,active:result.active,count:result.count,pendingInitial:false};save('alerts',states);renderTanks();}
+  }).catch(error=>{
+   const message='Tank notification could not be delivered: '+(error.message??String(error));phoneNotificationResult(message);status(message);
+  });
+ }else if(x.event)sendLocalAlert(alertText(t,x.percent),x.event);
 }
 const flagAddress=(/Edg/i.test(navigator.userAgent)?'edge':'chrome')+'://flags/#enable-experimental-web-platform-features';
 function bluetoothUI(){const c=ble.capabilities();$('scan').disabled=$('resumeScan').disabled=!c.native&&!c.direct;$('browserHelp').hidden=c.native;$('addBluetooth').hidden=c.native||c.direct;$('diagTargetLabel').hidden=!c.native;$('openDiag').textContent=c.native?'Open Diagnostics':'Pair Sensor';$('diagChooserHelp').hidden=c.native;
@@ -1316,9 +1329,9 @@ async function testPhoneNotification(b){
   }
   const title=demoMode?'DEMO · Tank Monitor':'Tank Monitor · Test';
   const message=demoMode?'Sample Tank Alert: Black Water is 92% full (Over 85%). This is a demonstration.':'This is a test phone notification from My Tanks.';
-  const delivered=await realBle.notify(message,title);
+  const delivered=androidMonitor?(await androidMonitor.testAlert()).delivered:await realBle.notify(message,title);
   if(!delivered){const error='System notification unavailable. Check notification permissions and reload the app.';phoneNotificationResult(error);status(error);return;}
-  const result='System notification submitted. Swipe down from the top of your phone to check Android notifications.';
+  const result='System notification submitted. Swipe down from the top of your phone to check Android notifications.'+(!localNotificationEnabled?' Automatic tank notifications are disabled; enable Phone Notifications to receive alerts.':'');
   phoneNotificationResult(result);status(result);
  }catch(e){phoneNotificationResult('Test notification failed: '+e.message);throw e;}
  finally{b.disabled=false;}

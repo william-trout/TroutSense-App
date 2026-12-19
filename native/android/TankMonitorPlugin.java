@@ -17,6 +17,7 @@ public class TankMonitorPlugin extends Plugin {
     private static final String PREF="tank_background_monitor", CONFIG="config";
     private static final String STATUS="tank_monitor_status", ALERTS="tank_monitor_alerts";
     private static final int FOREGROUND_ID=12601;
+    private static final Map<String,TankAlertState> states=new HashMap<>();
     private static final ParcelUuid BTHOME=ParcelUuid.fromString("0000fcd2-0000-1000-8000-00805f9b34fb");
     private static android.content.SharedPreferences prefs(Context c){return c.getSharedPreferences(PREF,Context.MODE_PRIVATE);}
     private static boolean permitted(Context c){
@@ -34,10 +35,65 @@ public class TankMonitorPlugin extends Plugin {
             JSONArray rows=new JSONArray(config);
             prefs(getContext()).edit().putString(CONFIG,config).commit();
             boolean active=rows.length()>0;
-            if(!active)getContext().stopService(new Intent(getContext(),MonitorService.class));
+            if(!active){synchronized(TankMonitorPlugin.class){states.clear();}getContext().stopService(new Intent(getContext(),MonitorService.class));}
             else if(!start(getContext())){call.reject("Background Bluetooth monitoring could not start. Check Bluetooth permissions.");return;}
             JSObject result=new JSObject();result.put("active",active);call.resolve(result);
         }catch(Exception e){call.reject("Invalid background monitor configuration.");}
+    }
+    private static NotificationManager manager(Context c){
+        NotificationManager n=c.getSystemService(NotificationManager.class);
+        n.createNotificationChannel(new NotificationChannel(ALERTS,"Tank level alerts",NotificationManager.IMPORTANCE_HIGH));
+        return n;
+    }
+    private static boolean postAlert(Context c,String tag,String title,String body){
+        if(Build.VERSION.SDK_INT<26)return false;
+        NotificationManager n=manager(c);
+        if(Build.VERSION.SDK_INT>=33&&c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return false;
+        if(!n.areNotificationsEnabled()||n.getNotificationChannel(ALERTS).getImportance()==NotificationManager.IMPORTANCE_NONE)return false;
+        Intent i=c.getPackageManager().getLaunchIntentForPackage(c.getPackageName());
+        PendingIntent open=i==null?null:PendingIntent.getActivity(c,0,i,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
+        Notification notification=new Notification.Builder(c,ALERTS).setSmallIcon(android.R.drawable.stat_notify_more)
+            .setContentTitle(title).setContentText(body).setStyle(new Notification.BigTextStyle().bigText(body))
+            .setContentIntent(open).setAutoCancel(true).build();
+        try{n.notify(tag,12602,notification);return true;}catch(RuntimeException e){return false;}
+    }
+    // Foreground WebView and background scanner share ONE alert state, delivery
+    // channel and persistent cooldown. Receiving the same radio packet twice
+    // must not count as two confirmations or send two notifications.
+    private static synchronized JSObject evaluateReading(Context c,JSONObject t,double mm,String fingerprint,long now){
+        JSObject result=new JSObject();result.put("delivered",false);result.put("blocked",false);
+        String id=t.optString("id");
+        JSONObject a=t.optJSONObject("alert");
+        double full=t.optDouble("fullMm"),empty=t.optDouble("emptyMm");
+        if(id.isEmpty()||a==null||!a.optBoolean("enabled")||!(empty>full)||fingerprint.isEmpty())return result;
+        TankAlertState s=states.get(id);
+        if(s==null){s=new TankAlertState(prefs(c).getLong("sent:"+id,0));states.put(id,s);}
+        double threshold=a.optDouble("threshold"),h=a.optDouble("hysteresis",2);
+        boolean over="over".equals(a.optString("direction"));
+        int confirm=a.optInt("confirm",3);
+        long repeat=(long)(a.optDouble("repeatMinutes",60)*60000);
+        String settings=full+":"+empty+":"+over+":"+threshold+":"+confirm+":"+repeat+":"+h;
+        double percent=Double.isFinite(mm)&&mm>=0?Math.max(0,Math.min(100,100*(empty-mm)/(empty-full))):Double.NaN;
+        boolean due=s.sample(settings,fingerprint,now,percent,over,threshold,h,confirm,repeat);
+        if(due){
+            String message=String.format(Locale.US,"%s: %.1f%% (%s %.0f%%)",t.optString("name"),percent,over?"over":"under",threshold);
+            if(postAlert(c,id,"Tank Alert",message)){
+                s.delivered(now);prefs(c).edit().putLong("sent:"+id,now).apply();result.put("delivered",true);
+            }else result.put("blocked",true);
+        }
+        result.put("lastSent",s.lastSent);result.put("active",s.active);result.put("count",s.count);
+        return result;
+    }
+    @PluginMethod public void ingest(PluginCall call){
+        try{
+            JSObject t=call.getObject("tank");JSObject reading=call.getObject("reading");
+            if(t==null||reading==null){call.reject("Missing tank or reading");return;}
+            call.resolve(evaluateReading(getContext(),t,reading.optDouble("distanceMm"),reading.optString("fingerprint").toLowerCase(Locale.US).replaceFirst("^d2fc",""),System.currentTimeMillis()));
+        }catch(Exception e){call.reject("Tank alert delivery failed: "+e.getMessage());}
+    }
+    @PluginMethod public void testAlert(PluginCall call){
+        try{JSObject result=new JSObject();result.put("delivered",postAlert(getContext(),"test","Tank Monitor · Test","This is a test phone notification from My Tanks."));call.resolve(result);}
+        catch(Exception e){call.reject("Test notification failed: "+e.getMessage());}
     }
     public static class BootReceiver extends BroadcastReceiver {
         @Override public void onReceive(Context context,Intent intent){
@@ -49,13 +105,9 @@ public class TankMonitorPlugin extends Plugin {
         private BluetoothLeScanner scanner;
         private final Handler handler=new Handler(Looper.getMainLooper());
         private JSONArray config=new JSONArray();
-        private final Map<String,State> states=new HashMap<>();
         private NotificationManager notifications;
         private boolean scanning;
-        private static class State {
-            String settings="", fingerprint="";
-            long observed=0,lastSent=0; int count=0; boolean active=false;
-        }
+        private final Map<String,String> knownAddresses=new HashMap<>();
         private final ScanCallback callback=new ScanCallback(){
             @Override public void onScanResult(int type,ScanResult result){handler.post(()->receive(result));}
             @Override public void onBatchScanResults(List<ScanResult> results){for(ScanResult r:results)handler.post(()->receive(r));}
@@ -66,7 +118,7 @@ public class TankMonitorPlugin extends Plugin {
         @Override public void onCreate(){
             super.onCreate();notifications=getSystemService(NotificationManager.class);
             notifications.createNotificationChannel(new NotificationChannel(STATUS,"Tank monitoring",NotificationManager.IMPORTANCE_LOW));
-            notifications.createNotificationChannel(new NotificationChannel(ALERTS,"Tank level alerts",NotificationManager.IMPORTANCE_HIGH));
+            manager(this);
         }
         private PendingIntent openApp(){
             Intent i=getPackageManager().getLaunchIntentForPackage(getPackageName());
@@ -84,7 +136,7 @@ public class TankMonitorPlugin extends Plugin {
             if(config.length()==0){stopSelf();return START_NOT_STICKY;}
             Set<String> keep=new HashSet<>();
             for(int i=0;i<config.length();i++){JSONObject t=config.optJSONObject(i);if(t!=null)keep.add(t.optString("id"));}
-            states.keySet().retainAll(keep);
+            synchronized(TankMonitorPlugin.class){states.keySet().retainAll(keep);}
             handler.removeCallbacks(retry);if(!scanning)startScan();else status("Monitoring "+config.length()+" tank(s) via Bluetooth");
             handler.postDelayed(retry,30000);
             return START_STICKY;
@@ -105,9 +157,11 @@ public class TankMonitorPlugin extends Plugin {
         @Override public void onDestroy(){handler.removeCallbacksAndMessages(null);stopScan();super.onDestroy();}
         private static int u(byte b){return b&255;}
         private static int distance(byte[] b){
-            if(b==null||b.length<2||u(b[0])!=0x40)return -1;
+            if(b==null||b.length<2)return -1;
+            int first=b.length>=3&&u(b[0])==0xd2&&u(b[1])==0xfc?2:0;
+            if(u(b[first])!=0x40)return -1;
             int seen=0,mm=-1; boolean liters=false;Set<Integer> ids=new HashSet<>();
-            for(int i=1;i<b.length;){int id=u(b[i++]),n;if(!ids.add(id))return -1;
+            for(int i=first+1;i<b.length;){int id=u(b[i++]),n;if(!ids.add(id))return -1;
                 switch(id){case 0:n=1;seen|=1;break;case 1:n=1;seen|=2;break;case 2:n=2;seen|=4;break;case 12:n=2;seen|=8;break;case 64:n=2;break;case 85:n=4;liters=true;break;default:return -1;}
                 if(i+n>b.length)return -1;if(id==1&&u(b[i])>100)return -1;if(id==64)mm=u(b[i])+(u(b[i+1])<<8);i+=n;
             }return seen==15&&liters&&mm>=0?mm:-1;
@@ -116,28 +170,19 @@ public class TankMonitorPlugin extends Plugin {
             if(!scanning||r.getScanRecord()==null)return;
             byte[] data=r.getScanRecord().getServiceData(BTHOME);int mm=distance(data);if(mm<0)return;
             String advertised=r.getScanRecord().getDeviceName();
-            String mac=advertised!=null&&advertised.matches("(?i)^XM126\\s*-\\s*[0-9a-f]{2}(?::[0-9a-f]{2}){5}$")?advertised.substring(advertised.length()-17):"";
+            String mac="";
+            if(advertised!=null&&advertised.matches("(?i)^XM126\\s*(?:-\\s*)?[0-9a-f]{2}(?::[0-9a-f]{2}){5}$"))mac=advertised.substring(advertised.length()-17);
+            // The local name can be in a separate scan response. The physical
+            // Android Bluetooth address is also an identity for this sensor.
+            try{String address=r.getDevice().getAddress();if(!mac.isEmpty())knownAddresses.put(address,mac);else mac=knownAddresses.getOrDefault(address,address);}catch(SecurityException ignored){}
             if(mac.isEmpty())return;
-            long now=System.currentTimeMillis();String fingerprint=Arrays.toString(data);
-            for(int i=0;i<config.length();i++){JSONObject t=config.optJSONObject(i);if(t==null||!mac.equalsIgnoreCase(t.optString("sensorMac")))continue;
-                JSONObject a=t.optJSONObject("alert");if(a==null||!a.optBoolean("enabled"))continue;
-                String id=t.optString("id");
-                double full=t.optDouble("fullMm"),empty=t.optDouble("emptyMm");if(!(empty>full))continue;
-                State s=states.get(id);String settings=full+":"+empty+":"+a.toString();
-                if(s==null){s=new State();s.lastSent=prefs(this).getLong("sent:"+id,0);states.put(id,s);}
-                if(!settings.equals(s.settings)){s.settings=settings;s.count=0;s.active=false;}
-                if(fingerprint.equals(s.fingerprint)&&now-s.observed<10000)continue;
-                s.fingerprint=fingerprint;s.observed=now;
-                double percent=Math.max(0,Math.min(100,100*(empty-mm)/(empty-full))),threshold=a.optDouble("threshold"),h=a.optDouble("hysteresis",2);
-                boolean over="over".equals(a.optString("direction")),hit=over?percent>=threshold:percent<=threshold;
-                boolean clear=!hit&&(over?percent<=Math.max(0,threshold-h):percent>=Math.min(100,threshold+h));
-                if(s.active&&clear){s.active=false;s.count=0;continue;}
-                if(!s.active){s.count=hit?s.count+1:0;if(s.count>=a.optInt("confirm",3))s.active=true;}
-                if(!s.active||now-s.lastSent<a.optDouble("repeatMinutes",60)*60000)continue;
-                if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)continue;
-                String message=String.format(Locale.US,"%s: %.1f%% (%s %.0f%%)",t.optString("name"),percent,over?"over":"under",threshold);
-                notifications.notify(id,12602,notification(ALERTS,"Tank Alert",message,false));s.lastSent=now;
-                prefs(this).edit().putLong("sent:"+id,now).apply();
+            StringBuilder hex=new StringBuilder();
+            int first=data.length>=3&&u(data[0])==0xd2&&u(data[1])==0xfc?2:0;
+            for(int i=first;i<data.length;i++)hex.append(String.format(Locale.US,"%02x",u(data[i])));
+            long now=System.currentTimeMillis();
+            for(int i=0;i<config.length();i++){
+                JSONObject t=config.optJSONObject(i);
+                if(t!=null&&mac.equalsIgnoreCase(t.optString("sensorMac")))evaluateReading(this,t,mm,hex.toString(),now);
             }
         }
     }
