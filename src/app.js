@@ -45,8 +45,23 @@ const demoCloud=cloudAccountAvailable?new DemoCloud(realCloud?new LiveDemoApi(de
 let remoteViewer=realAccountMode,cloudView=null,remoteRefresh=null,remoteTankEdit=null,remoteAlertEdit=null,remoteRelayEdit=null,remoteWriteBusy=false;
 let liveAssignmentBaseline=new Map();
 const installerKey='tankMonitor.virtualInstaller';
-function installerRelay(){try{return JSON.parse(sessionStorage.getItem(installerKey));}catch{return null;}}
-function rememberInstaller(id){try{sessionStorage.setItem(installerKey,JSON.stringify({account:demoCloud.active,id}));}catch{}}
+function installerRelay(){try{return JSON.parse(localStorage.getItem(installerKey)??sessionStorage.getItem(installerKey));}catch{return null;}}
+function rememberInstaller(id){try{const value=JSON.stringify({account:demoCloud.active,id});localStorage.setItem(installerKey,value);sessionStorage.setItem(installerKey,value);}catch{}}
+function existingVirtualRelayIds(){return liveDemo?(demoCloud?.account?.relayIds??[]).filter(id=>/^02[A-F0-9]{10}$/.test(id)):[];}
+function updateResumeRelayControls(){
+ const ids=existingVirtualRelayIds(),show=remoteViewer&&ids.length>0;
+ const select=$('resumeRelayChoice'),selected=select.value;
+ $('resumeVirtualRelay').hidden=!show;
+ $('resumeRelayLabel').hidden=!show;
+ if(!show)return;
+ const choices=ids.map(id=>{const r=demoCloud.relayState(id);const label=(r?.name??'Virtual Relay')+' · '+relayName(id)+(r?' · '+r.tankIds.length+' tanks'+(r.lastSeen?' · Last contact '+new Date(r.lastSeen).toLocaleString():''):'');return [id,label];});
+ if(JSON.stringify(choices)!==select.dataset.choices){
+  select.replaceChildren(...choices.map(([id,label])=>new Option(label,id)));
+  select.dataset.choices=JSON.stringify(choices);
+  if(ids.includes(selected))select.value=selected;
+  else {const assigned=ids.filter(id=>demoCloud.relayState(id)?.tankIds.length);if(assigned.length===1)select.value=assigned[0];}
+ }
+}
 
 let accountConfigSync=null,accountConfigurationOwner=null;
 let emailStatusRequest=0;
@@ -177,6 +192,7 @@ function renderRelays(){
  renderCloud();
 }
 function openRelay(id,{sample=false}={}){
+ if(liveDemo&&demoCloud?.signedIn&&existingVirtualRelayIds().length&&!demoCloud.owned(id)){if(remoteViewer){$('demoSettings').open=true;$('resumeVirtualRelay').closest('details').open=true;updateResumeRelayControls();}throw Error('An existing virtual relay is registered. Resume it in Demo Settings → Cloud API Activity; no ownership code is needed.');}
  remoteRelayEdit=null;const shared=cloudView?.relays.find(r=>r.relayId===id);if(shared)return openCloudRelay(shared);$('relayLiveHelp').textContent='Real Wi-Fi discovery requires the relay firmware to scan nearby networks over Bluetooth. This firmware integration is not ready yet. No demo networks or passwords are used in real setup. Phone monitoring continues until relay service is verified.';
  if(demoMode&&!demo.phoneInRange)throw Error('Move the simulated phone into Bluetooth range to configure the relay.');
  if(demoMode&&demo.relay.busy)throw Error('Wait for the relay firmware update to finish before changing setup.');
@@ -332,8 +348,8 @@ $('relayForm').onsubmit=async e=>{e.preventDefault();if(relaySetupBusy||cloudAcc
      if(!demoNetworkValid(network))throw Object.assign(Error('Select a Wi-Fi network to provision the relay.'),{field:'relayNetwork'});
      if(claiming){
       const alerts=relayAlertChanges(f);
-      if(demoCloud.signedIn)await demoCloud.claim(id,f.code.value,alerts);else {
-       await demoCloud.provision(selectedCloudUrl,f.account.value,f.password.value,id,f.code.value,f.email.value,alerts);
+      if(demoCloud.signedIn)await demoCloud.claim(id,f.code.value,alerts,liveDemo);else {
+       await demoCloud.provision(selectedCloudUrl,f.account.value,f.password.value,id,f.code.value,f.email.value,alerts,liveDemo);
        accountConfigSync=null;
       }
       demo.delivered.clear();cloudFormAccount=null;
@@ -753,7 +769,7 @@ $('deleteAccountForm').onsubmit=async e=>{
   for(const [id,account] of Object.entries(tankCloudOwners))if(account===owner)delete tankCloudOwners[id];
   delete tankCloudBases[owner];delete tankSyncQueues[owner];delete relayReleaseQueues[owner];syncStorage();save('relayReleaseQueues',relayReleaseQueues);
   relays=relays.filter(r=>!relayIds.has(r.id));save('relays',relays);
-  if(installerRelay()?.account===owner)sessionStorage.removeItem(installerKey);
+  if(installerRelay()?.account===owner){sessionStorage.removeItem(installerKey);localStorage.removeItem(installerKey);}
   accountConfigSync=null;cloudView=null;healthRelayId='';cloudFormAccount=null;liveAssignmentBaseline.clear();remoteViewer=realAccountMode;
   clearCloudCredentials();persist();$('deleteAccountDialog').close();f.reset();if(demoMode)drawDemo();else{renderTanks();renderRelays();renderCloud();}
   status('Cloud account permanently deleted. Local Bluetooth tanks are retained.');
@@ -1129,15 +1145,17 @@ async function resumeVirtualRelay(id){
  accountConfigSync={id:demoCloud.active,revision:remote.revision,signature:JSON.stringify(accountTankDefinitions()),blocked:false};accountConfigurationOwner=demoCloud.active;
  await demoCloud.refreshRelays();
  const r=demoCloud.relayState(id);
- if(r){const name=r.name??'My Relay';liveAssignmentBaseline.set(id,JSON.stringify([name,[...r.tankIds].sort()]));saveDemoRelay(id,name,r.tankIds,DEMO_NETWORK);}
+ if(!r)throw Error('The selected relay is no longer registered. Refresh and choose again.');
+ const name=r.name??'My Relay';liveAssignmentBaseline.set(id,JSON.stringify([name,[...r.tankIds].sort()]));saveDemoRelay(id,name,r.tankIds,DEMO_NETWORK);
+ if(!r.tankIds.length)status('Virtual relay resumed, but no tanks are assigned. Assign tanks in My Relays → Setup to enable cloud alerts.');
 }
 $('resumeVirtualRelay').onclick=()=>run(async()=>{
  if(!liveDemo||!remoteViewer||!demoCloud?.signedIn||cloudAccountBusy)return;
- const ids=demoCloud.account.relayIds;
- if(ids.length!==1)throw Error('Resume requires an account with exactly one virtual relay.');
- if(!confirm('Resume the virtual relay on this demo installation? This stops uploads from any other simulation using this relay.'))return;
+ const ids=existingVirtualRelayIds(),id=$('resumeRelayChoice').value;
+ if(!ids.includes(id))throw Error('Choose an existing virtual relay.');
+ if(!confirm('Resume '+relayName(id)+' on this demo installation? This stops uploads from any other simulation using this relay. No ownership code is required.'))return;
  cloudAccountBusy=true;
- try{if(remoteRefresh)await remoteRefresh;await resumeVirtualRelay(ids[0]);}
+ try{if(remoteRefresh)await remoteRefresh;await resumeVirtualRelay(id);}
  finally{cloudAccountBusy=false;drawDemo();void deliverDemoRelay();}
 });
 async function refreshRemoteCloud(){
@@ -1152,7 +1170,7 @@ async function refreshRemoteCloud(){
    const values=await demoCloud.pull();await demoCloud.refreshRelays();await demoCloud.refreshEvents();
    if(!remoteViewer||owner!==demoCloud.active)return;
    cloudView={revision:config.revision,tanks:config.tanks??[],readings:Object.fromEntries(Object.entries(values).map(([id,r])=>[id,{...r,source:cloudEnvironment+' Cloud'}])),states:Object.fromEntries((config.tanks??[]).map(t=>[t.id,demoCloud.alertState(t.id)])),relays:demoCloud.account.relayIds.map(id=>demoCloud.relayState(id)).filter(Boolean)};
-   void syncNativeMonitor();renderTanks();renderRelays();if(healthRelayId)renderRelayHealth();if(demoMode)$('resumeVirtualRelay').hidden=demoCloud.account.relayIds.length!==1;
+   void syncNativeMonitor();renderTanks();renderRelays();if(healthRelayId)renderRelayHealth();if(demoMode)updateResumeRelayControls();
   }catch(error){status((realAccountMode&&(tankSyncQueues[owner]?.length||relayReleaseQueues[owner]?.length)?'Saved locally. Cloud sync pending: ':'Unable to refresh Cloud readings: ')+error.message);}
  })().finally(()=>{remoteRefresh=null;});
  return remoteRefresh;
@@ -1303,7 +1321,7 @@ function demoRelayTargets(){return tanks.filter(t=>DEMO_SENSORS.some(s=>s.mac===
 function demoHasThreeTanks(){return DEMO_SENSORS.every(s=>tanks.some(t=>tankMacs[t.id]===s.mac));}
 function drawDemo(){
  if(!demoMode)return;
- $('resumeVirtualRelay').hidden=!liveDemo||!remoteViewer||demoCloud?.account?.relayIds.length!==1;
+ updateResumeRelayControls();
  $('demoClock').textContent=liveDemo?'Virtual levels change every 5 seconds · Cloud timestamps use real time':'Simulated time: +'+demo.step*DEMO_MINUTES_PER_STEP+' min · 5 seconds = 10 simulated minutes';
  $('demoPhoneRange').checked=demo.phoneInRange;
  const configured=demoRelayConfigured();
@@ -1336,7 +1354,7 @@ function drawDemo(){
  for(const e of demo.events){const item=el('div','+'+e.minute+' min · '+(e.kind==='initial'?'ALERT':e.kind==='repeat'?'REPEAT':'CLEARED')+' · '+e.text+' · '+e.source,'demo-event '+(e.kind==='cleared'?'cleared':'demo-alert'));root.append(item);}
  renderScanStatus();
  $('demoSamples').disabled=tanks.length>0;
- $('demoSampleRelay').disabled=!demoHasThreeTanks()||!!(configured&&demoCloud.owned(configured.id));
+ $('demoSampleRelay').disabled=!demoHasThreeTanks()||!!(configured&&demoCloud.owned(configured.id))||existingVirtualRelayIds().length>0;
  renderTanks();renderRelays();if(healthRelayId)renderRelayHealth();
 }
 function stepDemo(manual=false){if(!demoMode||demoHiddenAt!==null||document.hidden)return;demo.advance({manual});deliverDemoRelay();drawDemo();}
