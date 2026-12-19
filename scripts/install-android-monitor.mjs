@@ -1,0 +1,19 @@
+import {readFileSync,writeFileSync,copyFileSync} from 'node:fs';
+export function installAndroidMonitor(){
+ const root='android/app/src/main',java=root+'/java/com/xm126/tankmonitor/';
+ copyFileSync('native/android/TankMonitorPlugin.java',java+'TankMonitorPlugin.java');
+ const activity=java+'MainActivity.java';
+ let source=readFileSync(activity,'utf8');
+ if(!source.includes('registerPlugin(TankMonitorPlugin.class)')){
+  source=source.replace(/extends BridgeActivity\s*\{/,'extends BridgeActivity {\n  @Override public void onCreate(android.os.Bundle state) {\n    registerPlugin(TankMonitorPlugin.class);\n    super.onCreate(state);\n  }');
+  if(!source.includes('registerPlugin(TankMonitorPlugin.class)'))throw Error('Cannot register Android monitor plugin');
+  writeFileSync(activity,source);
+ }
+ const path=root+'/AndroidManifest.xml';
+ let manifest=readFileSync(path,'utf8');
+ if(!manifest.includes('TankMonitorPlugin$MonitorService')){
+  manifest=manifest.replace('</application>', '<service android:name=".TankMonitorPlugin$MonitorService" android:exported="false" android:foregroundServiceType="connectedDevice" />\n<receiver android:name=".TankMonitorPlugin$BootReceiver" android:exported="false"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /></intent-filter></receiver>\n</application>');
+  manifest=manifest.replace('</manifest>', ['FOREGROUND_SERVICE','FOREGROUND_SERVICE_CONNECTED_DEVICE','RECEIVE_BOOT_COMPLETED'].map(p=>'<uses-permission android:name="android.permission.'+p+'" />').join('\n')+'\n</manifest>');
+  writeFileSync(path,manifest);
+ }
+}
