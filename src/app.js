@@ -1,3 +1,5 @@
+import {mergeTankOperation,enqueueTankOperation} from './account-sync.js';
+import {Capacitor,registerPlugin} from '@capacitor/core';
 import {enableCloudPush,disableCloudPush,testCloudPush,cloudPushPermissionGranted,reconcileCloudPushOwner} from './cloud-push.js';
 import {validEmail,EMAIL_RULE,validUsername,validNewPassword,validLoginPassword,USERNAME_RULE,PASSWORD_RULE} from './account-policy.js';
 import {scanStatus,liveMonitoringStatus} from './scan-status.js';
@@ -54,13 +56,89 @@ let tanks=load('tanks',[]).map(({capacityLiters,...t})=>({...t,alert:{...t.alert
 let tankMacs=load('tankSensorMacs',{});
 for(const [t,id] of Object.entries(aliases)){const mac=knownMac(id,sensorNames);if(mac&&!tankMacs[t])tankMacs[t]=mac;}
 save('tankSensorMacs',tankMacs);
+let relayReleaseQueues=load('relayReleaseQueues',{});
+let tankSyncQueues=load('tankSyncQueues',{}),tankCloudOwners=load('tankCloudOwners',{}),tankCloudBases=load('tankCloudBases',{});
+function syncStorage(){save('tankSyncQueues',tankSyncQueues);save('tankCloudOwners',tankCloudOwners);save('tankCloudBases',tankCloudBases);}
+function definition(t){return t&&tankMacs[t.id]?{id:t.id,name:t.name,color:tankColorKey(t),fullMm:t.fullMm,emptyMm:t.emptyMm,sensorMac:tankMacs[t.id],alert:{...t.alert}}:null;}
+function queueTankSync(id,value){
+ if(!realAccountMode)return;
+ const owner=demoCloud?.active??tankCloudOwners[id];if(!owner)return;
+ if(tankCloudOwners[id]&&tankCloudOwners[id]!==owner){status('Saved locally. This tank belongs to a different Cloud account.');return;}
+ const base=tankCloudBases[owner]?.[id]??null;
+ if(!value&&!base&&!(tankSyncQueues[owner]??[]).some(x=>x.id===id))return;
+ tankCloudOwners[id]=owner;
+ const prior=tankSyncQueues[owner]?.find(op=>op.id===id);if(prior?.conflict){if(!confirm('Another phone changed this tank. Replace the newer Cloud settings with your local change?'))return; tankSyncQueues[owner]=tankSyncQueues[owner].filter(op=>op.id!==id);}
+ tankSyncQueues[owner]=enqueueTankOperation(tankSyncQueues[owner]??[],id,base,value);
+ syncStorage();status('Saved locally. Cloud sync pending.');void refreshRemoteCloud();
+}
+async function synchronizeRealTanks(config,owner){
+ let remote=config.tanks??[],revision=config.revision;
+ const previous=tankCloudBases[owner]??{},queue=tankSyncQueues[owner]??[];
+ // Back up locally installed sensors when this account is first connected.
+ // Never re-publish a previously synchronized deletion or copy another owner's device.
+ for(const t of tanks){
+  const def=definition(t);
+  if(def&&!tankCloudOwners[t.id]&&!remote.some(r=>r.sensorMac===def.sensorMac)&&!queue.some(o=>o.id===t.id)){
+   tankCloudOwners[t.id]=owner;queue.push({id:t.id,base:null,value:def});
+  }
+ }
+ tankSyncQueues[owner]=queue;syncStorage();
+ let conflict=false;
+ for(const op of [...queue]){
+  if(owner!==demoCloud.active)return config;
+  const merged=mergeTankOperation(remote,op);
+  if(merged.conflict){conflict=true;op.conflict=true;syncStorage();continue;}
+  if(merged.changed){const saved=await demoCloud.saveAccountConfiguration(merged.tanks,revision);revision=saved.revision;remote=merged.tanks;}
+  // If maintenance occurred during the request, don't discard the newer op.
+  const current=tankSyncQueues[owner]??[];
+  const later=current.find(x=>x.id===op.id);
+  if(later===op)tankSyncQueues[owner]=current.filter(x=>x!==op);
+  else if(later)later.base=op.value;
+  if(!op.value&&!later?.value)delete tankCloudOwners[op.id];
+  syncStorage();
+ }
+ const pending=new Set((tankSyncQueues[owner]??[]).map(o=>o.id));
+ // Restore account configurations to the local Bluetooth monitor by MAC.
+ const activeIds=new Set(remote.map(t=>t.id));
+ for(const t of [...tanks]){
+  if(tankCloudOwners[t.id]===owner&&previous[t.id]&&!activeIds.has(t.id)&&!pending.has(t.id)){
+   tanks=tanks.filter(x=>x.id!==t.id);delete aliases[t.id];delete tankMacs[t.id];delete readings[t.id];delete states[t.id];delete tankCloudOwners[t.id];
+  }
+ }
+ for(const r of remote){
+  if(pending.has(r.id))continue;
+  const matching=tanks.find(t=>t.id===r.id||(!tankCloudOwners[t.id]&&tankMacs[t.id]===r.sensorMac));
+  if(matching&&matching.id!==r.id){
+   if(aliases[matching.id])aliases[r.id]=aliases[matching.id];if(readings[matching.id])readings[r.id]=readings[matching.id];
+   delete aliases[matching.id];delete tankMacs[matching.id];delete readings[matching.id];delete states[matching.id];
+  }
+  const {sensorMac,...local}=r;
+  if(matching&&(matching.fullMm!==local.fullMm||matching.emptyMm!==local.emptyMm||JSON.stringify(matching.alert)!==JSON.stringify(local.alert)))states[r.id]=resetAlertState(states[r.id]);
+  tanks=tanks.filter(t=>t.id!==r.id&&t.id!==matching?.id);tanks.push(local);
+  tankMacs[r.id]=sensorMac;tankCloudOwners[r.id]=owner;
+ }
+ tankCloudBases[owner]=Object.fromEntries(remote.map(t=>[t.id,t]));syncStorage();persist();
+ if(conflict)status('Cloud sync needs attention: another phone changed a tank. Local settings retained; no Cloud settings overwritten.');
+ return {revision,tanks:remote};
+}
 const assignedTanks=id=>matchingTanks(id,aliases,sensorNames,tankMacs).map(t=>tanks.find(x=>x.id===t)).filter(Boolean);
-const assignedTank=id=>{const hits=assignedTanks(id),remote=cloudView?.tanks.filter(t=>t.sensorMac===knownMac(id,sensorNames))??[];return remote.length===1?remote[0]:hits.length===1?hits[0]:null;};
+const assignedTank=id=>{const hits=assignedTanks(id),remote=cloudView?.tanks.filter(t=>t.sensorMac===knownMac(id,sensorNames))??[];return realAccountMode&&hits.length===1?hits[0]:remote.length===1?remote[0]:hits.length===1?hits[0]:null;};
 let relays=load('relays',[]),nearbyRelays=new Map(),editingRelay='',healthRelayId='',relayManifest=null,demoPhoneLAN=true;
 let scanStarting=false,scanStartedAt=0,scanError='',lastTelemetryAt=0,foregroundAt=0,foregroundRetry=false,autoAttempted=false;const rawSeen=new Set(),qualifiedSeen=new Set();
 let monitoringWanted=demoMode?true:load('monitoringWanted',null);
 const status=s=>{ $('status').textContent=s;$('status').hidden=!s; const d=document.querySelector('#cloudAccountDialog[open] .dialog-status')??document.querySelector('dialog[open] .dialog-status');if(d)d.textContent=s; };
-const persist=()=>{save('tanks',tanks);save('aliases',aliases);save('tankSensorMacs',tankMacs);save('sensorNames',sensorNames);save('readings',readings);save('alerts',states);};
+const androidMonitor=Capacitor.getPlatform()==='android'&&!demoMode?registerPlugin('TankMonitor'):null;
+let nativeMonitorSignature=null,nativeMonitorActive=false,nativeMonitorBusy=false;
+async function syncNativeMonitor(){
+ if(!androidMonitor||nativeMonitorBusy)return;
+ const config=localNotificationEnabled&&monitoringWanted!==false?tanks.filter(t=>t.alert.enabled&&tankMacs[t.id]&&!cloudView?.relays.some(r=>r.tankIds.includes(t.id))).map(t=>({id:t.id,name:t.name,sensorMac:tankMacs[t.id],fullMm:t.fullMm,emptyMm:t.emptyMm,alert:t.alert})):[];
+ const signature=JSON.stringify(config);if(signature===nativeMonitorSignature)return;
+ nativeMonitorBusy=true;
+ try{const result=await androidMonitor.configure({config:signature});nativeMonitorActive=result.active;nativeMonitorSignature=signature;}
+ catch(error){nativeMonitorActive=false;phoneNotificationResult('Background monitoring needs attention: '+error.message);}
+ finally{nativeMonitorBusy=false;}
+}
+const persist=()=>{save('tanks',tanks);save('aliases',aliases);save('tankSensorMacs',tankMacs);save('sensorNames',sensorNames);save('readings',readings);save('alerts',states);void syncNativeMonitor();};
 const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e;};
 const button=(name,fn)=>{const b=el('button',name);b.type='button';b.onclick=()=>run(fn);return b;};
 const run=async fn=>{try{await fn();}catch(e){status(e.message??String(e));}};
@@ -83,7 +161,7 @@ function renderRelays(){
  const root=$('relays'),near=$('relayDevices');root.replaceChildren();near.replaceChildren();
  if(!relays.length&&!cloudView?.relays.length)root.append(el('p','No relays configured. Start Bluetooth Scan to find a relay.','muted'));
  for(const r of relays){if(cloudView?.relays.some(c=>c.relayId===r.id))continue;const card=el('article',null,'tank');card.append(el('strong',r.name),el('small',relayName(r.id),'tank-meta'),el('p','Assigned Tanks: '+(tanks.filter(t=>r.tankIds.includes(t.id)).map(t=>t.name).join(', ')||'None')),el('p',demoMode?(r.provisioned?(demo.relayOnline?'Online · Simulated Wi-Fi':'Offline · Simulated Wi-Fi'):'Not Provisioned · Simulated'):'Not Provisioned · Phone Monitoring Continues','muted'));card.append(el('p',demoMode?(demoCloud.registered(r.id)?(demoCloud.owned(r.id)?'Cloud: Registered':'Cloud: Registered · Sign In to View'):'Cloud: Not Registered'):'Cloud: Setup Pending','muted'));const actions=el('div',null,'actions');actions.append(button('Setup',()=>openRelay(r.id)));if(demoMode&&demoCloud.owned(r.id)){const h=demoCloud.relayState(r.id)?.health;if(h)card.append(el('small','Firmware: '+h.firmwareVersion+' · Last Cloud Contact: '+demoAge(h.lastCloudContact??demoCloud.relayState(r.id)?.lastSeen),'tank-meta'));actions.append(button('Health',()=>openRelayHealth(r.id)));}card.append(actions);root.append(card);}
- for(const r of cloudView?.relays??[]){const card=el('article',null,'tank');card.append(el('strong',r.name??'My Relay'),el('small',relayName(r.relayId),'tank-meta'),el('p','Assigned Tanks: '+(cloudView.tanks.filter(t=>r.tankIds.includes(t.id)).map(t=>t.name).join(', ')||'None')),el('p',r.lastSeen?'Last Cloud Contact: '+new Date(r.lastSeen).toLocaleString():'Waiting for first cloud contact','muted'));const actions=el('div',null,'actions');actions.append(button('Setup',()=>openCloudRelay(r)),button('Health',()=>openRelayHealth(r.relayId)));card.append(actions);root.append(card);}
+ for(const r of cloudView?.relays??[]){if(relayReleaseQueues[demoCloud?.active]?.some(op=>op.id===r.relayId))continue;const card=el('article',null,'tank');card.append(el('strong',r.name??'My Relay'),el('small',relayName(r.relayId),'tank-meta'),el('p','Assigned Tanks: '+(cloudView.tanks.filter(t=>r.tankIds.includes(t.id)).map(t=>t.name).join(', ')||'None')),el('p',r.lastSeen?'Last Cloud Contact: '+new Date(r.lastSeen).toLocaleString():'Waiting for first cloud contact','muted'));const actions=el('div',null,'actions');actions.append(button('Setup',()=>openCloudRelay(r)),button('Health',()=>openRelayHealth(r.relayId)));card.append(actions);root.append(card);}
  for(const [id,d] of nearbyRelays){const card=el('article',null,'tank scan-device'),r=relays.find(x=>x.id===id);card.append(el('strong',relayName(id)),el('small',(demoMode?'Virtual Relay':'Relay')+' · '+(d.rssi??'—')+' dBm','tank-meta'));if(r)card.append(el('p','Already Defined As '+r.name,'assigned'));else card.append(button('Add Relay',()=>openRelay(id)));near.append(card);}
  renderCloud();
 }
@@ -273,7 +351,7 @@ $('relayForm').onsubmit=async e=>{e.preventDefault();if(relaySetupBusy||cloudAcc
 };
 $('cancelRelay').onclick=()=>{if(relaySetupBusy)return;clearRelaySecrets();$('relayDialog').close();};
 $('relayDialog').addEventListener('cancel',e=>{e.preventDefault();$('cancelRelay').click();});
-$('removeRelay').onclick=()=>run(()=>{if(relaySetupBusy||!confirm('Remove this relay from this phone? Tank settings will be retained.'))return;relays=relays.filter(r=>r.id!==editingRelay);save('relays',relays);if(demoMode){deliverDemoRelay();drawDemo();}clearRelaySecrets();$('relayDialog').close();renderRelays();renderTanks();});
+$('removeRelay').onclick=()=>run(async()=>{if(remoteRelayEdit){const {owner,prior}=remoteRelayEdit;if(owner!==demoCloud.active||!confirm('Remove and release this relay from the Cloud account? Its ownership code can be reused. Tank settings will be retained.'))return;if(!Number.isSafeInteger(prior.claimedAt))throw Error('Refresh Cloud settings before releasing this relay.');relayReleaseQueues[owner]=[...(relayReleaseQueues[owner]??[]).filter(op=>op.id!==prior.relayId),{id:prior.relayId,claimedAt:prior.claimedAt}];save('relayReleaseQueues',relayReleaseQueues);relays=relays.filter(r=>r.id!==prior.relayId);save('relays',relays);$('relayDialog').close();renderRelays();status('Relay removed locally. Cloud release pending.');await refreshRemoteCloud();return;}if(relaySetupBusy||!confirm('Remove this relay from this phone? Tank settings will be retained.'))return;relays=relays.filter(r=>r.id!==editingRelay);save('relays',relays);if(demoMode){deliverDemoRelay();drawDemo();}clearRelaySecrets();$('relayDialog').close();renderRelays();renderTanks();});
 function tankGraphic(t,p){const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 110 84');svg.setAttribute('role','img');svg.setAttribute('aria-label',p===null?'Level unknown':p.toFixed(1)+' percent full');svg.classList.add('tank-graphic');
  const shape=(tag,attrs)=>{const e=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,v);svg.append(e);return e;};
  const color=tankColor(t);shape('rect',{x:5,y:7,width:100,height:70,rx:7,fill:'#e7eef0'});
@@ -281,7 +359,7 @@ function tankGraphic(t,p){const ns='http://www.w3.org/2000/svg',svg=document.cre
  shape('rect',{x:5,y:7,width:100,height:70,rx:7,fill:'none',stroke:color,'stroke-width':2});
  for(const y of [24.5,42,59.5])shape('path',{d:'M 7 '+y+' H 18',stroke:'#16343a',opacity:.45});
  if(t.alert.enabled){const y=77-70*t.alert.threshold/100;shape('path',{d:'M 5 '+y+' H 105',stroke:'#b85a15','stroke-width':1.8,'stroke-dasharray':'4 3'});}return svg;}
-function renderTanks(){updateDashboardPanels();const root=$('tanks'),list=[...(cloudView?.tanks??[]),...tanks.filter(t=>!cloudView?.tanks.some(c=>c.id===t.id||c.sensorMac===tankMacs[t.id]))],values={...readings,...cloudView?.readings},alertStates={...states,...cloudView?.states};root.replaceChildren();if(!list.length)root.append(el('p','No tanks configured. Start Bluetooth scan below to discover and set up a sensor.'));
+function renderTanks(){updateDashboardPanels();const root=$('tanks'),list=realAccountMode?tanks:[...(cloudView?.tanks??[]),...tanks.filter(t=>!cloudView?.tanks.some(c=>c.id===t.id||c.sensorMac===tankMacs[t.id]))],values=realAccountMode?Object.fromEntries([...new Set([...Object.keys(readings),...Object.keys(cloudView?.readings??{})])].map(id=>[id,(readings[id]?.observedAt??0)>=(cloudView?.readings[id]?.observedAt??0)?readings[id]:cloudView.readings[id]])):{...readings,...cloudView?.readings},alertStates=realAccountMode?{...cloudView?.states,...states}:{...states,...cloudView?.states};root.replaceChildren();if(!list.length)root.append(el('p','No tanks configured. Start Bluetooth scan below to discover and set up a sensor.'));
  for(const t of list){const remote=cloudView?.tanks.includes(t),r=values[t.id],p=level(t,r),isFresh=fresh(r,demoMode?demo.now:Date.now()),active=alertStates[t.id]?.active,card=el('article',null,'tank');card.dataset.tankId=t.id;if(active)card.classList.add('alert-active');
  const head=el('div',null,'tank-head');head.append(el('strong',t.name));card.append(head);
  const layout=el('div',null,'tank-layout'),info=el('div',null,'tank-info');layout.append(tankGraphic(t,p),info);
@@ -347,7 +425,7 @@ $('tankForm').onsubmit=async e=>{e.preventDefault();try{const f=e.currentTarget.
  if(remoteTankEdit){await saveCloudTankEdit(remoteTankEdit,t);remoteTankEdit=null;$('editor').close();return;}
  const updatedRelay=saveTankRelayChoices(id);
  if(!old||old.fullMm!==t.fullMm||old.emptyMm!==t.emptyMm)states[id]=resetAlertState(states[id]);if(!old){aliases[id]=editingSensor;const mac=knownMac(editingSensor,sensorNames);if(mac)tankMacs[id]=mac;const r=devices.get(editingSensor)?.reading;if(r)readings[id]={...r,source:demoMode?'Bluetooth (Simulated)':'Bluetooth'};tanks.push(t);}else tanks=tanks.map(x=>x.id===id?t:x);
- persist();renderTanks();renderDevices();
+ persist();queueTankSync(id,definition(t));renderTanks();renderDevices();
  if(demoMode){
   if(liveDemo&&liveDelivery)liveDelivery.then(()=>deliverDemoRelay());else deliverDemoRelay();
   drawDemo();
@@ -355,9 +433,9 @@ $('tankForm').onsubmit=async e=>{e.preventDefault();try{const f=e.currentTarget.
  $('editor').close();
  if(updatedRelay&&demoMode&&(!demoCloud.online||accountConfigSync?.blocked))status('Relay assignment saved locally. Cloud sync is pending.');}catch(error){status('Could not save tank: '+(error.message??String(error)));}};
 $('cancel').onclick=()=>$('editor').close();
-$('removeTank').onclick=()=>run(async()=>{if(remoteTankEdit){const edit=remoteTankEdit;if(!confirm('Remove this tank from the shared Cloud account and all its relays?'))return;await saveCloudTankEdit(edit,null);remoteTankEdit=null;$('editor').close();return;}const id=$('tankForm').elements.id.value,t=tanks.find(x=>x.id===id);if(!t||!confirm(demoMode?'Remove virtual tank '+t.name+'?':'Remove '+t.name+' locally?'))return;tanks=tanks.filter(x=>x.id!==id);delete aliases[id];delete tankMacs[id];delete readings[id];delete states[id];relays=relays.map(r=>({...r,tankIds:r.tankIds.filter(x=>x!==id)}));save('relays',relays);history.delete(id);persist();$('editor').close();if(demoMode){deliverDemoRelay();drawDemo();}renderTanks();renderDevices();});
+$('removeTank').onclick=()=>run(async()=>{if(remoteTankEdit){const edit=remoteTankEdit;if(!confirm('Remove this tank from the shared Cloud account and all its relays?'))return;await saveCloudTankEdit(edit,null);remoteTankEdit=null;$('editor').close();return;}const id=$('tankForm').elements.id.value,t=tanks.find(x=>x.id===id);if(!t||!confirm(demoMode?'Remove virtual tank '+t.name+'?':realAccountMode&&demoCloud?.signedIn?'Remove '+t.name+' from this phone and Cloud account?':'Remove '+t.name+' locally?'))return;queueTankSync(id,null);tanks=tanks.filter(x=>x.id!==id);delete aliases[id];delete tankMacs[id];delete readings[id];delete states[id];relays=relays.map(r=>({...r,tankIds:r.tankIds.filter(x=>x!==id)}));save('relays',relays);history.delete(id);persist();$('editor').close();if(demoMode){deliverDemoRelay();drawDemo();}renderTanks();renderDevices();});
 function openAlerts(t){remoteAlertEdit=cloudView?.tanks.includes(t)?cloudEditSnapshot(t.id):null;dialogStatus();const f=$('alertForm'),v=t.alert;f.elements.id.value=t.id;$('alertTitle').textContent=t.name+' alerts';f.elements.enabled.checked=v.enabled;f.elements.direction.value=v.direction;f.elements.threshold.value=v.threshold;f.elements.confirm.value=v.confirm;f.elements.repeat.value=v.repeatMinutes;$('alertsDialog').showModal();}
-$('alertForm').onsubmit=async e=>{e.preventDefault();const f=e.currentTarget.elements,list=remoteAlertEdit?.tanks??tanks,t=list.find(x=>x.id===f.id.value);if(!t)return;const updated={...t,alert:{enabled:f.enabled.checked,direction:f.direction.value,threshold:+f.threshold.value,confirm:+f.confirm.value,repeatMinutes:+f.repeat.value,hysteresis:DEFAULT_ALERT.hysteresis}};if(!validTank(updated)){status('Invalid alert settings');return;}if(remoteAlertEdit){try{await saveCloudTankEdit(remoteAlertEdit,updated);remoteAlertEdit=null;$('alertsDialog').close();}catch(error){status(error.message);}return;}tanks=tanks.map(x=>x.id===t.id?updated:x);if(Object.keys(updated.alert).some(k=>updated.alert[k]!==t.alert[k]))states[t.id]=resetAlertState(states[t.id]);persist();if(demoMode){deliverDemoRelay();drawDemo();}else renderTanks();$('alertsDialog').close();};
+$('alertForm').onsubmit=async e=>{e.preventDefault();const f=e.currentTarget.elements,list=remoteAlertEdit?.tanks??tanks,t=list.find(x=>x.id===f.id.value);if(!t)return;const updated={...t,alert:{enabled:f.enabled.checked,direction:f.direction.value,threshold:+f.threshold.value,confirm:+f.confirm.value,repeatMinutes:+f.repeat.value,hysteresis:DEFAULT_ALERT.hysteresis}};if(!validTank(updated)){status('Invalid alert settings');return;}if(remoteAlertEdit){try{await saveCloudTankEdit(remoteAlertEdit,updated);remoteAlertEdit=null;$('alertsDialog').close();}catch(error){status(error.message);}return;}tanks=tanks.map(x=>x.id===t.id?updated:x);if(Object.keys(updated.alert).some(k=>updated.alert[k]!==t.alert[k]))states[t.id]=resetAlertState(states[t.id]);persist();queueTankSync(t.id,definition(updated));if(demoMode){deliverDemoRelay();drawDemo();}else renderTanks();$('alertsDialog').close();};
 $('alertsDialog').addEventListener('close',()=>{remoteAlertEdit=null;});
 $('relayDialog').addEventListener('close',()=>{remoteRelayEdit=null;});
 $('cancelAlerts').onclick=()=>$('alertsDialog').close();
@@ -392,7 +470,7 @@ function onDevice(d){
  acceptReading(t,r,demoMode?'Bluetooth (Simulated)':'Bluetooth');}
 // A provisioned relay owns alert delivery even during cloud/Wi-Fi outages or
 // when the phone signs out. Local Bluetooth can still update the display.
-function relayOwnsAlert(t){return demoMode&&relays.some(r=>r.provisioned&&demoNetworkValid(r.network)&&demoCloud.registered(r.id)&&r.tankIds.includes(t.id)&&DEMO_SENSORS.some(s=>s.mac===tankMacs[t.id]));}
+function relayOwnsAlert(t){return realAccountMode?!!cloudView?.relays.some(r=>r.tankIds.includes(t.id)):demoMode&&relays.some(r=>r.provisioned&&demoNetworkValid(r.network)&&demoCloud.registered(r.id)&&r.tankIds.includes(t.id)&&DEMO_SENSORS.some(s=>s.mac===tankMacs[t.id]));}
 function acceptReading(t,r,source){
  const old=readings[t.id];if(sameBurst(old,r)||(demoMode&&old&&r.observedAt<old.observedAt))return;
  readings[t.id]={...r,source};if(relayOwnsAlert(t)){persist();if(!demoCatchingUp)renderTanks();return;}const prior=states[t.id],x=evaluate(t,r,prior,demoMode?demo.now:Date.now(),true);states[t.id]=x.state;persist();if(!demoCatchingUp)renderTanks();
@@ -400,7 +478,7 @@ function acceptReading(t,r,source){
   if(x.event||prior?.active&&!x.state.active){const kind=x.event??'cleared',message=kind==='cleared'?t.name+': alert cleared':alertText(t,x.percent);demo.events.unshift({kind,minute:demo.step*DEMO_MINUTES_PER_STEP,text:message,source});demo.events=demo.events.slice(0,30);if(x.event&&!document.hidden&&!demoCatchingUp)sendLocalAlert(message,kind);}
   return;
  }
- if(x.event)sendLocalAlert(alertText(t,x.percent),x.event);
+ if(x.event&&!(nativeMonitorActive&&tankMacs[t.id]))sendLocalAlert(alertText(t,x.percent),x.event);
 }
 const flagAddress=(/Edg/i.test(navigator.userAgent)?'edge':'chrome')+'://flags/#enable-experimental-web-platform-features';
 function bluetoothUI(){const c=ble.capabilities();$('scan').disabled=$('resumeScan').disabled=!c.native&&!c.direct;$('browserHelp').hidden=c.native;$('addBluetooth').hidden=c.native||c.direct;$('diagTargetLabel').hidden=!c.native;$('openDiag').textContent=c.native?'Open Diagnostics':'Pair Sensor';$('diagChooserHelp').hidden=c.native;
@@ -456,16 +534,16 @@ async function startMonitoring({manual=false,restart=false}={}){
   // Browser stop() clears its scan synchronously, retaining the click's user activation.
   if(restart){const stopping=ble.stop();if(ble.native)await stopping;else void stopping.catch(()=>{});}
   await ble.scan(onDevice,id=>{if(id&&!rawSeen.has(id)){rawSeen.add(id);renderScanStatus();}});
-  if(ble.isScanning()){scanStartedAt=Date.now();autoAttempted=false;status('');}
+  if(ble.isScanning()){scanStartedAt=Date.now();autoAttempted=false;status('');void syncNativeMonitor();}
   else scanError='Scanning did not stay active. Tap Start Bluetooth Scan to resume.';
  }catch(e){scanError='Tap Start Bluetooth Readings or Start Bluetooth Scan, then Allow if prompted.';if(!['NotAllowedError','SecurityError'].includes(e.name))scanError+=' '+(e.message??String(e));}
  finally{scanStarting=false;updateScanButton();}
 }
 function autoMonitor(){if(demoMode&&demoBrowserInterrupted)return;if(!wantsMonitoring()||!canMonitor()||scanStarting||autoAttempted||ble.isScanning())return;autoAttempted=true;void startMonitoring();}
-function foregroundMonitoring(){if(document.hidden||scanStarting)return;foregroundAt=Date.now();foregroundRetry=false;autoAttempted=false;autoMonitor();updateScanButton();}
+function foregroundMonitoring(){if(document.hidden||scanStarting)return;void syncNativeMonitor();foregroundAt=Date.now();foregroundRetry=false;autoAttempted=false;autoMonitor();updateScanButton();}
 $('scan').onclick=()=>startMonitoring({manual:true});
 $('resumeScan').onclick=()=>startMonitoring({manual:true,restart:ble.isScanning()});
-$('stopMonitoring').onclick=()=>run(async()=>{if(!ble.isScanning())return;if(!confirm('Stop receiving Bluetooth readings and local tank alerts on this device?'))return;monitoringWanted=false;save('monitoringWanted',false);await ble.stop();scanError='';updateScanButton();status('Bluetooth monitoring stopped. Last readings retained.');});
+$('stopMonitoring').onclick=()=>run(async()=>{if(!ble.isScanning())return;if(!confirm('Stop receiving Bluetooth readings and local tank alerts on this device?'))return;monitoringWanted=false;save('monitoringWanted',false);await syncNativeMonitor();await ble.stop();scanError='';updateScanButton();status('Bluetooth monitoring stopped. Last readings retained.');});
 document.addEventListener('visibilitychange',()=>{if(demoMode){if(document.hidden)backgroundDemo();else resumeDemo();}if(!document.hidden)foregroundMonitoring();else updateScanButton();});
 window.addEventListener('focus',()=>{if(!document.hidden&&!scanStarting){if(!ble.isScanning())autoMonitor();updateScanButton();}});
 window.addEventListener('pageshow',()=>{if(!document.hidden){if(demoMode)resumeDemo();foregroundMonitoring();}});
@@ -495,6 +573,8 @@ function sendLocalAlert(message,kind,cloudPush=false){
  }).catch(()=>phoneNotificationResult('Phone notification failed. Check browser and Android notification permissions.'));
 }
 function renderPhoneNotification(){
+ if(androidMonitor)$('directMonitoringNotice').textContent='Direct Bluetooth Monitoring: Android can monitor nearby sensors and deliver local alerts in the background when phone notifications and Bluetooth monitoring are enabled. A relay provides remote monitoring when the phone is out of range or unavailable.';
+ void syncNativeMonitor();
  if(localNotificationEnabled){clearNotices();if(demoMode)$('demoAlertHistory').open=false;}
  $('demoEvents').setAttribute('aria-live',localNotificationEnabled?'off':'polite');
  $('notification').textContent=localNotificationEnabled?'Disable Phone Notifications':'Enable Phone Notifications';
@@ -963,7 +1043,8 @@ function openCloudRelay(r){
  editingRelay=r.relayId;dialogStatus();clearRelayErrors();const f=$('relayForm').elements;
  $('relayTitle').textContent='Relay Setup';$('relayIdentity').textContent=relayName(r.relayId);f.name.value=r.name??'My Relay';
  $('relayLiveHelp').hidden=false;$('relayLiveHelp').textContent='Manage the cloud relay name and assigned tanks. Changing Wi-Fi or installing firmware requires a working local relay connection.';
- for(const id of ['relayDemoWifi','relayCloud','relayNotifications','removeRelay','provisionRelay'])$(id).hidden=true;
+ for(const id of ['relayDemoWifi','relayCloud','relayNotifications','provisionRelay'])$(id).hidden=true;
+ $('removeRelay').hidden=false;
  $('saveRelay').hidden=false;$('saveRelay').disabled=false;$('relayTankChoices').replaceChildren();
  for(const t of cloudView.tanks){const label=el('label'),input=el('input');input.type='checkbox';input.value=t.id;input.checked=r.tankIds.includes(t.id);label.append(input,document.createTextNode(' '+t.name));$('relayTankChoices').append(label);}
  $('relayDialog').showModal();
@@ -1011,12 +1092,14 @@ async function refreshRemoteCloud(){
  const owner=demoCloud.active;
  remoteRefresh=(async()=>{
   try{
-   const config=await demoCloud.readAccountConfiguration();
+   for(const op of [...(relayReleaseQueues[owner]??[])]){await demoCloud.releaseRelay(op.id,op.claimedAt);relayReleaseQueues[owner]=relayReleaseQueues[owner].filter(x=>x!==op);save('relayReleaseQueues',relayReleaseQueues);}
+   let config=await demoCloud.readAccountConfiguration();
+   if(realAccountMode)config=await synchronizeRealTanks(config,owner);
    const values=await demoCloud.pull();await demoCloud.refreshRelays();await demoCloud.refreshEvents();
    if(!remoteViewer||owner!==demoCloud.active)return;
    cloudView={revision:config.revision,tanks:config.tanks??[],readings:Object.fromEntries(Object.entries(values).map(([id,r])=>[id,{...r,source:cloudEnvironment+' Cloud'}])),states:Object.fromEntries((config.tanks??[]).map(t=>[t.id,demoCloud.alertState(t.id)])),relays:demoCloud.account.relayIds.map(id=>demoCloud.relayState(id)).filter(Boolean)};
-   renderTanks();renderRelays();if(healthRelayId)renderRelayHealth();if(demoMode)$('resumeVirtualRelay').hidden=demoCloud.account.relayIds.length!==1;
-  }catch(error){status('Unable to refresh Cloud readings: '+error.message);}
+   void syncNativeMonitor();renderTanks();renderRelays();if(healthRelayId)renderRelayHealth();if(demoMode)$('resumeVirtualRelay').hidden=demoCloud.account.relayIds.length!==1;
+  }catch(error){status((realAccountMode&&(tankSyncQueues[owner]?.length||relayReleaseQueues[owner]?.length)?'Saved locally. Cloud sync pending: ':'Unable to refresh Cloud readings: ')+error.message);}
  })().finally(()=>{remoteRefresh=null;});
  return remoteRefresh;
 }
