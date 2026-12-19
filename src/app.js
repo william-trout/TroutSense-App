@@ -59,6 +59,13 @@ save('tankSensorMacs',tankMacs);
 let relayReleaseQueues=load('relayReleaseQueues',{});
 let tankSyncQueues=load('tankSyncQueues',{}),tankCloudOwners=load('tankCloudOwners',{}),tankCloudBases=load('tankCloudBases',{});
 function syncStorage(){save('tankSyncQueues',tankSyncQueues);save('tankCloudOwners',tankCloudOwners);save('tankCloudBases',tankCloudBases);}
+function dropCloudOnlyTanks(owner){
+ if(!realAccountMode||!owner)return;
+ const removed=tanks.filter(t=>tankCloudOwners[t.id]===owner&&!aliases[t.id]);
+ if(!removed.length)return;
+ for(const t of removed){delete tankMacs[t.id];delete readings[t.id];delete states[t.id];}
+ tanks=tanks.filter(t=>!removed.includes(t));persist();
+}
 function definition(t){return t&&tankMacs[t.id]?{id:t.id,name:t.name,color:tankColorKey(t),fullMm:t.fullMm,emptyMm:t.emptyMm,sensorMac:tankMacs[t.id],alert:{...t.alert}}:null;}
 function queueTankSync(id,value){
  if(!realAccountMode)return;
@@ -69,7 +76,9 @@ function queueTankSync(id,value){
  tankCloudOwners[id]=owner;
  const prior=tankSyncQueues[owner]?.find(op=>op.id===id);if(prior?.conflict){if(!confirm('Another phone changed this tank. Replace the newer Cloud settings with your local change?'))return; tankSyncQueues[owner]=tankSyncQueues[owner].filter(op=>op.id!==id);}
  tankSyncQueues[owner]=enqueueTankOperation(tankSyncQueues[owner]??[],id,base,value);
- syncStorage();status('Saved locally. Cloud sync pending.');void refreshRemoteCloud();
+ syncStorage();status('Saved locally. Cloud sync pending.');
+ // If the poll already has an older snapshot in flight, flush again immediately after it.
+ void (async()=>{if(remoteRefresh)await remoteRefresh;if(demoCloud?.active===owner)await refreshRemoteCloud();})();
 }
 async function synchronizeRealTanks(config,owner){
  let remote=config.tanks??[],revision=config.revision;
@@ -97,6 +106,7 @@ async function synchronizeRealTanks(config,owner){
   if(!op.value&&!later?.value)delete tankCloudOwners[op.id];
   syncStorage();
  }
+ if(owner!==demoCloud.active)return config;
  const pending=new Set((tankSyncQueues[owner]??[]).map(o=>o.id));
  // Restore account configurations to the local Bluetooth monitor by MAC.
  const activeIds=new Set(remote.map(t=>t.id));
@@ -672,7 +682,7 @@ async function authenticateCloud(fields,create){
   if(liveDemo&&liveDelivery)await liveDelivery;
   if(remoteRefresh)await remoteRefresh;
   if(realCloud&&old&&demoCloud.account.name.toLowerCase()!==account.toLowerCase())await disableCloudPush(demoCloud);
-  await demoCloud.authenticate(url,account,password,create,null,email);accountConfigSync=null;liveAssignmentBaseline.clear();cloudFormAccount=null;
+  await demoCloud.authenticate(url,account,password,create,null,email);if(old&&old!==demoCloud.active)dropCloudOnlyTanks(old);accountConfigSync=null;liveAssignmentBaseline.clear();cloudFormAccount=null;
   cloudView=null;
   const installer=installerRelay();
   remoteViewer=realAccountMode||!!(liveDemo&&demoCloud.account.relayIds.length&&!(installer?.account===demoCloud.active&&demoCloud.account.relayIds.includes(installer.id)));
@@ -764,7 +774,7 @@ async function signOutCloud(){
  if(!cloudAccountAvailable||cloudAccountBusy||relaySetupBusy||cloudSaveBusy||remoteWriteBusy||!demoCloud.signedIn)return;
  if(liveDemo){cloudAccountBusy=true;try{if(liveDelivery)await liveDelivery;}finally{cloudAccountBusy=false;}}
  if(realCloud)try{await disableCloudPush(demoCloud);}catch(error){status(error.message);return;}
- demoCloud.signOut();accountConfigSync=null;cloudView=null;healthRelayId='';remoteViewer=realAccountMode;clearCloudCredentials();if(demoMode)drawDemo();else{renderTanks();renderRelays();}
+ const priorOwner=demoCloud.active;demoCloud.signOut();dropCloudOnlyTanks(priorOwner);accountConfigSync=null;cloudView=null;healthRelayId='';remoteViewer=realAccountMode;clearCloudCredentials();if(demoMode)drawDemo();else{renderTanks();renderRelays();}
  if($('relayDialog').open)updateRelayAccountControls();
  status('Signed out. Local Bluetooth monitoring continues for tanks without a relay. Registered relays continue uploading.');
 }
