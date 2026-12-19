@@ -125,7 +125,7 @@ try{
  assert.equal(await shared.locator('[data-account-name]').isEnabled(),true);
  await shared.locator('[data-account-name]').fill('household');await shared.locator('[data-account-password]').fill('testonly');
  await shared.getByRole('button',{name:'Sign In',exact:true}).click();
- await wife.getByText('Shared Black Tank',{exact:true}).waitFor();
+ await wife.locator('#tanks article').getByText('Shared Black Tank',{exact:true}).waitFor();
  assert.equal(await wife.locator('#tanks article').count(),1);
  assert.equal(await wife.locator('#relays article').count(),1);
  assert.equal(await wife.locator('#tanks article').getByRole('button',{name:'Setup',exact:true}).count(),1);
@@ -147,7 +147,7 @@ try{
  assert(requests.includes('GET /readings/latest'));
  assert(!requests.some(r=>r.includes('demo-credential')||r.startsWith('POST /relays')));
  await shared.getByRole('button',{name:'Sign Out',exact:true}).click();
- await wife.getByText('Shared Black Tank',{exact:true}).waitFor({state:'hidden'});
+ await wife.locator('#tanks article').getByText('Shared Black Tank',{exact:true}).waitFor({state:'hidden'});
  await wife.close();
  assert.deepEqual(errors,[]);
  console.log('Dashboard disclosure regression passed: startup matrix, consistent account heading, required relay account, sign-out/in, independent manual panels, discovery/reading redraws, add and remove transitions.');
