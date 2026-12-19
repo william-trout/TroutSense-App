@@ -863,7 +863,7 @@ $('cloudAlerts').onsubmit=async e=>{
   // switch off the saved push setting for another phone on the same account.
   let emailNotice='';
   if(realCloud&&settings.enableEmail){const result=await refreshEmailDeliveryStatus();if(!result)emailNotice=' Check alert email verification before relying on email alerts.';else if(!result.verified)emailNotice=result.simulated?' Use a real email address for alert emails.':result.ready?' Confirm your alert email address below before email alerts can be delivered.':' Email delivery is not configured.';}
-  $('cloudDetails').open=!!emailNotice||settings.enableEmail;
+  $('cloudDetails').open=!!emailNotice;
   cloudSaveResult('Alert settings saved. '+channels+'.'+phone+(realCloud?' '+(phoneIssue?'Cloud push registration needs attention.':settings.enablePush?'Cloud push enabled on this device.':'Cloud push disabled.'):' Cloud delivery is simulated in Demo Mode.')+emailNotice,!!phoneIssue||!!emailNotice);
  }catch(error){
   $('cloudDetails').open=true;
