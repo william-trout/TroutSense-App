@@ -586,7 +586,8 @@ async function authenticateCloud(fields,create){
  cloudAccountBusy=true;renderAccountPanels();
  const relayButtons=[...$('relayCloudFields').querySelectorAll('button'),$('saveRelay'),$('provisionRelay')];
  const dialogButtons=[...$('cloud').querySelectorAll('button')];
- for(const b of [...relayButtons,...dialogButtons])b.disabled=true;
+ const priorDisabled=new Map([...relayButtons,...dialogButtons].map(b=>[b,b.disabled]));
+ for(const b of priorDisabled.keys())b.disabled=true;
  try{
   if(liveDemo&&liveDelivery)await liveDelivery;
   if(remoteRefresh)await remoteRefresh;
@@ -612,7 +613,7 @@ async function authenticateCloud(fields,create){
   status(old&&old!==demoCloud.active?'Switched Cloud account.':'Signed in to Cloud account.');
   return true;
  }finally{
-  cloudAccountBusy=false;if(liveDemo)void deliverDemoRelay();for(const b of [...relayButtons,...dialogButtons])b.disabled=!demoMode;
+  cloudAccountBusy=false;if(liveDemo)void deliverDemoRelay();for(const [b,disabled] of priorDisabled)b.disabled=disabled;
   renderAccountPanels();
  }
 }
@@ -956,13 +957,14 @@ async function saveCloudTankEdit(edit,replacement){
  }finally{remoteWriteBusy=false;}
 }
 function openCloudRelay(r){
+ if(cloudAccountBusy||relaySetupBusy||remoteWriteBusy)throw Error('Wait for the current Cloud operation to finish.');
  if(!demoCloud?.owned(r.relayId))throw Error('Sign in to the relay account.');
  remoteRelayEdit={owner:demoCloud.active,prior:structuredClone(r),tanks:structuredClone(cloudView.tanks)};
  editingRelay=r.relayId;dialogStatus();clearRelayErrors();const f=$('relayForm').elements;
  $('relayTitle').textContent='Relay Setup';$('relayIdentity').textContent=relayName(r.relayId);f.name.value=r.name??'My Relay';
  $('relayLiveHelp').hidden=false;$('relayLiveHelp').textContent='Manage the cloud relay name and assigned tanks. Changing Wi-Fi or installing firmware requires a working local relay connection.';
  for(const id of ['relayDemoWifi','relayCloud','relayNotifications','removeRelay','provisionRelay'])$(id).hidden=true;
- $('saveRelay').hidden=false;$('relayTankChoices').replaceChildren();
+ $('saveRelay').hidden=false;$('saveRelay').disabled=false;$('relayTankChoices').replaceChildren();
  for(const t of cloudView.tanks){const label=el('label'),input=el('input');input.type='checkbox';input.value=t.id;input.checked=r.tankIds.includes(t.id);label.append(input,document.createTextNode(' '+t.name));$('relayTankChoices').append(label);}
  $('relayDialog').showModal();
 }
