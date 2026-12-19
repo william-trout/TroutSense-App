@@ -1,9 +1,20 @@
 // Run after cap add android, before cap sync/Gradle. The Firebase Android
 // client configuration is not the server service account.
-import {writeFileSync,existsSync} from 'node:fs';
+import {writeFileSync,existsSync,readFileSync} from 'node:fs';
 import {installAndroidIcons} from './app-icon.mjs';
 import {installAndroidMonitor} from './install-android-monitor.mjs';
 if(!existsSync('android/app'))throw Error('Run npx cap add android first.');
+// Use the same source version for the APK manifest and the web app header.
+const version=JSON.parse(readFileSync('package.json','utf8')).version;
+const parts=/^(\d+)\.(\d+)\.(\d+)$/.exec(version);
+if(!parts||parts.slice(1).some(n=>Number(n)>999))throw Error('Invalid Android app version');
+const [,major,minor,patch]=parts.map(Number);
+const versionCode=major*1000000+minor*1000+patch;
+const gradlePath='android/app/build.gradle',gradle=readFileSync(gradlePath,'utf8');
+if(!/\bversionCode\s+\d+/.test(gradle)||!/\bversionName\s+["'][^"']+["']/.test(gradle))throw Error('Android app version fields not found');
+writeFileSync(gradlePath,gradle.replace(/\bversionCode\s+\d+/, 'versionCode '+versionCode).replace(/\bversionName\s+["'][^"']+["']/, 'versionName "'+version+'"'));
+console.log('Android app version: '+version+' ('+versionCode+')');
+
 installAndroidIcons('android/app/src/main/res');
 installAndroidMonitor();
 const value=process.env.FCM_ANDROID_CONFIG_JSON;
