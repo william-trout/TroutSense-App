@@ -4,6 +4,8 @@ One HTML/CSS/JavaScript application for a web/PWA front end and native Android/i
 
 Firmware baseline: william-trout/xm126-bthome rv-test, commit 56383662e6a28200208bd1e6074169db9fdfe2f1 (latest listed build artifact at time of inspection). Actual flashed image must be confirmed on hardware.
 
+**Phone compatibility and purchase requirements:** See [Quick Start and User Guide (pilot draft)](docs/QUICK-START.md). An iPhone/iPad using the PWA requires a Relay for readings and cloud alerts; local Bluetooth setup and maintenance still require a supported device.
+
 See docs/FIRMWARE.md and docs/BUILD.md for compatibility, outstanding changes and setup.
 
 ## Demonstration mode (v0.1.1)
