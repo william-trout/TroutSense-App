@@ -50,6 +50,7 @@ export class DemoCloud {
  owned(id){const r=this.#registered.get(id);return this.signedIn&&r?.owner===this.active&&r.url===this.account.url;}
  registered(id){return this.#registered.has(id);}
  covered(relays){return relays.some(r=>this.owned(r.id)&&r.provisioned&&r.tankIds.length);}
+ releaseRelay(id,claimedAt){return map(this.#request('POST','/relays/'+id+'/release',{claimedAt}),result=>{this.#registered.delete(id);this.#devices.delete(id);this.#relayState.delete(id);return result;});}
  readAccountConfiguration(){return this.#request('GET','/configuration');}
  saveAccountConfiguration(tanks,revision){return this.#request('PUT','/configuration',{tanks,revision});}
  syncConfiguration(relay, tanks){
