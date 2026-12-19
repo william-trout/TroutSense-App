@@ -89,3 +89,8 @@ dialog .cloud-account-panel{padding:9px;border:1px solid #d5e1e3;border-radius:7
 #supportDialog textarea{display:block;width:100%;min-height:100px;resize:vertical;border:1px solid #839c9f;border-radius:6px;padding:10px;font:inherit;color:inherit;background:white}
 #supportDialog input[type=file]{max-width:100%}
 
+
+/* Popup scroll is independent of background sensor updates and focus changes. */
+dialog{overflow-anchor:none;scrollbar-gutter:stable}
+dialog h2[autofocus]:focus:not(:focus-visible){outline:none}
+#captureEmptyDistance{padding:0;min-height:36px;font-size:inherit}

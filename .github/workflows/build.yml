@@ -18,6 +18,7 @@ jobs:
       - run: npm run build
       - run: npm install --no-save --package-lock=false playwright
       - run: npx playwright install --with-deps chromium
+      - run: node browser-tests/modal-scroll.mjs
       - run: node browser-tests/tank-color.mjs
       - run: node browser-tests/demo-hardware.mjs
       - run: node browser-tests/demo-notifications.mjs
