@@ -103,7 +103,7 @@ try{
  const requests=[];
  await wife.route('https://tank-monitor.trout-william-p.workers.dev/api/v1/**',async route=>{
   const req=route.request(),path=new URL(req.url()).pathname.replace('/api/v1',''),m=req.method();
-  const headers={'access-control-allow-origin':'*','access-control-allow-headers':'authorization,content-type','access-control-allow-methods':'GET,POST,DELETE,OPTIONS'};
+  const headers={'access-control-allow-origin':'*','access-control-allow-headers':'authorization,content-type','access-control-allow-methods':'GET,POST,PUT,DELETE,OPTIONS'};
   if(m==='OPTIONS'){await route.fulfill({status:204,headers});return;}
   requests.push(m+' '+path);
   let data;
@@ -134,6 +134,8 @@ try{
  await wife.locator('#alertForm [name=threshold]').fill('92');
  await wife.locator('#alertForm button[type=submit],#alertForm button:not([type])').first().click();
  await wife.locator('#alertsDialog').waitFor({state:'hidden'});
+ // Save is local-first; the Cloud write completes asynchronously.
+ for(let i=0;i<100&&remoteTank.alert.threshold!==92;i++)await new Promise(r=>setTimeout(r,100));
  assert.equal(remoteTank.alert.threshold,92);assert.equal(remoteTank.alert.enabled,true);
  await wife.locator('#relays article').getByRole('button',{name:'Health',exact:true}).click();
  await wife.locator('#relayHealthDialog').waitFor();assert.match(await wife.locator('#relayHealthStats').innerText(),/No report available/);
