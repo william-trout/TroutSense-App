@@ -93,6 +93,46 @@ try{
   await page.locator('#editor').waitFor({state:'hidden'});
  }
  await assertPanels(false,false,true);
+ // A separate phone can sign in without a local tank or relay; it must never
+ // request a relay credential or write its empty configuration into the account.
+ const wife=await browser.newPage({viewport:{width:384,height:832},isMobile:true,hasTouch:true,serviceWorkers:'block'});
+ wife.on('pageerror',e=>errors.push(e.message));
+ const remoteTank={...tank,id:'remote-tank',name:'Shared Black Tank',sensorMac:'02:00:00:00:00:03'};
+ const remoteRelay={relayId:'020102030405',tankIds:[remoteTank.id],lastSeen:Date.now(),health:null};
+ const household={id:'shared-account',name:'household',url:'https://tank-monitor.trout-william-p.workers.dev',email:'household@example.test',relayIds:[remoteRelay.relayId],alerts:{enableEmail:false,email:'household@example.test',enablePush:true}};
+ const requests=[];
+ await wife.route('https://tank-monitor.trout-william-p.workers.dev/api/v1/**',async route=>{
+  const req=route.request(),path=new URL(req.url()).pathname.replace('/api/v1',''),m=req.method();
+  const headers={'access-control-allow-origin':'*','access-control-allow-headers':'authorization,content-type','access-control-allow-methods':'GET,POST,DELETE,OPTIONS'};
+  if(m==='OPTIONS'){await route.fulfill({status:204,headers});return;}
+  requests.push(m+' '+path);
+  let data;
+  if(path==='/sessions'&&m==='POST')data={sessionToken:'viewer-session',account:household};
+  else if(path==='/configuration'&&m==='GET')data={revision:7,tanks:[remoteTank]};
+  else if(path==='/readings/latest'&&m==='GET')data={readings:{[remoteTank.id]:{distanceMm:60,observedAt:Date.now(),batteryPct:90}},alertStates:{}};
+  else if(path==='/relays'&&m==='GET')data={relays:[remoteRelay]};
+  else if(path==='/notifications/events'&&m==='GET')data={events:[]};
+  else if(path==='/sessions/current'&&m==='DELETE')data={ok:true};
+  else if(path==='/sessions/current'&&m==='GET')data={account:household};
+  else {await route.fulfill({status:403,headers,json:{error:{message:'Unexpected operation'}}});return;}
+  await route.fulfill({status:200,headers,json:data});
+ });
+ await wife.goto(base);
+ await wife.locator('#cloudAccountSettings > summary').click();
+ const shared=wife.locator('#cloudAccountSettings');
+ assert.equal(await shared.locator('[data-account-name]').isEnabled(),true);
+ await shared.locator('[data-account-name]').fill('household');await shared.locator('[data-account-password]').fill('testonly');
+ await shared.getByRole('button',{name:'Sign In',exact:true}).click();
+ await wife.getByText('Shared Black Tank',{exact:true}).waitFor();
+ assert.equal(await wife.locator('#tanks article').count(),1);
+ assert.equal(await wife.locator('#relays article').count(),1);
+ assert.equal(await wife.locator('#tanks article').getByRole('button',{name:'Setup',exact:true}).count(),0);
+ assert.equal(await wife.locator('#cloudSetup').isVisible(),true);
+ assert(requests.includes('GET /readings/latest'));
+ assert(!requests.some(r=>r.includes('demo-credential')||r.startsWith('PUT ')||r.startsWith('POST /relays')));
+ await shared.getByRole('button',{name:'Sign Out',exact:true}).click();
+ await wife.getByText('Shared Black Tank',{exact:true}).waitFor({state:'hidden'});
+ await wife.close();
  assert.deepEqual(errors,[]);
  console.log('Dashboard disclosure regression passed: startup matrix, consistent account heading, required relay account, sign-out/in, independent manual panels, discovery/reading redraws, add and remove transitions.');
 }finally{await browser?.close();server.kill();}

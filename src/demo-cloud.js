@@ -75,6 +75,8 @@ export class DemoCloud {
    this.#account={...this.#account,...data};
   });
  }
+ emailStatus(){return this.#request('GET','/notifications/email');}
+ verifyAlertEmail(code){return this.#request('POST','/notifications/email',code===undefined?{}:{code});}
  pushKey(){return this.#request('GET','/notifications/push/key');}
  savePushSubscription(installationId,subscription){return this.#request('PUT','/notifications/push/subscription',{installationId,subscription});}
  removePushSubscription(installationId){return this.#request('DELETE','/notifications/push/subscription',{installationId});}
@@ -87,7 +89,7 @@ export class DemoCloud {
   const device=this.#devices.get(id);if(!device)return null;
   return this.#request('POST','/relays/'+id+'/health',{health},{...device,now});
  }
- refreshRelays(){if(this.signedIn&&this.online){return map(this.#request('GET','/relays'),data=>{for(const r of data.relays)this.#relayState.set(r.relayId,r);});}}
+ refreshRelays(){if(this.signedIn&&this.online){const session=this.#session;return map(this.#request('GET','/relays'),data=>{if(session!==this.#session)return;this.#relayState.clear();for(const r of data.relays){this.#relayState.set(r.relayId,r);this.#registered.set(r.relayId,{owner:this.active,url:this.account.url});}const ids=data.relays.map(r=>r.relayId);if(JSON.stringify(ids)!==JSON.stringify(this.#account.relayIds))this.#account={...this.#account,relayIds:ids};});}}
  relayState(id){return this.owned(id)?this.#relayState.get(id)??null:null;}
  checkRelayFirmware(){return this.#request('GET','/firmware/relay').manifest;}
  queueRelayUpdate(id,version){const {job}=this.#request('POST','/relays/'+id+'/firmware',{version});this.refreshRelays();return job;}
