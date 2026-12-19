@@ -22,7 +22,7 @@ try{
   };
  });
  // Open the demo directly on a fresh origin, not via an already registered live page.
- await page.goto(base+'?demo=1');
+ await page.goto(base+'?demo=1');assert.equal(await page.locator('#demoSettings').getAttribute('open'),null);await page.locator('#demoSettings > summary').click();
  await page.locator('#myTanksPanel > summary').click();await page.locator('#demoPause').click();
  await page.locator('#demoSamples').click();
  const fresh=page.locator('[data-tank-id="demo-fresh"]');
@@ -147,7 +147,7 @@ try{
  // Reload retains the explicit demo opt-in without touching live preferences.
  assert.equal(await page.evaluate(()=>localStorage.getItem('localNotifications')),null);
  assert.equal(await page.evaluate(()=>localStorage.getItem('mytanks.demo.phoneNotifications')),'true');
- await page.reload();await page.locator('#myTanksPanel > summary').click();await page.locator('#demoPause').click();await page.locator('#demoSamples').click();
+ await page.reload();assert.equal(await page.locator('#demoSettings').getAttribute('open'),null);await page.locator('#demoSettings > summary').click();await page.locator('#myTanksPanel > summary').click();await page.locator('#demoPause').click();await page.locator('#demoSamples').click();
  await openAlerts(fresh);
  assert.equal(await toggle.innerText(),'Disable Phone Notifications');
  assert.equal(await page.locator('#demoAlertHistory').evaluate(e=>e.open),false);
@@ -156,3 +156,4 @@ try{
  assert.deepEqual(errors,[]);
  console.log('Demo notification browser regression passed: permission denial, explicit opt-in, cooldown, opt-out, relay-only cloud push, no background replay, sample, no duplicate in-page alert, reset and direct-page service worker.');
 }finally{await browser?.close();server.kill();}
+

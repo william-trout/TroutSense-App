@@ -9,7 +9,7 @@ try{
  browser=await chromium.launch({headless:true,...(process.env.DEMO_CHROMIUM?{executablePath:process.env.DEMO_CHROMIUM,args:['--no-sandbox']}:{})});
  const page=await browser.newPage({viewport:{width:384,height:832},isMobile:true,hasTouch:true});
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.goto(base+'?demo=1');
+ await page.goto(base+'?demo=1');assert.equal(await page.locator('#demoSettings').getAttribute('open'),null);await page.locator('#demoSettings > summary').click();
  const settings=page.locator('#cloudAccountSettings');
  await page.locator('#cloudDetails > summary').click();
  assert.equal(await page.locator('#cloudSignIn').isVisible(),true);
@@ -26,7 +26,7 @@ try{
  await page.locator('#relayDialog').waitFor({state:'hidden'});
  await page.locator('#cloudDetails > summary').click();
  assert.match(await page.locator('#cloudStatus').innerText(),/demo-account/);
- await page.reload();
+ await page.reload();assert.equal(await page.locator('#demoSettings').getAttribute('open'),null);await page.locator('#demoSettings > summary').click();
  await page.locator('#demoSamples').click();
  await page.locator('#tanks article').first().getByRole('button',{name:'Setup'}).click();
  const tankPanel=page.locator('#tankCloudAccount');
@@ -142,3 +142,4 @@ try{
  assert.deepEqual(errors,[]);
  console.log('Cloud account browser checks passed');
 }finally{await browser?.close();server?.kill();}
+

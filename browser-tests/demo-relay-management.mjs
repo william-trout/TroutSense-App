@@ -9,7 +9,7 @@ try{
  browser=await chromium.launch({headless:true,...(process.env.DEMO_CHROMIUM?{executablePath:process.env.DEMO_CHROMIUM,args:['--no-sandbox']}:{})});
  const page=await browser.newPage({viewport:{width:384,height:832},isMobile:true,hasTouch:true});
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.goto(base+'?demo=1');await page.locator('#myTanksPanel > summary').click();await page.locator('#demoPause').click();await page.locator('#demoSamples').click();
+ await page.goto(base+'?demo=1');assert.equal(await page.locator('#demoSettings').getAttribute('open'),null);await page.locator('#demoSettings > summary').click();await page.locator('#myTanksPanel > summary').click();await page.locator('#demoPause').click();await page.locator('#demoSamples').click();
  await page.locator('#demoSampleRelay').click();
  await page.locator('#relayClaimCode').fill('DEMO-0010');
  await page.locator('#relayForm input[name="account"]').fill('owner');
@@ -84,3 +84,4 @@ try{
  await close();assert.deepEqual(errors,[]);
  console.log('Relay management browser test passed: health, Wi-Fi credentials, per-sensor reception, queued cloud update, rollback, local OTA, recovery and restart.');
 }finally{await browser?.close();server.kill();}
+

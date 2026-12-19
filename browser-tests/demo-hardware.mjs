@@ -28,7 +28,7 @@ try{
  });
  await page.reload();
  await page.getByText('Demo',{exact:true}).and(page.locator('summary')).click();
- await page.locator('#demoToggle').click();await page.waitForURL(u=>u.searchParams.get('demo')==='1');
+ await page.locator('#demoToggle').click();await page.waitForURL(u=>u.searchParams.get('demo')==='1');assert.equal(await page.locator('#demoSettings').getAttribute('open'),null);await page.locator('#demoSettings > summary').click();
  assert.equal(await page.locator('#demoApiMode').isChecked(),false);
  const activity=page.locator('#demoSettings details').filter({has:page.locator('summary',{hasText:'Cloud API Activity'})});
  await activity.locator('summary').click();
@@ -37,7 +37,7 @@ try{
  await page.locator('#demoApiMode').check();await page.waitForURL(u=>u.searchParams.get('demoApi')==='live');
  assert.equal(await page.locator('#demoApiMode').isChecked(),true);
  // Simulate a mobile launch carrying the demo parameter but omitting demoApi.
- await page.goto(base+'?demo=1');
+ await page.goto(base+'?demo=1');assert.equal(await page.locator('#demoSettings').getAttribute('open'),null);await page.locator('#demoSettings > summary').click();
  assert.equal(await page.locator('#demoApiMode').isChecked(),true);
  await page.locator('#relayDevices').getByRole('button',{name:'Add Relay'}).click();
  assert.equal(await page.locator('#relayForm input[name=url]').count(),0);
@@ -56,7 +56,7 @@ try{
  await activity.locator('summary').click();
  await page.locator('#demoApiMode').uncheck();await page.waitForURL(u=>u.searchParams.get('demoApi')==='mock');
  assert.equal(await page.locator('#demoApiMode').isChecked(),false);
- await page.goto(base+'?demo=1');
+ await page.goto(base+'?demo=1');assert.equal(await page.locator('#demoSettings').getAttribute('open'),null);await page.locator('#demoSettings > summary').click();
  assert.equal(await page.locator('#demoApiMode').isChecked(),false);
  assert.equal(await page.locator('#tanks article').count(),0);
  assert.deepEqual(externalRequests,[]);
@@ -206,7 +206,8 @@ try{
  assert.match(await page.locator('#demoEvents').innerText(),/CLOUD DELIVERY · Fresh Water.*Email \+ Notification/);
  assert.equal(await page.locator('#firmwareUpdates').isHidden(),true);
  await page.locator('#cloudDetails > summary').click();
- await page.locator('#cloudSignOut').click();
+ assert.equal(await page.locator('#cloudDetails').getByRole('button',{name:'Sign Out',exact:true}).count(),0);
+ await page.locator('#cloudAccountSettings').getByRole('button',{name:'Sign Out',exact:true}).click();
  assert.equal(await page.locator('#dashboardScanState').isVisible(),true);
  assert.equal(await page.locator('#cloudAlerts').isHidden(),true);
  const signedOutReadings=await page.locator('#tanks .last-reading').allTextContents();
@@ -237,7 +238,7 @@ try{
   await page.locator('#relayDialog').waitFor({state:'hidden'});
  };
  // Loading sample tanks and adding the sample relay are two independent actions.
- await page.reload();
+ await page.reload();assert.equal(await page.locator('#demoSettings').getAttribute('open'),null);await page.locator('#demoSettings > summary').click();
  await page.getByText('4 Qualified Devices Found',{exact:true}).waitFor();
  await page.locator('#myTanksPanel > summary').click();await page.locator('#demoPause').click();
  assert.equal(await page.locator('#demoSampleRelay').isDisabled(),true);
@@ -368,7 +369,7 @@ try{
  assert.equal(await page.locator('#dashboardScanState').textContent(),'Bluetooth Simulation Paused');
  // A mobile browser can suspend timers after the visibility event. Replay from elapsed
  // wall time on return, but do not silently restart the virtual Bluetooth scan.
- await page.reload();
+ await page.reload();assert.equal(await page.locator('#demoSettings').getAttribute('open'),null);await page.locator('#demoSettings > summary').click();
  await page.getByText('4 Qualified Devices Found',{exact:true}).waitFor();
  await page.locator('#demoSamples').click();
  const switchAway=async(seconds)=>page.evaluate(seconds=>{
@@ -422,3 +423,4 @@ try{
  assert.deepEqual(errors,[]);
  console.log('Virtual hardware browser test passed: discovery, setup, relay assignment, diagnostics, range, Wi-Fi recovery, alert, live isolation.');
 }finally{await browser?.close();server?.kill();}
+

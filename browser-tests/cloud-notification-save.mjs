@@ -15,7 +15,7 @@ try{
   Notification.requestPermission=async()=>{window.permissionRequests++;return Notification.permission;};
   ServiceWorkerRegistration.prototype.showNotification=async()=>{};
  });
- await page.goto(base+'?demo=1');
+ await page.goto(base+'?demo=1');assert.equal(await page.locator('#demoSettings').getAttribute('open'),null);await page.locator('#demoSettings > summary').click();
  await page.locator('#demoSamples').click();
  await page.locator('#demoSampleRelay').click();
  await page.locator('#provisionRelay').click();
@@ -28,6 +28,10 @@ try{
  const phonePref=()=>page.evaluate(()=>localStorage.getItem('mytanks.demo.phoneNotifications'));
  await page.waitForFunction(()=>window.permissionRequests===1);
  await open();
+ assert.equal(await page.locator('#cloudDetails').getByRole('button',{name:'Sign Out',exact:true}).count(),0);
+ assert.equal(await page.locator('#emulatedCloudNotice').isVisible(),true);
+ assert.equal(await page.locator('#realCloudPush').isHidden(),true);
+ assert.equal(await page.locator('#saveCloudAlerts').evaluate(button=>!!(button.compareDocumentPosition(document.getElementById('emulatedCloudNotice'))&Node.DOCUMENT_POSITION_FOLLOWING)),true);
  assert.equal(await push.isChecked(),true);
  assert.equal(await email.isChecked(),false);
  assert.equal(await requests(),1);
@@ -102,3 +106,4 @@ try{
  assert.deepEqual(errors,[]);
  console.log('Cloud notification save regression passed: default push requests permission, email-only, persisted settings, permission denial, offline retry, collapse, bidirectional popup sync, persisted push, email preserved.');
 }finally{await browser?.close();server.kill();}
+

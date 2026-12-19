@@ -236,7 +236,7 @@ $('relayForm').onsubmit=async e=>{e.preventDefault();if(relaySetupBusy||cloudAcc
     saveDemoRelay(id,name,tankIds,network);if(liveDemo)await deliverDemoRelay();if(demoCloud.account){const login=$('cloud').elements;login.account.value=demoCloud.account.name;login.url.value=demoCloud.account.url;}clearRelaySecrets();$('relayDialog').close();
     if(claiming&&demoCloud.account.alerts.enablePush){
      const phoneIssue=!localNotificationEnabled?await enablePhoneNotifications():'';
-     if(liveDemo&&!phoneIssue){try{await enableCloudPush(demoCloud);}catch(error){cloudSaveResult('Cloud preferences saved. '+error.message+' Use Send Cloud Push Test in Cloud Notifications to register this browser.',true);}}
+     if(liveDemo&&!phoneIssue){try{await enableCloudPush(demoCloud);}catch(error){cloudSaveResult('Cloud preferences saved. '+error.message+' Use Send Cloud Push Test in Cloud Notifications to enable push on this device.',true);}}
      else if(phoneIssue)cloudSaveResult('Cloud push is saved. '+phoneIssue,true);
     }
     if(liveDemo){$('cloudDetails').open=false;status('Live Demo account and relay registered. Check Cloud API Activity for upload results.');if(claiming){
@@ -611,7 +611,7 @@ function renderCloud(){
  const account=demoCloud?.account,covered=demoCloud?.covered(relays)??false;
  $('cloudSetup').hidden=!demoMode;$('cloudSignIn').hidden=!!account;$('cloudSignedIn').hidden=!account;
  $('cloudStatus').textContent=!demoMode?'Optional · No cloud account connected.':!account?'Sign in to view or change your saved notification settings. You can also choose them when provisioning a relay.':account.name+' · '+account.url+(covered?' · Relay registered':' · No registered relay with assigned tanks')+(demoCloud?.online?'':' · Cloud API unavailable');
- $('cloudAlerts').hidden=!account;$('pull').hidden=!covered;$('realCloudPush').hidden=!liveDemo||!account;
+ $('cloudAlerts').hidden=!account;$('pull').hidden=!covered;$('realCloudPush').hidden=!liveDemo||!account;$('emulatedCloudNotice').hidden=!demoMode||liveDemo||!account;
  if(cloudFormAccount!==demoCloud?.active){
   cloudSaveResult('');cloudFormAccount=demoCloud?.active;
   loadAlertFields(account?.alerts);
@@ -661,7 +661,6 @@ async function signOutCloud(){
  if($('relayDialog').open)updateRelayAccountControls();
  status('Signed out. Local Bluetooth monitoring continues for tanks without a relay. Registered relays continue uploading.');
 }
-$('cloudSignOut').onclick=signOutCloud;
 function showCloudAccount(){
  if(!demoMode)return;const f=$('cloud').elements;f.password.value='';setPasswordVisibility($('cloudAccountShowPassword'),false);
  if(demoCloud.account){f.account.value=demoCloud.account.name;f.url.value=demoCloud.account.url;}
@@ -705,7 +704,7 @@ $('cloudAlerts').onsubmit=async e=>{
   // Cloud preference is account-wide; a denied device permission must not
   // switch off the saved push setting for another phone on the same account.
   $('cloudDetails').open=false;
-  cloudSaveResult('Alert settings saved. '+channels+'.'+phone+(liveDemo?' '+(phoneIssue?'Cloud push registration needs attention.':settings.enablePush?'Cloud push registered for this browser.':'Cloud push disabled.'):' Cloud delivery is simulated in Demo Mode.'),!!phoneIssue);
+  cloudSaveResult('Alert settings saved. '+channels+'.'+phone+(liveDemo?' '+(phoneIssue?'Cloud push registration needs attention.':settings.enablePush?'Cloud push enabled on this device.':'Cloud push disabled.'):' Cloud delivery is simulated in Demo Mode.'),!!phoneIssue);
  }catch(error){
   $('cloudDetails').open=true;
   cloudSaveResult('Alert settings not saved: '+(error.message??String(error))+(settings.enablePush&&!phoneIssue?' Phone notifications are enabled on this device.':''),true);
@@ -1016,7 +1015,7 @@ function resumeDemo(){
 }
 function navigateMode(sim){const url=new URL(location.href);rememberDemoApiMode(null);if(sim){url.searchParams.set('demo','1');url.searchParams.set('demoApi','mock');url.searchParams.set('appBuild',__TANK_APP_VERSION__);}else {url.searchParams.delete('demo');url.searchParams.delete('demoApi');url.searchParams.delete('appBuild');}location.assign(url.href);}
 $('demoApiMode').checked=liveDemo;
-$('demoApiHelp').textContent=liveDemo?'Real '+deployment.environment+' API · '+deployment.cloudUrl+' · Virtual hardware and Wi-Fi remain simulated. Account emails can be sent. Real Cloud Push is available after registering this browser.':'Emulated API · https://emulated-api.invalid · Virtual hardware and Wi-Fi. No cloud network requests or database writes.';
+$('demoApiHelp').textContent=liveDemo?'Real '+deployment.environment+' API · '+deployment.cloudUrl+' · Virtual hardware and Wi-Fi remain simulated. Account emails can be sent. Real Cloud Push is available when phone notifications are enabled.':'Emulated API · https://emulated-api.invalid · Virtual hardware and Wi-Fi. No cloud network requests or database writes.';
 if(liveDemo){$('cloudAlerts').elements.email.placeholder='test@example.invalid';$('demoBannerText').textContent=deployment.environment==='staging'?'Virtual hardware, real staging database. Use fictional credentials. Staging data survives reload; no production data or hardware is affected.':'Virtual hardware, REAL PRODUCTION database. This deployment explicitly permits Live Demo API; test data will be stored in production.';}
 $('demoApiModeLabel').hidden=!deployment.allowLiveDemoApi;
 $('demoApiMode').onchange=()=>{

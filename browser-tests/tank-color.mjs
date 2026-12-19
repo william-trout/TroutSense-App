@@ -11,7 +11,7 @@ try{
  await page.goto('http://127.0.0.1:4173/');
  await page.getByText('Demo',{exact:true}).and(page.locator('summary')).click();
  await page.locator('#demoToggle').click();
- await page.waitForURL(u=>u.searchParams.get('demo')==='1'&&u.searchParams.get('demoApi')==='mock');
+ await page.waitForURL(u=>u.searchParams.get('demo')==='1'&&u.searchParams.get('demoApi')==='mock');assert.equal(await page.locator('#demoSettings').getAttribute('open'),null);await page.locator('#demoSettings > summary').click();
  await page.locator('#myTanksPanel > summary').click();await page.locator('#demoPause').click();
  await page.locator('#demoSamples').click();
  const demo=page.locator('[data-tank-id="demo-fresh"]');
@@ -70,4 +70,5 @@ try{
  assert.deepEqual(errors,[]);
  console.log('Tank Color browser regression passed: touch selection, save, reopen, next reading and persistent live color.');
 }finally{await browser?.close();server.kill();}
+
 
