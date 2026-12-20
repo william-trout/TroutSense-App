@@ -162,6 +162,7 @@ const assignedTanks=id=>matchingTanks(id,aliases,sensorNames,tankMacs).map(t=>ta
 const assignedTank=id=>{const hits=assignedTanks(id),remote=cloudView?.tanks.filter(t=>t.sensorMac===knownMac(id,sensorNames))??[];return realAccountMode&&hits.length===1?hits[0]:remote.length===1?remote[0]:hits.length===1?hits[0]:null;};
 let relayWifiEditing=false;
 let relays=load('relays',[]),nearbyRelays=new Map(),editingRelay='',healthRelayId='',relayManifest=null,demoPhoneLAN=true;
+let localRelayDiagnostic=null;
 let scanStarting=false,scanStartedAt=0,scanError='',lastTelemetryAt=0,foregroundAt=0,foregroundRetry=false,autoAttempted=false;const rawSeen=new Set(),qualifiedSeen=new Set();
 let monitoringWanted=demoMode?true:load('monitoringWanted',null);
 const status=s=>{ $('status').textContent=s;$('status').hidden=!s; const d=document.querySelector('#cloudAccountDialog[open] .dialog-status')??document.querySelector('dialog[open] .dialog-status');if(d)d.textContent=s; };
@@ -267,6 +268,12 @@ function relayAlertChanges(f){
  if(relayAlertEdits.has('notificationEmail'))alerts.email=f.notificationEmail.value.trim();
  return alerts;
 }
+// Owner-only code returned by the authenticated Cloud API; never copy it to local storage.
+function cloudOwnedRelayCode(id){
+ if(!realAccountMode||!demoCloud?.owned(id))return '';
+ try{return ownershipCode(demoCloud.relayState(id)?.ownershipCode??'');}catch{return '';}
+}
+function relayOperationCode(id,input){return ownershipCode(cloudOwnedRelayCode(id)||input.value);}
 function updateRelayAccountControls({initial=false,preserveAlerts=false}={}){
  const id=editingRelay,f=$('relayForm').elements,account=demoCloud?.account;
  if(!demoMode){
@@ -275,7 +282,7 @@ function updateRelayAccountControls({initial=false,preserveAlerts=false}={}){
   $('relayLiveWifi').hidden=!showHardware;
   $('relayWifiStep').textContent=realAccountMode?'2. Wi-Fi & Relay Ownership':'Local Wi-Fi';
   $('relayWifiFields').hidden=ready;$('relayChangeWifi').hidden=!ready;
-  $('relayLocalCode').closest('label').hidden=ready&&!needsDevice;
+  $('relayLocalCode').closest('label').hidden=(ready&&!needsDevice)||!!cloudOwnedRelayCode(id);
   $('relayReconnectCloud').hidden=!showHardware||!realAccountMode||needsDevice;
   $('relayCloud').hidden=!realAccountMode;$('relayCloudLegend').textContent='1. Connect to Cloud';
   $('relayOwnershipFields').hidden=true;f.code.required=false;
@@ -374,7 +381,7 @@ function validateRelayForm(f){
   const needsWifi=relayWifiEditing||!relays.find(r=>r.id===editingRelay)?.wifiIp;
   if(needsWifi&&!$('relayLiveSsid').value.trim())return fail($('relayLiveSsid'),'Scan or enter a Wi-Fi network.');
   if(needsWifi||realAccountMode&&(!demoCloud.owned(editingRelay)||!relays.find(r=>r.id===editingRelay)?.cloudCredentialReady)){
-   try{ownershipCode($('relayLocalCode').value);}catch(e){return fail($('relayLocalCode'),e.message);}
+   try{relayOperationCode(editingRelay,$('relayLocalCode'));}catch(e){return fail($('relayLocalCode'),e.message);}
   }
   if(!$('relayNotifications').hidden&&((f.notificationEmail.value&&!validEmail(f.notificationEmail.value))||(!f.notificationEmail.value.trim()&&f.enableEmail.checked)))return fail(f.notificationEmail,'Enter a valid notification email address.');
   return true;
@@ -490,7 +497,7 @@ $('relayForm').onsubmit=async e=>{e.preventDefault();if(relaySetupBusy||cloudAcc
     let wifiIp=prior?.wifiIp,verifiedNow=false;
     if(relayWifiEditing||!wifiIp){
      if(!wifiPassword&&!confirm('Connect to an open Wi-Fi network with no password?'))return;
-     const code=ownershipCode($('relayLocalCode').value);
+     const code=relayOperationCode(id,$('relayLocalCode'));
      relaySubmitStatus('Authenticating relay ownership code…');
      const result=await realBle.relayWifiConnect(id,nearbyRelays.get(id)?.transportId,code,ssid,wifiPassword,message=>relaySubmitStatus(message));
      wifiIp=result.ip;verifiedNow=true;
@@ -503,7 +510,7 @@ $('relayForm').onsubmit=async e=>{e.preventDefault();if(relaySetupBusy||cloudAcc
      const selected=new Set(tankIds.map(t=>tankMacs[t]).filter(Boolean).map(mac=>mac.toUpperCase()));
      const needsDevice=!prior?.cloudCredentialReady||!demoCloud.owned(id);
      if(needsDevice){
-      const code=ownershipCode($('relayLocalCode').value),alerts=relayAlertChanges(f);
+      const code=relayOperationCode(id,$('relayLocalCode')),alerts=relayAlertChanges(f);
       if(!verifiedNow){
        relaySubmitStatus('Verifying relay Wi-Fi and ownership…');
        const verified=await realBle.relayWifiVerify(id,nearbyRelays.get(id)?.transportId,code);
@@ -524,7 +531,7 @@ $('relayForm').onsubmit=async e=>{e.preventDefault();if(relaySetupBusy||cloudAcc
      await demoCloud.saveRelaySettings(id,chosen,name,existing.tankIds,existing.name);
      if(needsDevice){
       relaySubmitStatus('Installing relay-only Cloud credential over authenticated Bluetooth…');
-      const code=ownershipCode($('relayLocalCode').value);
+      const code=relayOperationCode(id,$('relayLocalCode'));
       const token=await demoCloud.physicalCredential(id,code);
       try{
        await new Promise(resolve=>setTimeout(resolve,1600));
@@ -1170,7 +1177,7 @@ function showNoUpdates(device,installed,latest,local=false,reason=''){
 $('noUpdatesOK').onclick=()=>$('noUpdatesDialog').close();
 function openRelayHealth(id){
  if(!demoCloud?.owned(id))throw Error('Sign in as the relay owner first.');
- healthRelayId=id;relayManifest=null;dialogStatus();$('relayHealthFirmware').open=false;
+ healthRelayId=id;relayManifest=null;localRelayDiagnostic=null;dialogStatus();$('relayHealthFirmware').open=false;
  $('relayHealthLocal').hidden=demoMode;$('relayHealthCode').value='';$('relayLocalDiagnosticResult').textContent='';
  $('relayHealthTitle').textContent='Relay Health';$('relayHealthIdentity').textContent=(cloudView?.relays.find(r=>r.relayId===id)?.name??relays.find(r=>r.id===id)?.name??'Relay')+' · '+relayName(id);
  if(remoteViewer)void refreshRemoteCloud();else deliverDemoRelay();renderRelayHealth();$('relayHealthDialog').showModal();
@@ -1179,6 +1186,8 @@ function renderRelayHealth(){
  if(!healthRelayId||!demoCloud?.signedIn)return;
  const snap=relayHealthSnapshot(healthRelayId),h=snap.health,root=$('relayHealthStats'),sensors=$('relayHealthSensors');
  root.replaceChildren();sensors.replaceChildren();$('relayHealthSource').textContent=snap.source;
+ $('relayHealthCode').closest('label').hidden=!!cloudOwnedRelayCode(healthRelayId);
+ $('relayRepairCloud').hidden=!realAccountMode;$('relayRepairCloud').disabled=relaySetupBusy||!demoCloud.online||!demoCloud.owned(healthRelayId);
  const row=(label,value)=>root.append(el('p',label+': '+value,'relay-health-row'));
  const assigned=remoteViewer?(cloudView?.tanks??[]).filter(t=>cloudView?.relays.find(r=>r.relayId===healthRelayId)?.tankIds.includes(t.id)):tanks.filter(t=>relays.find(r=>r.id===healthRelayId)?.tankIds.includes(t.id));
  if(h){
@@ -1197,10 +1206,12 @@ function renderRelayHealth(){
  }else row('Health','No report available. Connect locally or wait for the relay.');
  if(!assigned.length)sensors.append(el('p','No tanks assigned.','muted'));
  const u=h?.update,job=snap.job,update=realAccountMode?job:job&&relayUpdateBusy(job.state)?job:u,staleJob=realAccountMode&&job?.updatedAt&&Date.now()-job.updatedAt>30*60000,busy=(!staleJob&&relayUpdateBusy(update?.state))||(snap.local&&(demo.relay.busy||demo.relay.restarting));
+ const installedVersion=h?.firmwareVersion??localRelayDiagnostic?.firmwareVersion??null;
  const otaCapable=!realAccountMode||!!h&&(!newer('0.1.10',h.firmwareVersion));
- $('relayFirmwareVersions').textContent='Installed: '+(h?.firmwareVersion??'Unknown')+(relayManifest?' · Available: '+relayManifest.version:'');
+ $('relayFirmwareVersions').textContent='Installed: '+(installedVersion??'Unknown')+(relayManifest?' · Available: '+relayManifest.version:'');
  $('relayFirmwareStatus').textContent=update?.state!=='idle'&&update?.message?update.message:relayManifest?(!h?'Installed firmware unknown.':!newer(relayManifest.version,h.firmwareVersion)?'No newer firmware is available.':'Update available.'):remoteViewer?'Relay firmware commands require the working relay firmware and connection.':'Check for Updates.';
- if(realAccountMode&&!otaCapable)$('relayFirmwareStatus').textContent='USB update to relay 0.1.10 or later required for OTA.';
+ if(realAccountMode&&!h)$('relayFirmwareStatus').textContent=localRelayDiagnostic?.cloudConfigured===false?'Cloud credential missing. Use Repair Cloud Connection first.':'Waiting for the relay to report its firmware to Cloud.';
+ else if(realAccountMode&&!otaCapable)$('relayFirmwareStatus').textContent='USB update to relay 0.1.10 or later required for OTA.';
  else if(staleJob&&relayUpdateBusy(update?.state))$('relayFirmwareStatus').textContent='Update has not reported progress for 30 minutes. Check relay health, then retry.';
  $('relayFirmwareProgress').hidden=!update||update.state==='idle';$('relayFirmwareBar').value=update?.progress??0;$('relayFirmwarePercent').textContent=(update?.progress??0)+'%';
  const available=!!relayManifest&&!!h&&newer(relayManifest.version,h.firmwareVersion)&&!busy&&demoCloud.owned(healthRelayId);
@@ -1211,7 +1222,7 @@ function renderRelayHealth(){
  $('relayHealthFirmware').hidden=false;$('relayFirmwareHelp').textContent=realAccountMode?'Approved Cloud updates install into the inactive firmware slot. Ownership, Wi-Fi and Cloud settings are preserved. Keep the relay powered. USB recovery is available if an update cannot start.':'The demo simulates download, verification, reboot and rollback. No real firmware is flashed.';
 }
 $('relayHealthRefresh').onclick=()=>run(async()=>{if(remoteViewer)await refreshRemoteCloud();else{await deliverDemoRelay();drawDemo();}renderRelayHealth();});
-$('relayHealthClose').onclick=()=>{if(relaySetupBusy)return;$('relayHealthCode').value='';$('relayHealthDialog').close();healthRelayId='';relayManifest=null;};
+$('relayHealthClose').onclick=()=>{if(relaySetupBusy)return;$('relayHealthCode').value='';$('relayHealthDialog').close();healthRelayId='';relayManifest=null;localRelayDiagnostic=null;};
 $('relayHealthDialog').addEventListener('cancel',e=>{e.preventDefault();$('relayHealthClose').click();});
 $('relayCheckFirmware').onclick=()=>run(async()=>{
  if(!demoCloud.owned(healthRelayId))throw Error('Sign in as the relay owner.');
@@ -1231,20 +1242,39 @@ $('relayLocalInstall').onclick=()=>run(()=>{
  if(!confirm('Install relay firmware '+relayManifest.version+' via Local Wi-Fi?'))return;
  demo.relay.startUpdate({version:relayManifest.version},demo.now);deliverDemoRelay();drawDemo();renderRelayHealth();
 });
-async function localRelayHealthCommand(restart=false){
+async function localRelayHealthCommand(restart=false,repair=false){
  if(relaySetupBusy||!realAccountMode||!demoCloud.owned(healthRelayId))return;
  const id=healthRelayId,out=$('relayLocalDiagnosticResult'),controls=[...$('relayHealthDialog').querySelectorAll('button,input')];
  relaySetupBusy=true;const states=controls.map(c=>c.disabled);for(const c of controls)c.disabled=true;
  try{
-  const code=ownershipCode($('relayHealthCode').value);
+  const code=relayOperationCode(id,$('relayHealthCode'));
   if(restart){await realBle.relayRestart(id,nearbyRelays.get(id)?.transportId,code);out.textContent='Restart acknowledged. Wait for the relay to reconnect.';}
   else{
-   const d=await realBle.relayDiagnostics(id,nearbyRelays.get(id)?.transportId,code);
+   let d=await realBle.relayDiagnostics(id,nearbyRelays.get(id)?.transportId,code);
+   localRelayDiagnostic=d;
+   if(repair){
+    if(!d.wifiConnected)throw Error('Relay Wi-Fi is disconnected. Change Wi-Fi in Relay Setup first.');
+    if(d.cloudConfigured&&!confirm('Replace the relay Cloud credential? The existing credential will be revoked.'))return;
+    out.textContent='Repairing Cloud connection. Keep the relay powered…';
+    const owner=demoCloud.active;
+    if(!demoCloud.owned(id))throw Error('Sign in as the relay owner.');
+    const token=await demoCloud.physicalCredential(id,code);
+    try{
+     if(demoCloud.active!==owner||!demoCloud.owned(id))throw Error('Cloud account changed. Reopen Relay Health.');
+     await realBle.relayCloudInstall(id,nearbyRelays.get(id)?.transportId,code,deployment.cloudUrl,token);
+    }finally{demoCloud.forgetPhysicalCredential(id);}
+    const local=relays.find(r=>r.id===id);if(local){local.cloudCredentialReady=true;save('relays',relays);}
+    localRelayDiagnostic={...d,cloudConfigured:true};
+    out.textContent='Cloud credential installed. Waiting for the first Cloud health report. Tap Refresh in a moment.';
+    if(remoteViewer)await refreshRemoteCloud();
+    return;
+   }
    out.textContent='Firmware '+d.firmwareVersion+' · Wi-Fi '+(d.wifiConnected?'Connected ('+d.wifiRssi+' dBm)':'Disconnected')+' · Uptime '+Math.floor(d.uptimeSeconds/60)+' min · Cloud credential '+(d.cloudConfigured?'Saved':'Missing')+' · Queue '+d.queuedReadings+' · HTTP '+d.lastHttpStatus+' · Free memory '+Math.round(d.freeHeap/1024)+' KB · Dropped '+d.droppedReadings;
   }
- }catch(error){out.textContent=error.message;}finally{relaySetupBusy=false;controls.forEach((c,i)=>c.disabled=states[i]);autoAttempted=false;autoMonitor();updateScanButton();}
+ }catch(error){out.textContent=error.message;}finally{relaySetupBusy=false;controls.forEach((c,i)=>c.disabled=states[i]);renderRelayHealth();autoAttempted=false;autoMonitor();updateScanButton();}
 }
 $('relayReadLocalDiagnostics').onclick=()=>localRelayHealthCommand();
+$('relayRepairCloud').onclick=()=>localRelayHealthCommand(false,true);
 $('relayRestart').onclick=()=>run(()=>{
  if(realAccountMode){if(confirm('Restart the relay?'))return localRelayHealthCommand(true);return;}
  if(!demoCloud.owned(healthRelayId)||!relayLocalHealthAvailable())throw Error('Connect locally to the relay first.');
