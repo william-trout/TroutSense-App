@@ -433,6 +433,25 @@ try{
  await page.locator('#tanks').getByText('REAL TANK',{exact:true}).waitFor();
  assert.equal(await page.locator('#tanks article').count(),1);
  assert.ok(await page.locator('#relays').getByText('REAL RELAY',{exact:true}).count());
+ // Live relay setup: password eye and failed Bluetooth pairing must retain
+ // the entered Wi-Fi password in the open dialog but clear it on cancel.
+ await page.evaluate(()=>{Object.defineProperty(navigator,'bluetooth',{configurable:true,value:{requestDevice:async()=>{throw Error('Unable to connect to device');}}});});
+ await page.locator('#myRelaysPanel').evaluate(e=>e.open=true);
+ await page.locator('#relays').getByRole('button',{name:'Setup',exact:true}).click();
+ await page.locator('#relayLiveSsid').fill('Example Wi-Fi');
+ await page.locator('#relayWifiPassword').fill('test-secret-password');
+ assert.equal(await page.locator('#relayWifiPassword').getAttribute('type'),'password');
+ await page.locator('#relayShowWifiPassword').click();
+ assert.equal(await page.locator('#relayWifiPassword').getAttribute('type'),'text');
+ assert.equal(await page.locator('#relayShowWifiPassword').getAttribute('aria-label'),'Hide Wi-Fi Password');
+ await page.locator('#relayShowWifiPassword').click();
+ await page.locator('#saveRelay').click();
+ await page.locator('#relaySubmitStatus').getByText(/Unable to connect to device/).waitFor();
+ assert.match(await page.locator('#relaySubmitStatus').innerText(),/six-digit Pairing PIN/);
+ assert.equal(await page.locator('#relayWifiPassword').inputValue(),'test-secret-password');
+ await page.locator('#cancelRelay').click();
+ assert.equal(await page.locator('#relayWifiPassword').inputValue(),'');
+ assert.equal(await page.locator('#relayWifiPassword').getAttribute('type'),'password');
  assert.deepEqual(errors,[]);
  console.log('Virtual hardware browser test passed: discovery, setup, relay assignment, diagnostics, range, Wi-Fi recovery, alert, live isolation.');
 }finally{await browser?.close();server?.kill();}

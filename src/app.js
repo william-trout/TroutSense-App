@@ -202,7 +202,7 @@ function renderRelays(){
 }
 function openRelay(id,{sample=false}={}){
  if(liveDemo&&demoCloud?.signedIn&&existingVirtualRelayIds().length&&!demoCloud.owned(id)){if(remoteViewer){$('demoSettings').open=true;$('resumeVirtualRelay').closest('details').open=true;updateResumeRelayControls();}throw Error('An existing virtual relay is registered. Resume it in Demo Settings → Cloud API Activity; no ownership code is needed.');}
- remoteRelayEdit=null;const shared=cloudView?.relays.find(r=>r.relayId===id);if(shared)return openCloudRelay(shared);$('relayLiveHelp').textContent='Choose a 2.4 GHz Wi-Fi network from your phone or enter its name manually. Enter its password. The relay will restart and connect with Bluetooth off, then report the result. Use the pairing PIN from the USB serial monitor if prompted. Cloud registration is not yet enabled.';
+ remoteRelayEdit=null;const shared=cloudView?.relays.find(r=>r.relayId===id);if(shared)return openCloudRelay(shared);$('relayLiveHelp').textContent='Choose a 2.4 GHz Wi-Fi network from your phone or enter its name manually. Enter its password. The relay will restart and connect with Bluetooth off, then report the result. If Bluetooth asks for a PIN, enter the relay’s six-digit Pairing PIN (not your phone PIN or Wi-Fi password). For this bench firmware, find the PIN in the flasher’s USB serial monitor. Cloud registration is not yet enabled.';
  if(demoMode&&!demo.phoneInRange)throw Error('Move the simulated phone into Bluetooth range to configure the relay.');
  if(demoMode&&demo.relay.busy)throw Error('Wait for the relay firmware update to finish before changing setup.');
  const r=relays.find(x=>x.id===id);if(!r&&!nearbyRelays.has(id)&&!sample)throw Error('Discover a relay first.');
@@ -282,7 +282,7 @@ function relaySubmitStatus(message='',error=false){
  const line=$('relaySubmitStatus');line.textContent=message;line.hidden=!message;line.classList.toggle('relay-submit-error',error);
 }
 function setPasswordVisibility(control,visible){
- const input=$(control.getAttribute('aria-controls')),label='Password';
+ const input=$(control.getAttribute('aria-controls')),label=control.id==='relayShowWifiPassword'?'Wi-Fi Password':'Password';
  input.type=visible?'text':'password';const action=(visible?'Hide ':'Show ')+label;
  control.setAttribute('aria-label',action);control.title=action;control.setAttribute('aria-pressed',String(visible));
 }
@@ -407,12 +407,16 @@ $('relayForm').onsubmit=async e=>{e.preventDefault();if(relaySetupBusy||cloudAcc
     let wifiIp=prior?.wifiIp;
     if(ssid&&(!prior||ssid!==prior.network||wifiPassword||!wifiIp)){
      if(!wifiPassword&&!confirm('Connect to an open Wi-Fi network with no password?'))return;
-     const result=await realBle.relayWifiConnect(id,nearbyRelays.get(id)?.transportId,ssid,wifiPassword,message=>relaySubmitStatus(message));
+     relaySubmitStatus('Pair with the relay using its six-digit Pairing PIN, not your phone PIN.');
+     let result;try{result=await realBle.relayWifiConnect(id,nearbyRelays.get(id)?.transportId,ssid,wifiPassword,message=>relaySubmitStatus(message));}catch(error){
+      if(/pair|connect to device|gatt|authentication|security/i.test(error.message??String(error)))throw Error((error.message??String(error))+' — Use the relay’s six-digit Pairing PIN from the flasher serial monitor, not the phone PIN. Your Wi-Fi password is retained for retry.');
+      throw error;
+     }
      wifiIp=result.ip;
     }
     relays=[...relays.filter(x=>x.id!==id),{id,name,tankIds,network:ssid||prior?.network,wifiIp}];save('relays',relays);clearRelaySecrets();$('relayDialog').close();renderRelays();renderTanks();status(wifiIp?'Relay Wi-Fi verified at '+wifiIp+'. Cloud provisioning still pending.':'Relay settings saved. Cloud provisioning still pending.');
    }
-  }catch(e){showRelayError(e);if(liveDemo&&demoCloud?.owned(editingRelay))updateRelayAccountControls();}finally{relaySetupBusy=false;for(const b of buttons)b.disabled=false;if(liveDemo)void deliverDemoRelay();if(!demoMode){$('relayWifiPassword').value='';autoAttempted=false;autoMonitor();updateScanButton();}}
+  }catch(e){showRelayError(e);if(liveDemo&&demoCloud?.owned(editingRelay))updateRelayAccountControls();}finally{relaySetupBusy=false;for(const b of buttons)b.disabled=false;if(liveDemo)void deliverDemoRelay();if(!demoMode){autoAttempted=false;autoMonitor();updateScanButton();}}
 };
 $('cancelRelay').onclick=()=>{if(relaySetupBusy)return;clearRelaySecrets();$('relayDialog').close();};
 $('relayDialog').addEventListener('cancel',e=>{e.preventDefault();$('cancelRelay').click();});
