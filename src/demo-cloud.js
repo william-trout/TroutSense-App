@@ -35,6 +35,10 @@ export class DemoCloud {
   if(this.signedIn)await this.#request('DELETE','/sessions/current');
   this.#adopt(data);this.#emailVerification=null;return this.account;
  }
+ async connectRelayAccount(url,name,password,email=''){
+  const data=await this.#request('POST','/relay-account',{username:name,password,email},{url:cloudUrl(url),bearer:''});
+  this.#adopt(data);this.#emailVerification=data.emailVerification??null;return this.account;
+ }
  async provision(url,name,password,relayId,ownershipCode,email='',alerts,reuseExisting=false,physical=false){
   const data=await this.#request('POST','/provision',{username:name,password,relayId,ownershipCode,email,...(alerts===undefined?{}:{alerts}),...(reuseExisting?{reuseExisting:true}:{}),...(physical?{physical:true}:{})},{url:cloudUrl(url),bearer:''});
   this.#adopt(data);this.#adoptClaim(data.claim);this.#emailVerification=data.emailVerification??null;return this.account;

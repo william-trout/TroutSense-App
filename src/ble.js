@@ -1,5 +1,5 @@
 import {relayId} from './relay.js';
-import {RELAY_GATT,readNetworkScan,connectRelayWifi} from './relay-wifi.js';
+import {RELAY_GATT,readNetworkScan,connectRelayWifi,verifyRelayWifi} from './relay-wifi.js';
 import {sensorAdvertisement} from './sensor-advertisement.js';
 import {Smp,SMP_SERVICE,SMP_CHAR,OTA_SERVICE,OTA_MODEL,MODEL,bytes} from './smp.js';
 import { Capacitor } from '@capacitor/core';
@@ -129,3 +129,5 @@ async function relaySession(id,transportId,fn,reconnecting=false){
 }
 export const relayWifiScan=(id,transportId,onStatus)=>relaySession(id,transportId,io=>readNetworkScan(io,onStatus));
 export const relayWifiConnect=(id,transportId,code,ssid,password,onStatus)=>connectRelayWifi((fn,reconnecting)=>relaySession(id,transportId,fn,reconnecting),id,code,ssid,password,onStatus);
+
+export const relayWifiVerify=(id,transportId,code)=>relaySession(id,transportId,io=>verifyRelayWifi(io,id,code));

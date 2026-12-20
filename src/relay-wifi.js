@@ -80,3 +80,12 @@ export async function connectRelayWifi(openSession,id,code,ssid,password,onStatu
  }
  throw Error('Authenticated relay setup result was not received. Verify relay firmware 0.1.8 or later, then retry nearby.');
 }
+
+// Authenticate again before claiming a previously Wi-Fi-verified relay.
+export async function verifyRelayWifi(io,id,code,authenticate=authenticateRelay){
+ const session=await authenticate(io,id,code);
+ const [state,reported]=String(await session.result()).split('|');
+ const ip=/^C:[0-9a-f]{8}$/i.test(state)&&validIp(reported)?reported:state.startsWith('C:')&&validIp(state.slice(2))?state.slice(2):'';
+ if(!validIp(ip))throw Error('Relay Wi-Fi is not currently verified. Choose Change Wi-Fi and reconnect before provisioning.');
+ return {ip};
+}

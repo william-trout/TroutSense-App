@@ -14,3 +14,12 @@ test('authenticated failure is reported without saving success',async()=>{
 test('wrong ownership code never submits credentials',async()=>{
  await assert.rejects(connectRelayWifi(async(fn)=>fn({}),'112233445566','2345-6789','Home','password',()=>{},{token:'abcdef12',authenticate:async()=>{throw Error('ownership code authentication failed');}}),/ownership code authentication failed/);
 });
+
+// A retry must prove the same physical device still has authenticated Wi-Fi.
+test('verified Wi-Fi retry accepts only authenticated connected results',async()=>{
+ const {verifyRelayWifi}=await import('../src/relay-wifi.js');
+ const auth=async()=>({result:async()=> 'C:12345678|192.168.1.51'});
+ assert.deepEqual(await verifyRelayWifi({},'1CDBD44511B4','2345-6789',auth),{ip:'192.168.1.51'});
+ await assert.rejects(verifyRelayWifi({},'1CDBD44511B4','2345-6789',async()=>({result:async()=> 'F:12345678|192.168.1.51'})),/not currently verified/);
+ await assert.rejects(verifyRelayWifi({},'1CDBD44511B4','2345-6789',async()=>{throw Error('wrong code')}),/wrong code/);
+});

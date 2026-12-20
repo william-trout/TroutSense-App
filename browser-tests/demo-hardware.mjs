@@ -438,6 +438,21 @@ try{
  await page.evaluate(()=>{Object.defineProperty(navigator,'bluetooth',{configurable:true,value:{requestDevice:async()=>{throw Error('Unable to connect to device');}}});});
  await page.locator('#myRelaysPanel').evaluate(e=>e.open=true);
  await page.locator('#relays').getByRole('button',{name:'Setup',exact:true}).click();
+ const cors={'access-control-allow-origin':new URL(base).origin,'access-control-allow-headers':'content-type,authorization','access-control-allow-methods':'GET,POST,PUT,OPTIONS'};
+ const cloudPaths=[];
+ await page.route(deployment.cloudUrl+'/**',async route=>{
+  const req=route.request(),path=new URL(req.url()).pathname;cloudPaths.push(path);
+  if(req.method()==='OPTIONS')return route.fulfill({status:204,headers:cors});
+  if(path.endsWith('/relay-account'))return route.fulfill({status:201,headers:cors,contentType:'application/json',body:JSON.stringify({sessionToken:'test-session',account:{id:'account-first',name:'test-user',url:deployment.cloudUrl,relayIds:[],alerts:{enablePush:true,enableEmail:false,email:''},email:'test@example.invalid'}})});
+  return route.fulfill({status:503,headers:cors,contentType:'application/json',body:JSON.stringify({error:{message:'Test API unavailable'}})});
+ });
+ assert.equal(await page.locator('#relayLiveWifi').isHidden(),true);
+ await page.locator('#relayCloudFields input[name=account]').fill('test-user');
+ await page.locator('#relayCloudPassword').fill('test-password');
+ await page.locator('#relayAccountEmail').fill('test@example.invalid');
+ await page.locator('#saveRelay').click();
+ await page.locator('#relayLiveWifi').waitFor({state:'visible'});
+ assert.equal(await page.locator('#relayCloudPassword').inputValue(),'');
  await page.locator('#relayLocalCode').fill('2345-6789');
  await page.locator('#relayLiveSsid').fill('Example Wi-Fi');
  await page.locator('#relayWifiPassword').fill('test-secret-password');
@@ -446,8 +461,9 @@ try{
  assert.equal(await page.locator('#relayWifiPassword').getAttribute('type'),'text');
  assert.equal(await page.locator('#relayShowWifiPassword').getAttribute('aria-label'),'Hide Wi-Fi Password');
  await page.locator('#relayShowWifiPassword').click();
- await page.locator('#saveRelay').click();
+ await page.locator('#provisionRelay').click();
  await page.locator('#relaySubmitStatus').getByText(/Unable to connect to device/).waitFor();
+ assert.equal(cloudPaths.some(p=>p.endsWith('/relay-claims')),false);
  assert.equal(await page.locator('#relayLocalCode').inputValue(),'2345-6789');
  assert.equal(await page.locator('#relayWifiPassword').inputValue(),'test-secret-password');
  await page.locator('#cancelRelay').click();
