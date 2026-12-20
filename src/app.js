@@ -378,6 +378,11 @@ $('relayForm').onsubmit=async e=>{e.preventDefault();if(relaySetupBusy||cloudAcc
       const verification=demoCloud.emailVerification;
       const detail=verification==='sent'?' A verification email was sent. You can verify it later; your relay is already working.':verification==='unavailable'?' A verification email could not be sent. You can request another from Cloud Account Settings later.':verification==='simulated'?' Email delivery is simulated for this demo.':'';
       showRegistrationNotice('Provisioning Complete','Your Cloud account is signed in and the relay is registered.'+detail);
+      if(demoCloud.account.alerts.enableEmail){
+       renderCloud();loadAlertFields(demoCloud.account.alerts,false);
+       const notice=await initiateAlertEmail();
+       if(notice){$('cloudDetails').open=true;cloudSaveResult('Alert settings saved.'+notice);}
+      }
     }}
     else if(claiming){$('cloudDetails').open=false;status(tankIds.length?'Demo relay provisioned. Cloud notification settings saved.':'Demo relay registered. Assign tanks to enable cloud readings and alerts.');}
     else status('Relay settings saved.');
@@ -905,7 +910,7 @@ $('cloudAlerts').onsubmit=async e=>{
   // Cloud preference is account-wide; a denied device permission must not
   // switch off the saved push setting for another phone on the same account.
   let emailNotice='';
-  if(realCloud&&settings.enableEmail){const result=await refreshEmailDeliveryStatus();if(!result)emailNotice=' Check alert email verification before relying on email alerts.';else if(!result.verified)emailNotice=result.simulated?' Use a real email address for alert emails.':result.ready?' Confirm your alert email address below before email alerts can be delivered.':' Email delivery is not configured.';}
+  if(realCloud&&settings.enableEmail)emailNotice=await initiateAlertEmail();
   $('cloudDetails').open=!!emailNotice;
   cloudSaveResult('Alert settings saved. '+channels+'.'+phone+(realCloud?' '+(phoneIssue?'Cloud push registration needs attention.':settings.enablePush?'Cloud push enabled on this device.':'Cloud push disabled.'):' Cloud delivery is simulated in Demo Mode.')+emailNotice,!!phoneIssue||!!emailNotice);
  }catch(error){
@@ -1255,9 +1260,10 @@ async function refreshEmailDeliveryStatus(){
   const canConfirm=result.enabled&&!confirmed&&!result.simulated&&result.ready;
   $('sendAlertEmailCode').hidden=!canConfirm;
   $('testCloudEmail').hidden=!confirmed||!result.ready;
-  if(!canConfirm){$('alertEmailCodeFields').hidden=true;$('alertEmailCode').value='';}
+  $('alertEmailCodeFields').hidden=!canConfirm;
+  if(!canConfirm)$('alertEmailCode').value='';
   const last=result.lastDelivery;
-  target.textContent=confirmed?'Email confirmed.':result.simulated?'Use a real email address for alert emails.':!result.enabled?'Save Alert Settings to enable email alerts.':'Email not confirmed.';
+  target.textContent=confirmed?'Email confirmed.':result.simulated?'Use a real email address for alert emails.':!result.enabled?'Save Alert Settings to enable email alerts.':result.pending?'Verification email requested. Enter the confirmation code sent to '+email+'.':'Email not confirmed. Enter your code or use Resend Verification Email.';
   if(!result.ready)target.textContent+=' Email delivery is not configured.';
   if(confirmed)target.textContent+=last?' Last tank email: '+last.state+' ('+new Date(last.eventAt).toLocaleString()+').':' No tank emails queued for this address.';
   return result;
@@ -1267,6 +1273,26 @@ async function refreshEmailDeliveryStatus(){
    target.textContent='Unable to check email confirmation: '+error.message+'. Refresh Cloud Settings to retry.';
   }
   return null;
+ }
+}
+async function initiateAlertEmail(){
+ const account=demoCloud?.active,form=$('cloudAlerts').elements,email=form.email.value.trim();
+ const result=await refreshEmailDeliveryStatus();
+ if(!result)return ' Check alert email verification before relying on email alerts.';
+ if(result.verified)return '';
+ if(result.simulated)return ' Use a real email address for alert emails.';
+ if(!result.ready)return ' Email delivery is not configured.';
+ if(!result.enabled)return ' Save Alert Settings to enable email alerts.';
+ if(result.pending)return ' Enter the confirmation code from your verification email, or resend it below.';
+ try{
+  const response=await demoCloud.requestAlertEmail();
+  if(account!==demoCloud?.active||form.email.value.trim()!==email||alertDraft)return '';
+  await refreshEmailDeliveryStatus();
+  if(response.status==='verified')return '';
+  return response.status==='pending'?' Enter the confirmation code from your verification email, or resend it below.':' Verification email requested. Enter the confirmation code below.';
+ }catch(error){
+  if(account===demoCloud?.active&&form.email.value.trim()===email&&!alertDraft)await refreshEmailDeliveryStatus();
+  return ' Alert email verification could not be sent: '+error.message+' Use Resend Verification Email to retry.';
  }
 }
 $('testCloudEmail').onclick=async()=>{
@@ -1287,7 +1313,7 @@ async function confirmAlertEmail(withCode){
   $('alertEmailCode').value='';
   $('alertEmailCodeFields').hidden=result.status!=='sent';
   if(result.status==='verified')$('sendAlertEmailCode').hidden=true;
-  cloudSaveResult(result.status==='sent'?'Confirmation email sent. Enter the code below.':'Alert email address confirmed. Future tank alerts will be emailed.');
+  cloudSaveResult(result.status==='sent'?'Verification email requested. Enter the confirmation code below.':'Alert email address confirmed. Future tank alerts will be emailed.');
   void refreshEmailDeliveryStatus();
  }catch(error){cloudSaveResult(error.message,true);}
  finally{cloudSaveBusy=false;control.disabled=confirmButton.disabled=false;}

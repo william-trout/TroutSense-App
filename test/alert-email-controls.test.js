@@ -27,7 +27,7 @@ test('unverified email offers confirmation only; code entry survives status refr
  await c.refreshEmailDeliveryStatus();
  assert.equal(e.sendAlertEmailCode.hidden,false);
  assert.equal(e.testCloudEmail.hidden,true);
- e.alertEmailCodeFields.hidden=false;e.alertEmailCode.value='123';
+ assert.equal(e.alertEmailCodeFields.hidden,false);e.alertEmailCode.value='123';
  await c.refreshEmailDeliveryStatus();
  assert.equal(e.alertEmailCodeFields.hidden,false);
  assert.equal(e.alertEmailCode.value,'123');
@@ -62,4 +62,20 @@ test('outdated email status cannot expose controls after editing or switching ac
  resolve({enabled:true,verified:true,ready:true});await pending;
  assert.equal(e.testCloudEmail.hidden,true);
  assert.equal(e.sendAlertEmailCode.hidden,true);
+});
+test('save initiates verification once and pending or verified addresses do not resend',async()=>{
+ for(const [verified,pending,expected] of [[false,false,1],[false,true,0],[true,false,0]]){
+  const {elements:e,context:c}=setup({enabled:true,verified,pending,ready:true,simulated:false});
+  let sent=0;c.demoCloud.requestAlertEmail=async()=>{sent++;return {status:'sent'};};
+  await c.initiateAlertEmail();
+  assert.equal(sent,expected);
+  assert.equal(e.alertEmailCodeFields.hidden,verified);
+ }
+});
+test('verification send failure keeps the code and resend controls available',async()=>{
+ const {elements:e,context:c}=setup({enabled:true,verified:false,ready:true,simulated:false});
+ c.demoCloud.requestAlertEmail=async()=>{throw Error('Mail unavailable');};
+ assert.match(await c.initiateAlertEmail(),/Mail unavailable/);
+ assert.equal(e.sendAlertEmailCode.hidden,false);
+ assert.equal(e.alertEmailCodeFields.hidden,false);
 });

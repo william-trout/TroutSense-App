@@ -79,6 +79,7 @@ export class DemoCloud {
  }
  testAlertEmail(){return this.#request('POST','/notifications/email',{test:true});}
  emailStatus(){return this.#request('GET','/notifications/email');}
+ requestAlertEmail(){return this.#request('POST','/notifications/email',{auto:true});}
  verifyAlertEmail(code){return this.#request('POST','/notifications/email',code===undefined?{}:{code});}
  nativePushReady(){return this.#request('GET','/notifications/native-push/ready');}
  saveNativePush(installationId,token){return this.#request('PUT','/notifications/native-push/subscription',{installationId,token});}
