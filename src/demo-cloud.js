@@ -113,8 +113,8 @@ export class DemoCloud {
  }
  refreshRelays(){if(this.signedIn&&this.online){const session=this.#session;return map(this.#request('GET','/relays'),data=>{if(session!==this.#session)return;this.#relayState.clear();for(const r of data.relays){this.#relayState.set(r.relayId,r);this.#registered.set(r.relayId,{owner:this.active,url:this.account.url});}const ids=data.relays.map(r=>r.relayId);if(JSON.stringify(ids)!==JSON.stringify(this.#account.relayIds))this.#account={...this.#account,relayIds:ids};});}}
  relayState(id){return this.owned(id)?this.#relayState.get(id)??null:null;}
- checkRelayFirmware(){return this.#request('GET','/firmware/relay').manifest;}
- queueRelayUpdate(id,version){const {job}=this.#request('POST','/relays/'+id+'/firmware',{version});this.refreshRelays();return job;}
+ checkRelayFirmware(){return map(this.#request('GET','/firmware/relay'),data=>data.manifest);}
+ queueRelayUpdate(id,version){return map(this.#request('POST','/relays/'+id+'/firmware',{version}),({job})=>{this.refreshRelays();return job;});}
  pull(){if(!this.signedIn)return {};try{return map(this.#request('GET','/readings/latest'),data=>{this.#alertStates=data.alertStates??{};return data.readings;});}catch(e){if(e.status===503)return {};throw e;}}
  alertState(tankId){return this.#alertStates[tankId]??null;}
  refreshEvents(){

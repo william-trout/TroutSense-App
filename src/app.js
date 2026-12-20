@@ -1187,6 +1187,8 @@ function renderRelayHealth(){
   row('Last Cloud Contact',demoAge(h.lastCloudContact??snap.lastSeen));row('Last Reading Upload',demoAge(h.lastUpload));row('Queued Readings',String(h.queuedReadings));
   row('Health Report',demoAge(h.observedAt)+((demoMode?demo.now:Date.now())-h.observedAt>(demoMode?35:15)*60000?' · Stale':''));
   if(h.lastHttpStatus!==undefined)row('Last HTTP Status',h.lastHttpStatus);
+  if(h.ipAddress)row('Relay IP Address',h.ipAddress);
+  if(h.resetReason!==undefined)row('Reset Reason',({1:'Power on',2:'External reset',3:'Software reset',4:'Panic',5:'Interrupt watchdog',6:'Task watchdog',7:'Other watchdog',8:'Deep sleep',9:'Brownout',10:'SDIO'})[h.resetReason]??String(h.resetReason));
   if(h.freeHeap!==undefined)row('Free Memory',Math.round(h.freeHeap/1024)+' KB');
   if(h.droppedReadings!==undefined)row('Superseded or Rejected Readings',h.droppedReadings);
   for(const t of assigned){
@@ -1194,29 +1196,34 @@ function renderRelayHealth(){
   }
  }else row('Health','No report available. Connect locally or wait for the relay.');
  if(!assigned.length)sensors.append(el('p','No tanks assigned.','muted'));
- const u=h?.update,job=snap.job,update=job&&relayUpdateBusy(job.state)?job:u,busy=relayUpdateBusy(update?.state)||(snap.local&&(demo.relay.busy||demo.relay.restarting));
+ const u=h?.update,job=snap.job,update=realAccountMode?job:job&&relayUpdateBusy(job.state)?job:u,staleJob=realAccountMode&&job?.updatedAt&&Date.now()-job.updatedAt>30*60000,busy=(!staleJob&&relayUpdateBusy(update?.state))||(snap.local&&(demo.relay.busy||demo.relay.restarting));
+ const otaCapable=!realAccountMode||!!h&&(!newer('0.1.10',h.firmwareVersion));
  $('relayFirmwareVersions').textContent='Installed: '+(h?.firmwareVersion??'Unknown')+(relayManifest?' · Available: '+relayManifest.version:'');
  $('relayFirmwareStatus').textContent=update?.state!=='idle'&&update?.message?update.message:relayManifest?(!h?'Installed firmware unknown.':!newer(relayManifest.version,h.firmwareVersion)?'No newer firmware is available.':'Update available.'):remoteViewer?'Relay firmware commands require the working relay firmware and connection.':'Check for Updates.';
+ if(realAccountMode&&!otaCapable)$('relayFirmwareStatus').textContent='USB update to relay 0.1.10 or later required for OTA.';
+ else if(staleJob&&relayUpdateBusy(update?.state))$('relayFirmwareStatus').textContent='Update has not reported progress for 30 minutes. Check relay health, then retry.';
  $('relayFirmwareProgress').hidden=!update||update.state==='idle';$('relayFirmwareBar').value=update?.progress??0;$('relayFirmwarePercent').textContent=(update?.progress??0)+'%';
  const available=!!relayManifest&&!!h&&newer(relayManifest.version,h.firmwareVersion)&&!busy&&demoCloud.owned(healthRelayId);
- $('relayCheckFirmware').disabled=remoteViewer||(liveDemo&&!localRelayAvailable())||busy||!demoCloud.owned(healthRelayId)||(!demoCloud.online&&!localRelayAvailable());
- $('relayCloudInstall').disabled=remoteViewer||liveDemo||!available||!demoCloud.online;$('relayLocalInstall').disabled=!available||!localRelayAvailable();
+ $('relayCheckFirmware').disabled=(remoteViewer&&!realAccountMode)||(liveDemo&&!localRelayAvailable())||busy||!demoCloud.owned(healthRelayId)||(!demoCloud.online&&!localRelayAvailable());
+ $('relayCloudInstall').disabled=(remoteViewer&&!realAccountMode)||liveDemo||!available||!demoCloud.online||!otaCapable;
+ $('relayLocalInstall').hidden=realAccountMode;$('relayLocalInstall').disabled=!available||!localRelayAvailable();
  $('relayRestart').disabled=busy||(!relayLocalHealthAvailable()&&!realAccountMode)||!demoCloud.owned(healthRelayId);
- $('relayHealthFirmware').hidden=!demoMode;
+ $('relayHealthFirmware').hidden=false;$('relayFirmwareHelp').textContent=realAccountMode?'Approved Cloud updates install into the inactive firmware slot. Ownership, Wi-Fi and Cloud settings are preserved. Keep the relay powered. USB recovery is available if an update cannot start.':'The demo simulates download, verification, reboot and rollback. No real firmware is flashed.';
 }
 $('relayHealthRefresh').onclick=()=>run(async()=>{if(remoteViewer)await refreshRemoteCloud();else{await deliverDemoRelay();drawDemo();}renderRelayHealth();});
 $('relayHealthClose').onclick=()=>{if(relaySetupBusy)return;$('relayHealthCode').value='';$('relayHealthDialog').close();healthRelayId='';relayManifest=null;};
 $('relayHealthDialog').addEventListener('cancel',e=>{e.preventDefault();$('relayHealthClose').click();});
-$('relayCheckFirmware').onclick=()=>run(()=>{
+$('relayCheckFirmware').onclick=()=>run(async()=>{
  if(!demoCloud.owned(healthRelayId))throw Error('Sign in as the relay owner.');
- relayManifest=demoCloud.online&&!liveDemo?demoCloud.checkRelayFirmware():localRelayAvailable()?RELAY_MANIFEST:null;
- if(!relayManifest)throw Error('No firmware catalog connection is available.');
+ relayManifest=demoCloud.online&&!liveDemo?await demoCloud.checkRelayFirmware():localRelayAvailable()?RELAY_MANIFEST:null;
+ if(!relayManifest){renderRelayHealth();showNoUpdates('Relay',relayHealthSnapshot(healthRelayId).health?.firmwareVersion??'Unknown',null,false,'No approved firmware update is available.');return;}
  renderRelayHealth();const h=relayHealthSnapshot(healthRelayId).health;if(h&&!newer(relayManifest.version,h.firmwareVersion))showNoUpdates('Relay',h.firmwareVersion,relayManifest.version);
 });
-$('relayCloudInstall').onclick=()=>run(()=>{
+$('relayCloudInstall').onclick=()=>run(async()=>{
  if(liveDemo)throw Error('Cloud firmware updates are not yet available in staging.');
  if(!relayManifest||!demoCloud.owned(healthRelayId))throw Error('Check for updates first.');
  if(!confirm('Install relay firmware '+relayManifest.version+' via Cloud? Relay readings briefly pause during reboot.'))return;
+ if(realAccountMode){const button=$('relayCloudInstall');button.disabled=true;try{await demoCloud.queueRelayUpdate(healthRelayId,relayManifest.version);await refreshRemoteCloud();renderRelayHealth();}finally{renderRelayHealth();}return;}
  demoCloud.queueRelayUpdate(healthRelayId,relayManifest.version);deliverDemoRelay();drawDemo();renderRelayHealth();
 });
 $('relayLocalInstall').onclick=()=>run(()=>{

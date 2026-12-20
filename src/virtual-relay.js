@@ -6,7 +6,7 @@ export const RELAY_FACTORY_VERSION='0.1.0';
 export const RELAY_AVAILABLE_VERSION='0.1.1';
 export const RELAY_MANIFEST=Object.freeze({version:RELAY_AVAILABLE_VERSION,notes:'Virtual relay stability and health-reporting update.'});
 export const demoNetworkValid=network=>DEMO_NETWORKS.includes(network);
-export const relayUpdateBusy=state=>['queued','downloading','verifying','restarting','checking'].includes(state);
+export const relayUpdateBusy=state=>['queued','downloading','verifying','restarting','rebooting','checking'].includes(state);
 export function checkDemoWiFi(network,priorNetwork='',simulateFailure=false){
  if(!network)return;
  if(!demoNetworkValid(network))throw Object.assign(Error('Select a known simulated Wi-Fi network.'),{field:'relayNetwork'});
