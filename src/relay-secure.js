@@ -65,13 +65,23 @@ async function response(io,prefix){
   }
   await pause(150);
  }
- throw Error('Relay authentication timed out. Check firmware 0.1.8 or later.');
+ throw Error('Relay Bluetooth authentication timed out. Retry with the relay nearby. If it persists, restart the relay.');
+}
+// GATT can reconnect before the relay's main loop has reset its previous
+// authenticated session. Wait for the actual protocol readiness, not a version guess.
+export async function waitForRelayReady(io,{timeoutMs=20000,intervalMs=250,now=Date.now,sleep=pause}={}){
+ const deadline=now()+timeoutMs;
+ do{
+  const state=await io.status();
+  if(state==='READY3')return;
+  if(state==='NO_CODE')throw Error('Relay ownership code has not been programmed. Use the USB flasher first.');
+  if(now()>=deadline)break;
+  await sleep(intervalMs);
+ }while(now()<=deadline);
+ throw Error('Relay Bluetooth authentication is not ready. Keep the relay powered, wait for Wi-Fi to reconnect, then retry Provision Relay. If it persists, restart the relay.');
 }
 export async function authenticateRelay(io,id,code){
- let state;const readyDeadline=Date.now()+2500;
- do{state=await io.status();if(state==='READY3'||state==='NO_CODE')break;await pause(150);}while(Date.now()<readyDeadline);
- if(state==='NO_CODE')throw Error('Relay ownership code has not been programmed. Use the USB flasher first.');
- if(state!=='READY3')throw Error('Relay requires ownership-code firmware 0.1.8 or later.');
+ await waitForRelayReady(io);
  const client=newSrpClient(id,code);
  await chunks(io,'A:'+toHex(client.publicBytes)+'\n');
  const challenge=fromHex(await response(io,'A'));
