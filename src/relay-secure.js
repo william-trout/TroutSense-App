@@ -69,19 +69,24 @@ async function response(io,prefix){
 }
 // GATT can reconnect before the relay's main loop has reset its previous
 // authenticated session. Wait for the actual protocol readiness, not a version guess.
-export async function waitForRelayReady(io,{timeoutMs=20000,intervalMs=250,now=Date.now,sleep=pause}={}){
- const deadline=now()+timeoutMs;
+export async function waitForRelayReady(io,{timeoutMs=20000,intervalMs=250,now=Date.now,sleep=pause,acceptPreviousSession=false}={}){
+ const deadline=now()+timeoutMs;let lastState='';
  do{
-  const state=await io.status();
-  if(state==='READY3')return;
+  const state=await io.status();lastState=state;
+  if(state==='READY3')return state;
+  // A fresh A: request resets the relay's old SRP state. These are
+  // recognized ownership-code protocol statuses, not evidence of an older firmware.
+  if(acceptPreviousSession&&(/^[MR]:[1-9][0-9]?$/.test(state)||['CLOUDOK','CLOUDFAIL','RESTARTOK','ACCEPTED','AUTHFAIL'].includes(state)))return state;
   if(state==='NO_CODE')throw Error('Relay ownership code has not been programmed. Use the USB flasher first.');
   if(now()>=deadline)break;
   await sleep(intervalMs);
  }while(now()<=deadline);
- throw Error('Relay Bluetooth authentication is not ready. Keep the relay powered, wait for Wi-Fi to reconnect, then retry Provision Relay. If it persists, restart the relay.');
+ const observed=/^(?:READY[0-9]*|NO_CODE|AUTHFAIL|ACCEPTED|CLOUDOK|CLOUDFAIL|RESTARTOK|[AMR]:[0-9]{1,2})$/.test(lastState)?lastState:lastState?'unrecognized response':'empty response';
+ throw Error('Relay Bluetooth authentication is not ready ('+observed+'). Retry nearby; if it persists, restart the relay.');
 }
 export async function authenticateRelay(io,id,code){
- await waitForRelayReady(io);
+ const state=await waitForRelayReady(io,{acceptPreviousSession:true});
+ if(state!=='READY3')await pause(1600); // relay rate-limits fresh SRP attempts
  const client=newSrpClient(id,code);
  await chunks(io,'A:'+toHex(client.publicBytes)+'\n');
  const challenge=fromHex(await response(io,'A'));
