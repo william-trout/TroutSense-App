@@ -1,4 +1,5 @@
 import {relayId} from './relay.js';
+import {RELAY_GATT,readNetworkScan,connectRelayWifi} from './relay-wifi.js';
 import {sensorAdvertisement} from './sensor-advertisement.js';
 import {Smp,SMP_SERVICE,SMP_CHAR,OTA_SERVICE,OTA_MODEL,MODEL,bytes} from './smp.js';
 import { Capacitor } from '@capacitor/core';
@@ -15,7 +16,7 @@ export function capabilities(){const bt=browser();return {native,secure:globalTh
 function ingestAdvertisement(e){
  const id=e.device?.id;if(!id||!webCallback)return;webRawCallback?.(id);
  const rid=relayId(e.name)||relayId(e.device.name)||relaySeen.get(id);
- if(rid){relaySeen.set(id,rid);webCallback({id:rid,kind:'relay',name:'TankRelay-'+rid,rssi:e.rssi??null});return;}
+ if(rid){relaySeen.set(id,rid);webCallback({id:rid,transportId:id,kind:'relay',name:'TankRelay-'+rid,rssi:e.rssi??null});return;}
  let bytes=null;e.serviceData?.forEach((v,key)=>{if([BTHOME,'fcd2'].includes(String(key).toLowerCase()))bytes=v;});
  const sensor=sensorAdvertisement({names:[e.name,e.device.name,webSeen.get(id)],bytes,rssi:e.rssi??null});
  if(!sensor)return;
@@ -38,7 +39,7 @@ async function browserScan(cb,onRaw){
 }
 
 export async function initialize(){if(!initialized){await BleClient.initialize(Capacitor.getPlatform()==='android'?{androidNeverForLocation:true}:undefined);initialized=true;}if(native&&!(await BleClient.isEnabled())){if(Capacitor.getPlatform()==='android')await BleClient.requestEnable();else throw Error('Enable Bluetooth in iOS Settings');}}
-export async function scan(cb,onRaw=()=>{}){if(!native)return browserScan(cb,onRaw);await initialize();if(scanning)return;await BleClient.requestLEScan({allowDuplicates:true},r=>{onRaw(r.device.deviceId);const rid=relayId(r.localName)||relayId(r.device.name);if(rid){cb({id:rid,kind:'relay',name:'TankRelay-'+rid,rssi:r.rssi??null});return;}const sensor=sensorAdvertisement({names:[r.localName,r.device.name],bytes:servicePayload(r),rssi:r.rssi??null});if(sensor)cb({id:r.device.deviceId,...sensor});});scanning=true;}
+export async function scan(cb,onRaw=()=>{}){if(!native)return browserScan(cb,onRaw);await initialize();if(scanning)return;await BleClient.requestLEScan({allowDuplicates:true},r=>{onRaw(r.device.deviceId);const rid=relayId(r.localName)||relayId(r.device.name);if(rid){cb({id:rid,transportId:r.device.deviceId,kind:'relay',name:'TankRelay-'+rid,rssi:r.rssi??null});return;}const sensor=sensorAdvertisement({names:[r.localName,r.device.name],bytes:servicePayload(r),rssi:r.rssi??null});if(sensor)cb({id:r.device.deviceId,...sensor});});scanning=true;}
 export function isScanning(){return native?scanning:!!webScan?.active;}
 export async function stop(){if(!native){++webEpoch;webStarting=false;stopDirect();webCallback=null;webRawCallback=null;return;}if(scanning){await BleClient.stopLEScan();scanning=false;}}
 export async function settings(){if(!native)throw Error('Use browser/site settings');await BleClient.openAppSettings();}
@@ -101,3 +102,30 @@ export async function firmwareSession(id,fn,{connectTimeout=35000}={}){
  try{const server=await firmwareStep(device.gatt.connect(),'Connecting to sensor',connectTimeout),identity=await firmwareStep(server.getPrimaryService(OTA_SERVICE),'Finding sensor identity'),model=await firmwareStep(identity.getCharacteristic(OTA_MODEL),'Finding model characteristic');if(new TextDecoder().decode(bytes(await firmwareStep(model.readValue(),'Reading sensor identity')))!==MODEL)throw Error('This sensor needs the factory-layout firmware baseline (0.1.6 or later) installed by USB before Bluetooth firmware updates.');const service=await firmwareStep(server.getPrimaryService(SMP_SERVICE),'Finding firmware service');ch=await firmwareStep(service.getCharacteristic(SMP_CHAR),'Finding firmware characteristic');smp=new Smp(b=>ch.writeValueWithoutResponse(b));listen=e=>smp.receive(e.target.value);ch.addEventListener('characteristicvaluechanged',listen);await firmwareStep(ch.startNotifications(),'Starting firmware notifications');let snapshot;return await fn(smp,async()=>{if(!snapshot){const diag=await firmwareStep(server.getPrimaryService(GATT.diagnostics),'Finding radar diagnostics',8000);snapshot=await firmwareStep(diag.getCharacteristic(GATT.snapshot),'Finding radar snapshot',8000);}return decodeSnapshot(await firmwareStep(snapshot.readValue(),'Reading radar snapshot',8000));});}finally{smp?.close();if(ch&&listen)ch.removeEventListener('characteristicvaluechanged',listen);device.removeEventListener('gattserverdisconnected',gone);try{device.gatt?.disconnect();}catch{}}
 }
 
+
+const relayAuthorized=new Map();
+async function relaySession(id,transportId,fn){
+ const decode=d=>new TextDecoder().decode(new Uint8Array(d.buffer,d.byteOffset,d.byteLength));
+ if(native){
+  if(!transportId)throw Error('Discover this relay nearby before changing Wi-Fi.');
+  await initialize();await stop();
+  try{
+   await BleClient.connect(transportId,()=>{},{timeout:20000});
+   const io={write:b=>BleClient.write(transportId,RELAY_GATT.service,RELAY_GATT.control,new DataView(b.buffer,b.byteOffset,b.byteLength)),status:async()=>decode(await BleClient.read(transportId,RELAY_GATT.service,RELAY_GATT.status,{timeout:60000})),data:async()=>decode(await BleClient.read(transportId,RELAY_GATT.service,RELAY_GATT.data))};
+   // An encrypted, MITM-protected read triggers pairing before sending credentials.
+   await io.status();return await fn(io);
+  }finally{try{await BleClient.disconnect(transportId);}catch{}}
+ }
+ const bt=browser();if(!bt?.requestDevice)throw Error('Use the native Tank Monitor app to configure this relay.');
+ let device=relayAuthorized.get(id);
+ if(!device){device=await bt.requestDevice({filters:[{name:'TankRelay-'+id}],optionalServices:[RELAY_GATT.service]});if(relayId(device.name)!==id)throw Error('Selected relay does not match.');relayAuthorized.set(id,device);}
+ await stop();
+ try{
+  const server=await device.gatt.connect(),service=await server.getPrimaryService(RELAY_GATT.service);
+  const control=await service.getCharacteristic(RELAY_GATT.control),status=await service.getCharacteristic(RELAY_GATT.status),data=await service.getCharacteristic(RELAY_GATT.data);
+  const io={write:b=>control.writeValueWithResponse?control.writeValueWithResponse(b):control.writeValue(b),status:async()=>decode(await status.readValue()),data:async()=>decode(await data.readValue())};
+  await io.status();return await fn(io);
+ }finally{if(device.gatt?.connected)device.gatt.disconnect();}
+}
+export const relayWifiScan=(id,transportId,onStatus)=>relaySession(id,transportId,io=>readNetworkScan(io,onStatus));
+export const relayWifiConnect=(id,transportId,ssid,password,onStatus)=>relaySession(id,transportId,io=>connectRelayWifi(io,ssid,password,onStatus));

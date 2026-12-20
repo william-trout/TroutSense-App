@@ -195,20 +195,21 @@ function renderRelays(){
  updateDashboardPanels();
  const root=$('relays'),near=$('relayDevices');root.replaceChildren();near.replaceChildren();
  if(!relays.length&&!cloudView?.relays.length)root.append(el('p','No relays configured. Start Bluetooth Scan to find a relay.','muted'));
- for(const r of relays){if(cloudView?.relays.some(c=>c.relayId===r.id))continue;const card=el('article',null,'tank');card.append(el('strong',r.name),el('small',relayName(r.id),'tank-meta'),el('p','Assigned Tanks: '+(tanks.filter(t=>r.tankIds.includes(t.id)).map(t=>t.name).join(', ')||'None')),el('p',demoMode?(r.provisioned?(demo.relayOnline?'Online · Simulated Wi-Fi':'Offline · Simulated Wi-Fi'):'Not Provisioned · Simulated'):'Not Provisioned · Phone Monitoring Continues','muted'));card.append(el('p',demoMode?(demoCloud.registered(r.id)?(demoCloud.owned(r.id)?'Cloud: Registered':'Cloud: Registered · Sign In to View'):'Cloud: Not Registered'):'Cloud: Setup Pending','muted'));const actions=el('div',null,'actions');actions.append(button('Setup',()=>openRelay(r.id)));if(demoMode&&demoCloud.owned(r.id)){const h=demoCloud.relayState(r.id)?.health;if(h)card.append(el('small','Firmware: '+h.firmwareVersion+' · Last Cloud Contact: '+demoAge(h.lastCloudContact??demoCloud.relayState(r.id)?.lastSeen),'tank-meta'));actions.append(button('Health',()=>openRelayHealth(r.id)));}card.append(actions);root.append(card);}
+ for(const r of relays){if(cloudView?.relays.some(c=>c.relayId===r.id))continue;const card=el('article',null,'tank');card.append(el('strong',r.name),el('small',relayName(r.id),'tank-meta'),el('p','Assigned Tanks: '+(tanks.filter(t=>r.tankIds.includes(t.id)).map(t=>t.name).join(', ')||'None')),el('p',demoMode?(r.provisioned?(demo.relayOnline?'Online · Simulated Wi-Fi':'Offline · Simulated Wi-Fi'):'Not Provisioned · Simulated'):(r.wifiIp?'Wi-Fi Verified · '+r.wifiIp:'Not Provisioned')+' · Phone Monitoring Continues','muted'));card.append(el('p',demoMode?(demoCloud.registered(r.id)?(demoCloud.owned(r.id)?'Cloud: Registered':'Cloud: Registered · Sign In to View'):'Cloud: Not Registered'):'Cloud: Setup Pending','muted'));const actions=el('div',null,'actions');actions.append(button('Setup',()=>openRelay(r.id)));if(demoMode&&demoCloud.owned(r.id)){const h=demoCloud.relayState(r.id)?.health;if(h)card.append(el('small','Firmware: '+h.firmwareVersion+' · Last Cloud Contact: '+demoAge(h.lastCloudContact??demoCloud.relayState(r.id)?.lastSeen),'tank-meta'));actions.append(button('Health',()=>openRelayHealth(r.id)));}card.append(actions);root.append(card);}
  for(const r of cloudView?.relays??[]){if(relayReleaseQueues[demoCloud?.active]?.some(op=>op.id===r.relayId))continue;const card=el('article',null,'tank');card.append(el('strong',r.name??'My Relay'),el('small',relayName(r.relayId),'tank-meta'),el('p','Assigned Tanks: '+(cloudView.tanks.filter(t=>r.tankIds.includes(t.id)).map(t=>t.name).join(', ')||'None')),el('p',r.lastSeen?'Last Cloud Contact: '+new Date(r.lastSeen).toLocaleString():'Waiting for first cloud contact','muted'));const actions=el('div',null,'actions');actions.append(button('Setup',()=>openCloudRelay(r)),button('Health',()=>openRelayHealth(r.relayId)));card.append(actions);root.append(card);}
  for(const [id,d] of nearbyRelays){const card=el('article',null,'tank scan-device'),r=relays.find(x=>x.id===id);card.append(el('strong',relayName(id)),el('small',(demoMode?'Virtual Relay':'Relay')+' · '+(d.rssi??'—')+' dBm','tank-meta'));if(r)card.append(el('p','Already Defined As '+r.name,'assigned'));else card.append(button('Add Relay',()=>openRelay(id)));near.append(card);}
  renderCloud();
 }
 function openRelay(id,{sample=false}={}){
  if(liveDemo&&demoCloud?.signedIn&&existingVirtualRelayIds().length&&!demoCloud.owned(id)){if(remoteViewer){$('demoSettings').open=true;$('resumeVirtualRelay').closest('details').open=true;updateResumeRelayControls();}throw Error('An existing virtual relay is registered. Resume it in Demo Settings → Cloud API Activity; no ownership code is needed.');}
- remoteRelayEdit=null;const shared=cloudView?.relays.find(r=>r.relayId===id);if(shared)return openCloudRelay(shared);$('relayLiveHelp').textContent='Real Wi-Fi discovery requires the relay firmware to scan nearby networks over Bluetooth. This firmware integration is not ready yet. No demo networks or passwords are used in real setup. Phone monitoring continues until relay service is verified.';
+ remoteRelayEdit=null;const shared=cloudView?.relays.find(r=>r.relayId===id);if(shared)return openCloudRelay(shared);$('relayLiveHelp').textContent='Scan for Wi-Fi networks on the relay, then choose a network and enter its password. During this test use the relay pairing PIN displayed in the USB serial monitor. Cloud registration is not yet enabled; phone monitoring continues.';
  if(demoMode&&!demo.phoneInRange)throw Error('Move the simulated phone into Bluetooth range to configure the relay.');
  if(demoMode&&demo.relay.busy)throw Error('Wait for the relay firmware update to finish before changing setup.');
  const r=relays.find(x=>x.id===id);if(!r&&!nearbyRelays.has(id)&&!sample)throw Error('Discover a relay first.');
  editingRelay=id;dialogStatus();clearRelayErrors();resetRelayPasswordVisibility();const f=$('relayForm').elements;$('relayTitle').textContent=r?'Relay Setup':'Add Relay';
  $('relayIdentity').textContent=relayName(id);f.name.value=r?.name??'My Relay';$('removeRelay').hidden=!r;
- $('relayDemoWifi').hidden=!demoMode;$('relayLiveHelp').hidden=demoMode;
+ $('relayDemoWifi').hidden=!demoMode;$('relayLiveHelp').hidden=demoMode;$('relayLiveWifi').hidden=demoMode;
+ $('relayLiveSsid').value=r?.network??'';$('relayWifiPassword').value='';$('relayWifiChoices').replaceChildren();$('relayWifiStatus').textContent=r?.wifiIp?'Last verified IP: '+r.wifiIp:'';
  const needsCloud=demoMode&&!demoCloud.owned(id);
  if(demoMode){$('relayNetwork').value=r?.network??DEMO_NETWORK;$('relayNetwork').required=needsCloud;}
  updateRelayAccountControls({initial:true});
@@ -259,7 +260,7 @@ function updateRelayAccountControls({initial=false}={}){
  if(demoMode&&!liveDemo)f.password.autocomplete='new-password';
  setPasswordVisibility($('relayShowCloudPassword'),false);
  for(const control of $('relayCloudFields').querySelectorAll('input,button'))control.disabled=!demoMode;
- $('saveRelay').hidden=needsCloud;$('provisionRelay').hidden=!needsCloud;
+ $('saveRelay').hidden=needsCloud;$('provisionRelay').hidden=!needsCloud;$('saveRelay').textContent=demoMode?'Save':'Connect Wi-Fi & Save';
  $('provisionRelay').textContent='Provision';
  $('relayNetwork').required=needsCloud;
 }
@@ -308,7 +309,7 @@ function validateRelayForm(f){
  const fail=(input,message)=>{relayFieldError(input,message);return false;};
  if(!f.name.value.trim())return fail(f.name,'Enter a Relay Name');
  if(!f.name.validity.valid)return fail(f.name,'Relay Name is too long');
- if(!demoMode)return true;
+ if(!demoMode){if(!$('relayLiveSsid').value.trim()&&!relays.some(r=>r.id===editingRelay))return fail($('relayLiveSsid'),'Scan or enter a Wi-Fi network.');return true;}
  if($('relayNetwork').required&&!$('relayNetwork').value)return fail($('relayNetwork'),'Select a Wi-Fi Network');
  if(f.code.required&&!f.code.value.trim())return fail(f.code,'Enter the Ownership Code');
  if(!$('relayNotifications').hidden){
@@ -325,7 +326,18 @@ function showRegistrationNotice(title,message){
  if(!$('registrationNotice').open)$('registrationNotice').showModal();
 }
 $('registrationNoticeOK').onclick=()=>$('registrationNotice').close();
-function clearRelaySecrets(){resetRelayPasswordVisibility();relaySubmitStatus();const f=$('relayForm').elements;f.password.value='';f.code.value='';}
+function clearRelaySecrets(){resetRelayPasswordVisibility();relaySubmitStatus();const f=$('relayForm').elements;f.password.value='';f.code.value='';$('relayWifiPassword').value='';}
+$('relayScanWifi').onclick=async()=>{
+ if(demoMode||relaySetupBusy)return;
+ relaySetupBusy=true;const buttons=[...$('relayForm').querySelectorAll('button')];for(const b of buttons)b.disabled=true;
+ const output=$('relayWifiStatus'),id=editingRelay;output.textContent='Connecting to relay. Enter the pairing PIN if prompted.';
+ try{
+  const networks=await realBle.relayWifiScan(id,nearbyRelays.get(id)?.transportId,message=>output.textContent=message);
+  const root=$('relayWifiChoices');root.replaceChildren();for(const network of networks){const b=button(network.ssid+' · Ch '+network.channel+' · '+network.rssi+' dBm',()=>{$('relayLiveSsid').value=network.ssid;$('relayWifiPassword').focus();});b.type='button';root.append(b);}
+  output.textContent=networks.length?networks.length+' Wi-Fi access point(s) found. Select a network.':'No Wi-Fi networks found.';
+ }catch(error){output.textContent=error.message??String(error);}
+ finally{relaySetupBusy=false;for(const b of buttons)b.disabled=false;autoAttempted=false;autoMonitor();updateScanButton();}
+};
 $('relayForm').onsubmit=async e=>{e.preventDefault();if(relaySetupBusy||cloudAccountBusy)return;
  const buttons=[...$('relayForm').querySelectorAll('button')];
  relaySetupBusy=true;
@@ -387,9 +399,16 @@ $('relayForm').onsubmit=async e=>{e.preventDefault();if(relaySetupBusy||cloudAcc
     else if(claiming){$('cloudDetails').open=false;status(tankIds.length?'Demo relay provisioned. Cloud notification settings saved.':'Demo relay registered. Assign tanks to enable cloud readings and alerts.');}
     else status('Relay settings saved.');
    }else{
-    relays=[...relays.filter(x=>x.id!==id),{id,name,tankIds}];save('relays',relays);$('relayDialog').close();renderRelays();renderTanks();
+    const prior=relays.find(x=>x.id===id),ssid=$('relayLiveSsid').value,wifiPassword=$('relayWifiPassword').value;
+    let wifiIp=prior?.wifiIp;
+    if(ssid&&(!prior||ssid!==prior.network||wifiPassword||!wifiIp)){
+     if(!wifiPassword&&!confirm('Connect to an open Wi-Fi network with no password?'))return;
+     const result=await realBle.relayWifiConnect(id,nearbyRelays.get(id)?.transportId,ssid,wifiPassword,message=>relaySubmitStatus(message));
+     wifiIp=result.ip;
+    }
+    relays=[...relays.filter(x=>x.id!==id),{id,name,tankIds,network:ssid||prior?.network,wifiIp}];save('relays',relays);clearRelaySecrets();$('relayDialog').close();renderRelays();renderTanks();status(wifiIp?'Relay Wi-Fi verified at '+wifiIp+'. Cloud provisioning still pending.':'Relay settings saved. Cloud provisioning still pending.');
    }
-  }catch(e){showRelayError(e);if(liveDemo&&demoCloud?.owned(editingRelay))updateRelayAccountControls();}finally{relaySetupBusy=false;for(const b of buttons)b.disabled=false;if(liveDemo)void deliverDemoRelay();}
+  }catch(e){showRelayError(e);if(liveDemo&&demoCloud?.owned(editingRelay))updateRelayAccountControls();}finally{relaySetupBusy=false;for(const b of buttons)b.disabled=false;if(liveDemo)void deliverDemoRelay();if(!demoMode){$('relayWifiPassword').value='';autoAttempted=false;autoMonitor();updateScanButton();}}
 };
 $('cancelRelay').onclick=()=>{if(relaySetupBusy)return;clearRelaySecrets();$('relayDialog').close();};
 $('relayDialog').addEventListener('cancel',e=>{e.preventDefault();$('cancelRelay').click();});
@@ -561,7 +580,7 @@ $('addBluetooth').onclick=()=>run(copyFlag);$('copyFlags').onclick=()=>run(copyF
 // A temporary relay/cloud outage does not require the phone to restart Bluetooth.
 function relayCoversAllTanks(){return demoMode&&tanks.length>0&&tanks.every(t=>relays.some(r=>r.provisioned&&demoNetworkValid(r.network)&&demoCloud.owned(r.id)&&r.tankIds.includes(t.id)&&DEMO_SENSORS.some(s=>s.mac===tankMacs[t.id])));}
 function wantsMonitoring(){return !relayCoversAllTanks()&&(monitoringWanted??(tanks.length>0||relays.length>0));}
-function canMonitor(){return !document.hidden&&!diagBusy&&!fwBusy&&!$('diagDialog').open&&!$('fwDialog').open&&(ble.native||ble.capabilities().direct);}
+function canMonitor(){return !document.hidden&&!relaySetupBusy&&!diagBusy&&!fwBusy&&!$('diagDialog').open&&!$('fwDialog').open&&(ble.native||ble.capabilities().direct);}
 function renderScanStatus(){
  const relayCovered=relayCoversAllTanks();
  $('dashboardScanState').hidden=relayCovered;$('directMonitoringNotice').hidden=relayCovered;
@@ -1175,7 +1194,8 @@ function openCloudRelay(r){
  $('relayLiveHelp').hidden=false;$('relayLiveHelp').textContent='Manage the cloud relay name and assigned tanks. Changing Wi-Fi or installing firmware requires a working local relay connection.';
  for(const id of ['relayDemoWifi','relayCloud','relayNotifications','provisionRelay'])$(id).hidden=true;
  $('removeRelay').hidden=false;
- $('saveRelay').hidden=false;$('saveRelay').disabled=false;$('relayTankChoices').replaceChildren();
+ $('saveRelay').hidden=false;$('saveRelay').textContent='Save';$('saveRelay').disabled=false;$('relayTankChoices').replaceChildren();
+ $('relayLiveWifi').hidden=demoMode||!nearbyRelays.has(r.relayId);$('relayLiveSsid').value='';$('relayWifiPassword').value='';$('relayWifiChoices').replaceChildren();$('relayWifiStatus').textContent='';
  for(const t of cloudView.tanks){const label=el('label'),input=el('input');input.type='checkbox';input.value=t.id;input.checked=r.tankIds.includes(t.id);label.append(input,document.createTextNode(' '+t.name));$('relayTankChoices').append(label);}
  $('relayDialog').showModal();
 }

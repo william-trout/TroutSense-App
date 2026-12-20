@@ -1,0 +1,4 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {wifiCommand,decodeNetworks,writeChunks} from '../src/relay-wifi.js';
+test('Wi-Fi command bytes and validation',()=>{assert.equal(wifiCommand('Home Net','password'),'WIFI 486f6d65204e6574 70617373776f7264\n');assert.throws(()=>wifiCommand('x','short'));assert.throws(()=>wifiCommand('x'.repeat(33),'password'));});
+test('scan names, channels and signal',()=>{assert.deepEqual(decodeNetworks('54657374,-70,6,3\n'),[{ssid:'Test',rssi:-70,channel:6,security:3}]);assert.throws(()=>decodeNetworks('zz,-60,1,0'));});
+test('credential writes fit minimum ATT payload and preserve order',async()=>{const writes=[];const cmd=wifiCommand('Long Network Name','password123456');await writeChunks({write:async b=>writes.push(b)},cmd);assert.ok(writes.every(b=>b.length<=20));assert.equal(writes.map(b=>new TextDecoder().decode(b)).join(''),cmd);});
