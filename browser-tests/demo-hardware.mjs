@@ -49,7 +49,12 @@ try{
  assert.equal(await page.locator('#relayForm input[name=notificationEmail]').inputValue(),'');
  assert.equal(await page.locator('#relayClaimCode').inputValue(),'');
  assert.equal(await page.locator('#relayNetwork').inputValue(),'Demo RV Wi-Fi');
- assert.equal(await page.locator('#relayWifiPassword').count(),0);
+ // Live Wi-Fi controls exist in the shared form, but demo must never expose or use them.
+ assert.equal(await page.locator('#relayLiveWifi').isHidden(),true);
+ assert.equal(await page.locator('#relayScanWifi').isHidden(),true);
+ assert.equal(await page.locator('#relayWifiPassword').isHidden(),true);
+ assert.equal(await page.locator('#relayWifiPassword').inputValue(),'');
+ assert.equal(await page.locator('#relayDemoWifi').isVisible(),true);
  await page.locator('#cancelRelay').click();await page.locator('#relayDialog').waitFor({state:'hidden'});
  // Changing a configured virtual demo restarts it only after confirmation.
  page.once('dialog',dialog=>dialog.accept());
@@ -105,7 +110,12 @@ try{
  await page.locator('#relayShowCloudPassword').tap();
  assert.equal(await page.locator('#relayCloudPassword').getAttribute('type'),'password');
  assert.equal(await page.locator('#relayNetwork').inputValue(),'Demo RV Wi-Fi');
- assert.equal(await page.locator('#relayWifiPassword').count(),0);
+ // Live Wi-Fi controls exist in the shared form, but demo must never expose or use them.
+ assert.equal(await page.locator('#relayLiveWifi').isHidden(),true);
+ assert.equal(await page.locator('#relayScanWifi').isHidden(),true);
+ assert.equal(await page.locator('#relayWifiPassword').isHidden(),true);
+ assert.equal(await page.locator('#relayWifiPassword').inputValue(),'');
+ assert.equal(await page.locator('#relayDemoWifi').isVisible(),true);
  assert.equal(await page.locator('#demoCloudOutage').isChecked(),false);
  assert.equal(await page.locator('#relayForm input[name=url]').count(),0);
  assert.equal(await page.locator('#relayForm input[name="account"]').isVisible(),true);
