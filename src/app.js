@@ -544,10 +544,13 @@ $('relayForm').onsubmit=async e=>{e.preventDefault();if(relaySetupBusy||cloudAcc
      if(needsDevice){
       relaySubmitStatus('Installing relay-only Cloud credential over authenticated Bluetooth…');
       const code=relayOperationCode(id,$('relayLocalCode'));
-      const token=await demoCloud.physicalCredential(id,code);
+      const owner=demoCloud.active;
       try{
        await new Promise(resolve=>setTimeout(resolve,1600));
-       await realBle.relayCloudInstall(id,nearbyRelays.get(id)?.transportId,code,deployment.cloudUrl,token);
+       await realBle.relayCloudInstall(id,nearbyRelays.get(id)?.transportId,code,deployment.cloudUrl,async()=>{
+        if(demoCloud.active!==owner||!demoCloud.owned(id))throw Error('Cloud account changed. Reopen Relay Setup.');
+        return demoCloud.physicalCredential(id,code);
+       });
       }finally{demoCloud.forgetPhysicalCredential(id);}
      }
      relays=[...relays.filter(x=>x.id!==id),{id,name,tankIds:chosen.map(t=>t.id),network:ssid||prior?.network,wifiIp,cloudRegistered:true,cloudCredentialReady:true}];save('relays',relays);
@@ -1262,26 +1265,25 @@ async function localRelayHealthCommand(restart=false,repair=false){
   if(!cloudOwnedRelayCode(id)&&!$('relayHealthCode').value.trim())await loadOwnerRelayCode(id);
   const code=relayOperationCode(id,$('relayHealthCode'));
   if(restart){await realBle.relayRestart(id,nearbyRelays.get(id)?.transportId,code);out.textContent='Restart acknowledged. Wait for the relay to reconnect.';}
-  else{
-   let d=await realBle.relayDiagnostics(id,nearbyRelays.get(id)?.transportId,code);
-   localRelayDiagnostic=d;
-   if(repair){
-    if(!d.wifiConnected)throw Error('Relay Wi-Fi is disconnected. Change Wi-Fi in Relay Setup first.');
-    if(d.cloudConfigured&&!confirm('Replace the relay Cloud credential? The existing credential will be revoked.'))return;
-    out.textContent='Repairing Cloud connection. Keep the relay powered…';
-    const owner=demoCloud.active;
-    if(!demoCloud.owned(id))throw Error('Sign in as the relay owner.');
-    const token=await demoCloud.physicalCredential(id,code);
-    try{
+  else if(repair){
+   const d=localRelayDiagnostic;
+   if(d?.wifiConnected===false)throw Error('Relay Wi-Fi is disconnected. Change Wi-Fi in Relay Setup first.');
+   if(d?.cloudConfigured===true&&!confirm('Replace the relay Cloud credential? The existing credential will be revoked.'))return;
+   out.textContent='Repairing Cloud connection. Keep the relay powered…';
+   const owner=demoCloud.active;
+   try{
+    await realBle.relayCloudInstall(id,nearbyRelays.get(id)?.transportId,code,deployment.cloudUrl,async()=>{
      if(demoCloud.active!==owner||!demoCloud.owned(id))throw Error('Cloud account changed. Reopen Relay Health.');
-     await realBle.relayCloudInstall(id,nearbyRelays.get(id)?.transportId,code,deployment.cloudUrl,token);
-    }finally{demoCloud.forgetPhysicalCredential(id);}
-    const local=relays.find(r=>r.id===id);if(local){local.cloudCredentialReady=true;save('relays',relays);}
-    localRelayDiagnostic={...d,cloudConfigured:true};
-    out.textContent='Cloud credential installed. Waiting for the first Cloud health report. Tap Refresh in a moment.';
-    if(remoteViewer)await refreshRemoteCloud();
-    return;
-   }
+     return demoCloud.physicalCredential(id,code);
+    });
+   }finally{demoCloud.forgetPhysicalCredential(id);}
+   const local=relays.find(r=>r.id===id);if(local){local.cloudCredentialReady=true;save('relays',relays);}
+   if(d)localRelayDiagnostic={...d,cloudConfigured:true};
+   out.textContent='Cloud credential installed. Waiting for the first Cloud health report. Tap Refresh in a moment.';
+   if(remoteViewer)await refreshRemoteCloud();
+  }else{
+   const d=await realBle.relayDiagnostics(id,nearbyRelays.get(id)?.transportId,code);
+   localRelayDiagnostic=d;
    out.textContent='Firmware '+d.firmwareVersion+' · Wi-Fi '+(d.wifiConnected?'Connected ('+d.wifiRssi+' dBm)':'Disconnected')+' · Uptime '+Math.floor(d.uptimeSeconds/60)+' min · Cloud credential '+(d.cloudConfigured?'Saved':'Missing')+' · Queue '+d.queuedReadings+' · HTTP '+d.lastHttpStatus+' · Free memory '+Math.round(d.freeHeap/1024)+' KB · Dropped '+d.droppedReadings;
   }
  }catch(error){out.textContent=error.message;}finally{relaySetupBusy=false;controls.forEach((c,i)=>c.disabled=states[i]);renderRelayHealth();autoAttempted=false;autoMonitor();updateScanButton();}

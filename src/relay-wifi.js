@@ -96,9 +96,12 @@ async function waitAck(io,ok,fail,options={}){
  throw Error('Relay did not acknowledge the request. Retry nearby.');
 }
 export async function installRelayCredential(io,id,code,origin,token,options={}){
- if(!/^https:\/\/[a-zA-Z0-9.-]{4,112}$/.test(origin)||!/^[a-f0-9]{64}$/.test(token))throw Error('Invalid relay Cloud configuration.');
+ if(!/^https:\/\/[a-zA-Z0-9.-]{4,112}$/.test(origin)||(typeof token!=='function'&&!/^[a-f0-9]{64}$/.test(token)))throw Error('Invalid relay Cloud configuration.');
  const session=await (options.authenticate??authenticateRelay)(io,id,code);
- await session.send('CLOUD '+token+' '+origin);
+ // Do not rotate the Cloud credential until local ownership has been proven.
+ const credential=typeof token==='function'?await token():token;
+ if(!/^[a-f0-9]{64}$/.test(credential))throw Error('Invalid relay Cloud credential.');
+ await session.send('CLOUD '+credential+' '+origin);
  await waitAck(io,'CLOUDOK','CLOUDFAIL',options);
 }
 export async function readRelayDiagnostics(io,id,code,authenticate=authenticateRelay){

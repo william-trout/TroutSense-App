@@ -36,3 +36,5 @@ test('physical relay Cloud handoff sends credential only inside an authenticated
  const d=await readRelayDiagnostics(io,'1CDBD44511B4','2345-6789',async()=>({diagnostic:async()=> '0.1.9,1,-67,300,2,200,70000,1,3'}));
  assert.equal(d.firmwareVersion,'0.1.9');assert.equal(d.wifiRssi,-67);assert.equal(d.cloudConfigured,true);assert.equal(d.queuedReadings,2);
 });
+
+test('credential rotation occurs only after successful Bluetooth ownership authentication',async()=>{const {installRelayCredential}=await import('../src/relay-wifi.js');const order=[];const args=[{status:async()=> 'CLOUDOK'},'1CDBD44511B4','2345-6789','https://test.example',async()=>{order.push('rotate');return 'a'.repeat(64);}];await assert.rejects(installRelayCredential(...args,{authenticate:async()=>{throw Error('auth failed')}}),/auth failed/);assert.deepEqual(order,[]);await installRelayCredential(...args,{authenticate:async()=>{order.push('authenticated');return {send:async()=>order.push('sent')};}});assert.deepEqual(order,['authenticated','rotate','sent']);});
