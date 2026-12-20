@@ -79,5 +79,6 @@ export async function authenticateRelay(io,id,code){
  await chunks(io,'M:'+toHex(srp.proof)+'\n');
  const session=await srp.verify(fromHex(await response(io,'M')));
  return {async send(message){await chunks(io,'E:'+await session.encrypt(message)+'\n');},
- async result(){await chunks(io,'E:'+await session.encrypt('RESULT')+'\n');return session.decrypt(await response(io,'R'));}};
+ async result(){await chunks(io,'E:'+await session.encrypt('RESULT')+'\n');return session.decrypt(await response(io,'R'));},
+ async diagnostic(){await chunks(io,'E:'+await session.encrypt('DIAG')+'\n');return session.decrypt(await response(io,'R'));}};
 }

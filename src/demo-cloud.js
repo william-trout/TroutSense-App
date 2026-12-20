@@ -51,6 +51,15 @@ export class DemoCloud {
  async deleteAccount(password){const owner=this.active,result=await this.#request('POST','/accounts/current/delete',{password,confirm:true});for(const [id,r] of this.#registered)if(r.owner===owner){this.#registered.delete(id);this.#devices.delete(id);}this.#account=null;this.signOut();return result;}
  async sample(){if(this.signedIn)return;try{return await this.authenticate(DEFAULT_CLOUD_URL,SAMPLE_ACCOUNT,SAMPLE_PASSWORD,false);}catch(e){if(e.code!=='INVALID_LOGIN')throw e;return this.authenticate(DEFAULT_CLOUD_URL,SAMPLE_ACCOUNT,SAMPLE_PASSWORD,true,null,SAMPLE_EMAIL);}}
  claim(id,code,alerts,reuseExisting=false,physical=false){return map(this.#request('POST','/relay-claims',{relayId:id,ownershipCode:code,...(alerts===undefined?{}:{alerts}),...(reuseExisting?{reuseExisting:true}:{}),...(physical?{physical:true}:{})}),x=>{this.#account=x.account;this.#emailVerification=null;this.#adoptClaim(x.claim);});}
+ async physicalCredential(id,code){
+  if(!this.owned(id)||/^02[A-F0-9]{10}$/.test(id))throw Error('Sign in as the physical relay owner.');
+  const existing=this.#devices.get(id);
+  if(existing?.url===this.account.url&&/^[a-f0-9]{64}$/.test(existing.bearer))return existing.bearer;
+  const result=await this.#request('POST','/relays/'+id+'/physical-credential',{ownershipCode:code});
+  if(!/^[a-f0-9]{64}$/.test(result.deviceToken))throw Error('Cloud did not issue a valid relay credential.');
+  return result.deviceToken;
+ }
+ forgetPhysicalCredential(id){this.#devices.delete(id);}
  async ensureDemoCredential(id){if(!this.owned(id))throw Error("Sign in as the relay owner.");if(!this.#devices.has(id)){const result=await this.#request("POST","/relays/"+id+"/demo-credential",{});this.#adoptClaim({relayId:id,...result});}}
  owned(id){const r=this.#registered.get(id);return this.signedIn&&r?.owner===this.active&&r.url===this.account.url;}
  registered(id){return this.#registered.has(id);}

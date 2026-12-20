@@ -23,3 +23,16 @@ test('verified Wi-Fi retry accepts only authenticated connected results',async()
  await assert.rejects(verifyRelayWifi({},'1CDBD44511B4','2345-6789',async()=>({result:async()=> 'F:12345678|192.168.1.51'})),/not currently verified/);
  await assert.rejects(verifyRelayWifi({},'1CDBD44511B4','2345-6789',async()=>{throw Error('wrong code')}),/wrong code/);
 });
+
+test('physical relay Cloud handoff sends credential only inside an authenticated command and requires saved ACK',async()=>{
+ const {installRelayCredential,readRelayDiagnostics}=await import('../src/relay-wifi.js');
+ let sent=[];const io={status:async()=> 'CLOUDOK'};
+ const authenticate=async()=>({send:async m=>sent.push(m)});
+ const key='a'.repeat(64);
+ await installRelayCredential(io,'1CDBD44511B4','2345-6789','https://test.example',key,{authenticate});
+ assert.deepEqual(sent,['CLOUD '+key+' https://test.example']);
+ await assert.rejects(installRelayCredential({status:async()=> 'CLOUDFAIL'},'1CDBD44511B4','2345-6789','https://test.example',key,{authenticate}),/rejected/);
+ await assert.rejects(installRelayCredential(io,'1CDBD44511B4','2345-6789','http://test.example',key,{authenticate}),/Invalid/);
+ const d=await readRelayDiagnostics(io,'1CDBD44511B4','2345-6789',async()=>({diagnostic:async()=> '0.1.9,1,-67,300,2,200,70000,1,3'}));
+ assert.equal(d.firmwareVersion,'0.1.9');assert.equal(d.wifiRssi,-67);assert.equal(d.cloudConfigured,true);assert.equal(d.queuedReadings,2);
+});
