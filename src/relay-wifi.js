@@ -1,3 +1,4 @@
+import {authenticateRelay} from './relay-secure.js';
 export const RELAY_GATT={service:'0ad1b400-ae9d-43c1-9db4-35b7f4b98800',control:'0ad1b400-ae9d-43c1-9db4-35b7f4b98801',status:'0ad1b400-ae9d-43c1-9db4-35b7f4b98802',data:'0ad1b400-ae9d-43c1-9db4-35b7f4b98803'};
 const encoder=new TextEncoder(),decoder=new TextDecoder();
 export function wifiCommand(ssid,password){
@@ -43,43 +44,39 @@ export function wifiTrialCommand(token,ssid,password){
 }
 function makeToken(){return Array.from(crypto.getRandomValues(new Uint8Array(4)),b=>b.toString(16).padStart(2,'0')).join('');}
 function validIp(ip){return /^\d{1,3}(\.\d{1,3}){3}$/.test(ip)&&ip.split('.').every(v=>Number(v)<=255)&&ip!=='0.0.0.0';}
-export async function connectRelayWifi(openSession,ssid,password,onStatus=()=>{},options={}){
- const token=options.token??makeToken(),sleep=options.sleep??pause,now=options.now??Date.now;
- const command=wifiTrialCommand(token,ssid,password);
+export async function connectRelayWifi(openSession,id,code,ssid,password,onStatus=()=>{},options={}){
+ const token=options.token??makeToken(),sleep=options.sleep??pause,now=options.now??Date.now,authenticate=options.authenticate??authenticateRelay;
+ const command=wifiTrialCommand(token,ssid,password).trimEnd();
+ onStatus('Authenticating relay ownership code…');
  await openSession(async io=>{
-  await writeChunks(io,command);
+  const session=await authenticate(io,id,code);
+  await session.send(command);
   const deadline=now()+1500;
   while(now()<deadline){
    let state;try{state=await io.status();}catch{return;}
-   if(state==='Q:'+token)return;
+   if(state==='ACCEPTED')return;
+   if(state==='AUTHFAIL')throw Error('Relay rejected the secure Wi-Fi request.');
    await sleep(100);
   }
-  // Firmware may have already rebooted before acknowledgement was read.
-  // Only a verified result with this token can finish the setup successfully.
  });
  onStatus('Credentials sent. Relay restarting with Bluetooth off; waiting for Wi-Fi…');
- const deadline=now()+155000;
- await sleep(3500);
+ const deadline=now()+175000;await sleep(3500);
  while(now()<deadline){
   let result;
   try{
    result=await openSession(async io=>{
-    const state=await io.status();
+    const session=await authenticate(io,id,code);
+    const [state,ip]=String(await session.result()).split('|');
     if(state==='F:'+token)return {failed:true};
     if(state==='E:'+token)return {saveFailed:true};
-    if(state==='C:'+token){
-     await writeChunks(io,'P:0');
-     const ip=await io.data();
-     if(validIp(ip))return {ip};
-    }
+    if(state==='C:'+token&&validIp(ip))return {ip};
     return null;
    },true);
-  }catch{/* Expected while relay's Bluetooth is completely off. */}
+  }catch{/* Expected while relay Bluetooth is off. */}
   if(result?.failed)throw Error('Relay could not connect after four Wi-Fi attempts. Check network and password, then retry.');
   if(result?.saveFailed)throw Error('Wi-Fi connected, but the relay could not save the settings. Please retry.');
   if(result?.ip)return result;
-  onStatus('Waiting for the relay to return after its Wi-Fi-only connection attempt…');
-  await sleep(2500);
+  onStatus('Waiting for the relay to return after its Wi-Fi-only connection attempt…');await sleep(2500);
  }
- throw Error('Relay setup result was not received. Verify relay firmware 0.1.7 or later, then retry nearby.');
+ throw Error('Authenticated relay setup result was not received. Verify relay firmware 0.1.8 or later, then retry nearby.');
 }

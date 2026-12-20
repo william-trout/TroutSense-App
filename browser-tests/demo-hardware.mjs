@@ -438,6 +438,7 @@ try{
  await page.evaluate(()=>{Object.defineProperty(navigator,'bluetooth',{configurable:true,value:{requestDevice:async()=>{throw Error('Unable to connect to device');}}});});
  await page.locator('#myRelaysPanel').evaluate(e=>e.open=true);
  await page.locator('#relays').getByRole('button',{name:'Setup',exact:true}).click();
+ await page.locator('#relayLocalCode').fill('2345-6789');
  await page.locator('#relayLiveSsid').fill('Example Wi-Fi');
  await page.locator('#relayWifiPassword').fill('test-secret-password');
  assert.equal(await page.locator('#relayWifiPassword').getAttribute('type'),'password');
@@ -447,10 +448,11 @@ try{
  await page.locator('#relayShowWifiPassword').click();
  await page.locator('#saveRelay').click();
  await page.locator('#relaySubmitStatus').getByText(/Unable to connect to device/).waitFor();
- assert.match(await page.locator('#relaySubmitStatus').innerText(),/six-digit Pairing PIN/);
+ assert.equal(await page.locator('#relayLocalCode').inputValue(),'2345-6789');
  assert.equal(await page.locator('#relayWifiPassword').inputValue(),'test-secret-password');
  await page.locator('#cancelRelay').click();
  assert.equal(await page.locator('#relayWifiPassword').inputValue(),'');
+ assert.equal(await page.locator('#relayLocalCode').inputValue(),'');
  assert.equal(await page.locator('#relayWifiPassword').getAttribute('type'),'password');
  assert.deepEqual(errors,[]);
  console.log('Virtual hardware browser test passed: discovery, setup, relay assignment, diagnostics, range, Wi-Fi recovery, alert, live isolation.');

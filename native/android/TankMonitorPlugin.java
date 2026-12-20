@@ -79,6 +79,28 @@ public class TankMonitorPlugin extends Plugin {
             },started?4000:0);
         }catch(Exception e){call.reject("Cannot scan phone Wi-Fi networks. Enter the network name manually.");}
     }
+    // Keep the most recent validated measurement, not a history of BLE packets.
+    private static synchronized void rememberReading(Context c,JSONObject tank,String fingerprint,long now,int rssi){
+        String id=tank.optString("id"),mac=TankScanIdentity.mac(tank.optString("sensorMac"));
+        if(id.isEmpty()||mac.isEmpty())return;
+        String key="reading:"+id;
+        try{
+            JSONObject previous=new JSONObject(prefs(c).getString(key,"{}"));
+            if(mac.equals(previous.optString("sensorMac"))&&previous.optLong("observedAt")>=now)return;
+            JSONObject row=new JSONObject();
+            row.put("tankId",id);row.put("sensorMac",mac);row.put("fingerprint",fingerprint);
+            row.put("observedAt",now);row.put("rssi",rssi);
+            prefs(c).edit().putString(key,row.toString()).apply();
+        }catch(JSONException ignored){}
+    }
+    @PluginMethod public void latestReadings(PluginCall call){
+        JSArray rows=new JSArray();
+        for(Map.Entry<String,?> entry:prefs(getContext()).getAll().entrySet()){
+            if(!entry.getKey().startsWith("reading:")||!(entry.getValue() instanceof String))continue;
+            try{rows.put(new JSONObject((String)entry.getValue()));}catch(JSONException ignored){}
+        }
+        JSObject result=new JSObject();result.put("readings",rows);call.resolve(result);
+    }
     @PluginMethod public void configure(PluginCall call){
         String config=call.getString("config","[]");
         try{
@@ -330,6 +352,7 @@ public class TankMonitorPlugin extends Plugin {
                 if(!fingerprint.equals(lastFingerprints.get(id))||now-lastMatchedAt.getOrDefault(id,0L)>=10000){
                     lastFingerprints.put(id,fingerprint);lastMatchedAt.put(id,now);
                     lastReadingAt=now;lastReadingTank=match.optString("name");matchedReadings++;
+                    rememberReading(this,match,fingerprint,now,r.getRssi());
                     evaluateReading(this,match,mm,fingerprint,now);
                 }
             }

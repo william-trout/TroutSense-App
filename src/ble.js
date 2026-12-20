@@ -112,8 +112,8 @@ async function relaySession(id,transportId,fn,reconnecting=false){
   try{
    await BleClient.connect(transportId,()=>{},{timeout:reconnecting?7000:20000});
    const io={write:b=>BleClient.write(transportId,RELAY_GATT.service,RELAY_GATT.control,new DataView(b.buffer,b.byteOffset,b.byteLength)),status:async()=>decode(await BleClient.read(transportId,RELAY_GATT.service,RELAY_GATT.status,{timeout:reconnecting?8000:60000})),data:async()=>decode(await BleClient.read(transportId,RELAY_GATT.service,RELAY_GATT.data))};
-   // An encrypted, MITM-protected read triggers pairing before sending credentials.
-   if(!reconnecting)await io.status();return await fn(io);
+   // The app performs SRP ownership-code authentication before sending credentials.
+   return await fn(io);
   }finally{try{await BleClient.disconnect(transportId);}catch{}}
  }
  const bt=browser();if(!bt?.requestDevice)throw Error('Use the native Tank Monitor app to configure this relay.');
@@ -124,8 +124,8 @@ async function relaySession(id,transportId,fn,reconnecting=false){
   const server=await device.gatt.connect(),service=await server.getPrimaryService(RELAY_GATT.service);
   const control=await service.getCharacteristic(RELAY_GATT.control),status=await service.getCharacteristic(RELAY_GATT.status),data=await service.getCharacteristic(RELAY_GATT.data);
   const io={write:b=>control.writeValueWithResponse?control.writeValueWithResponse(b):control.writeValue(b),status:async()=>decode(await status.readValue()),data:async()=>decode(await data.readValue())};
-  if(!reconnecting)await io.status();return await fn(io);
+  return await fn(io);
  }finally{if(device.gatt?.connected)device.gatt.disconnect();}
 }
 export const relayWifiScan=(id,transportId,onStatus)=>relaySession(id,transportId,io=>readNetworkScan(io,onStatus));
-export const relayWifiConnect=(id,transportId,ssid,password,onStatus)=>connectRelayWifi((fn,reconnecting)=>relaySession(id,transportId,fn,reconnecting),ssid,password,onStatus);
+export const relayWifiConnect=(id,transportId,code,ssid,password,onStatus)=>connectRelayWifi((fn,reconnecting)=>relaySession(id,transportId,fn,reconnecting),id,code,ssid,password,onStatus);

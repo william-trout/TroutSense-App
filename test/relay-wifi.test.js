@@ -3,11 +3,14 @@ test('Wi-Fi command bytes and validation',()=>{assert.equal(wifiCommand('Home Ne
 test('scan names, channels and signal',()=>{assert.deepEqual(decodeNetworks('54657374,-70,6,3\n'),[{ssid:'Test',rssi:-70,channel:6,security:3}]);assert.throws(()=>decodeNetworks('zz,-60,1,0'));});
 test('credential writes fit minimum ATT payload and preserve order',async()=>{const writes=[];const cmd=wifiCommand('Long Network Name','password123456');await writeChunks({write:async b=>writes.push(b)},cmd);assert.ok(writes.every(b=>b.length<=20));assert.equal(writes.map(b=>new TextDecoder().decode(b)).join(''),cmd);});
 
-test('tagged setup cannot accept a stale success and completes only after reconnect',async()=>{
- const token='1234abcd',writes=[];let time=0,sessions=0;
- const result=await connectRelayWifi(async(fn,reconnecting)=>{sessions++;const state=sessions===1?'Q:'+token:sessions===2?'C:deadbeef':'C:'+token;assert.equal(!!reconnecting,sessions>1);return fn({write:async b=>writes.push(new TextDecoder().decode(b)),status:async()=>state,data:async()=> '192.168.1.10'});},'Home','password',()=>{},{token,now:()=>time,sleep:async ms=>{time+=ms;}});
- assert.deepEqual(result,{ip:'192.168.1.10'});assert.equal(sessions,3);assert.equal(writes.join(''),wifiTrialCommand(token,'Home','password')+'P:0');
+test('tagged setup cannot accept stale results; authenticates before sending credentials and again after restart',async()=>{
+ let time=0,sessions=0;const token='1234abcd',writes=[];
+ const result=await connectRelayWifi(async(fn,reconnecting)=>{sessions++;assert.equal(!!reconnecting,sessions>1);return fn({status:async()=> 'ACCEPTED'});},'112233445566','2345-6789','Home','password',()=>{},{token,now:()=>time,sleep:async ms=>{time+=ms;},authenticate:async(io,id,code)=>{assert.equal(code,'2345-6789');return {send:async m=>writes.push(m),result:async()=>sessions===2?'C:deadbeef|192.168.1.1':'C:'+token+'|192.168.1.10'};}});
+ assert.deepEqual(result,{ip:'192.168.1.10'});assert.equal(sessions,3);assert.deepEqual(writes,[wifiTrialCommand(token,'Home','password').trimEnd()]);
 });
-test('reconnected failure is reported, never saved as a success',async()=>{
- let time=0;const token='abcdef12';await assert.rejects(connectRelayWifi(async(fn,reconnecting)=>fn({write:async()=>{},status:async()=>reconnecting?'F:'+token:'Q:'+token}),'Home','password',()=>{},{token,now:()=>time,sleep:async ms=>{time+=ms;}}),/four Wi-Fi attempts/);
+test('authenticated failure is reported without saving success',async()=>{
+ let time=0;const token='abcdef12';await assert.rejects(connectRelayWifi(async(fn)=>fn({status:async()=> 'ACCEPTED'}),'112233445566','2345-6789','Home','password',()=>{},{token,now:()=>time,sleep:async ms=>{time+=ms;},authenticate:async()=>({send:async()=>{},result:async()=> 'F:'+token+'|'})}),/four Wi-Fi attempts/);
+});
+test('wrong ownership code never submits credentials',async()=>{
+ await assert.rejects(connectRelayWifi(async(fn)=>fn({}),'112233445566','2345-6789','Home','password',()=>{},{token:'abcdef12',authenticate:async()=>{throw Error('ownership code authentication failed');}}),/ownership code authentication failed/);
 });
