@@ -239,6 +239,9 @@ function openRelay(id,{sample=false}={}){
 const relayAlertEdits=new Set();
 function initRelayNotifications(claiming,account){
  const box=$('relayNotifications'),f=$('relayForm').elements;
+ $('relayEnablePhone').hidden=demoMode||!claiming;
+ $('relayPhoneStatus').hidden=demoMode||!claiming;
+ $('relayPhoneStatus').textContent=localNotificationEnabled?'Phone notifications are enabled on this device.':'Enable device notification permission for phone alerts.';
  relayAlertEdits.clear();box.hidden=!claiming;box.disabled=!claiming;
  f.enablePush.checked=account?.alerts?.enablePush??true;
  f.enableEmail.checked=account?.alerts?.enableEmail??false;
@@ -249,6 +252,15 @@ $('relayAccountEmail').addEventListener('input',e=>{
  if(!relayAlertEdits.has('notificationEmail'))$('relayForm').elements.notificationEmail.value=e.target.value;
 });
 $('relayNotifications').addEventListener('input',e=>relayAlertEdits.add(e.target.name));
+$('relayEnablePhone').onclick=async()=>{
+ if(demoMode||relaySetupBusy||cloudAccountBusy||cloudSaveBusy)return;
+ const buttons=[...$('relayForm').querySelectorAll('button')];
+ relaySetupBusy=true;for(const b of buttons)b.disabled=true;
+ try{
+  const issue=await enablePhoneNotifications();
+  $('relayPhoneStatus').textContent=issue||'Phone notification permission enabled. Cloud push will be registered when you provision.';
+ }finally{relaySetupBusy=false;for(const b of buttons)b.disabled=false;}
+};
 function relayAlertChanges(f){
  const alerts={};
  for(const name of ['enablePush','enableEmail'])if(relayAlertEdits.has(name))alerts[name]=f[name].checked;

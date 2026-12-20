@@ -453,6 +453,9 @@ try{
  await page.locator('#saveRelay').click();
  await page.locator('#relayLiveWifi').waitFor({state:'visible'});
  assert.equal(await page.locator('#relayCloudPassword').inputValue(),'');
+ assert.equal(await page.locator('#relayEnablePhone').isVisible(),true);
+ assert.equal(await page.locator('#relayNotifications input[name=enablePush]').isChecked(),true);
+ assert.equal(await page.locator('#relayNotifications input[name=enableEmail]').isChecked(),false);
  await page.locator('#relayLocalCode').fill('2345-6789');
  await page.locator('#relayLiveSsid').fill('Example Wi-Fi');
  await page.locator('#relayWifiPassword').fill('test-secret-password');
