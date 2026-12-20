@@ -1,6 +1,6 @@
 export const BTHOME='0000fcd2-0000-1000-8000-00805f9b34fb';
 const uuid=s=>'c9c9b3ec-1cee-4f9e-b62c-9d8f6a1b6f'+s;
-export const GATT={geometry:uuid('00'),diameter:uuid('01'),floor:uuid('02'),diagnostics:uuid('10'),snapshot:uuid('11'),config:uuid('12'),curve:uuid('13')};
+export const GATT={geometry:uuid('00'),diameter:uuid('01'),floor:uuid('02'),diagnostics:uuid('10'),snapshot:uuid('11'),config:uuid('12'),curve:uuid('13'),measure:uuid('14')};
 export function view(x){if(x instanceof DataView)return x;if(x instanceof ArrayBuffer)return new DataView(x);if(ArrayBuffer.isView(x))return new DataView(x.buffer,x.byteOffset,x.byteLength);throw Error('Invalid bytes');}
 export function decodeBTHome(input){
  const d=view(input);let i=0;

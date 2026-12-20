@@ -44,19 +44,28 @@ export async function reconnectFirmware(session,inspect,{status=()=>{},wait=firm
 
 // Valid fresh batches, not cached advertisements or repeated reads of one batch,
 // are required before marking a test image permanent.
-export async function verifyRadar(read,{status=()=>{},wait=firmwareWait,now=()=>Date.now(),duration=SENSOR_RADAR_VERIFY_MS}={}){
- const start=now(),deadline=start+duration,seen=new Set();let last=null,reportedAt=start;
- status('New firmware active. Checking two fresh radar readings (0/2). On five-minute firmware this may take up to 10 minutes…');
+export async function verifyRadar(read,{status=()=>{},wait=firmwareWait,now=()=>Date.now(),duration=SENSOR_RADAR_VERIFY_MS,requestMeasurement}={}){
+ const start=now(),deadline=start+duration,seen=new Set();let last=null,reportedAt=start,supported,baseline=null,requestedAt=0,tries=0;
+ status('New firmware active. Checking two fresh radar readings (0/2)…');
  while(now()<deadline){
   let snapshot;
   try{snapshot=await read();}
   catch(e){if(!/not ready or inconsistent/i.test(e.message??''))throw e;}
-  if(snapshot?.frames?.length&&Number.isInteger(snapshot.seq)&&snapshot.seq>0&&Number.isFinite(snapshot.filteredMm)&&snapshot.filteredMm>=0&&!seen.has(snapshot.seq)){
-   seen.add(snapshot.seq);last=snapshot.filteredMm;reportedAt=now();
-   status('Checking fresh radar readings ('+seen.size+'/2): '+(last/25.4).toFixed(2)+' in. '+(seen.size<2?'Waiting for the next measurement (five-minute interval).':''));
-   if(seen.size>=2)return {ok:true,lastMm:last};
+  if(supported===undefined){
+   supported=requestMeasurement?await requestMeasurement():false;
+   if(supported){baseline=snapshot?.seq??null;requestedAt=now();tries=1;status('Requesting fresh radar readings (0/2)…');await wait(1000);continue;}
+   status('Older firmware: checking two scheduled radar readings (0/2). This may take up to 10 minutes…');
   }
-  if(now()-reportedAt>=15000){reportedAt=now();const elapsed=Math.floor((reportedAt-start)/1000);status('Final verification: '+seen.size+'/2 radar readings. '+(last===null?'Waiting for first measurement.':'Last valid reading '+(last/25.4).toFixed(2)+' in; waiting for next five-minute measurement. ')+'Please keep this screen open. Verification elapsed '+Math.floor(elapsed/60)+':'+String(elapsed%60).padStart(2,'0')+'.');}
+  if(snapshot?.frames?.length&&Number.isInteger(snapshot.seq)&&snapshot.seq>0&&Number.isFinite(snapshot.filteredMm)&&snapshot.filteredMm>=0&&snapshot.seq!==baseline&&!seen.has(snapshot.seq)){
+   seen.add(snapshot.seq);last=snapshot.filteredMm;reportedAt=now();
+   status('Checking fresh radar readings ('+seen.size+'/2): '+(last/25.4).toFixed(2)+' in. '+(seen.size<2?(supported?'Requesting next measurement…':'Waiting for the next scheduled measurement.'):''));
+   if(seen.size>=2)return {ok:true,lastMm:last};
+   if(supported){baseline=snapshot.seq;await requestMeasurement();requestedAt=now();tries=1;}
+  }else if(supported&&now()-requestedAt>=15000&&tries<4){
+   await requestMeasurement();requestedAt=now();tries++;
+  }
+  if(supported&&tries>=4&&now()-requestedAt>=15000){status('On-demand radar verification timed out. No firmware confirmation sent.');return {ok:false,lastMm:last};}
+  if(now()-reportedAt>=15000){reportedAt=now();const elapsed=Math.floor((reportedAt-start)/1000);status('Final verification: '+seen.size+'/2 radar readings. '+(supported?'Waiting for requested measurement.':'Waiting for scheduled measurement. ')+'Please keep this screen open. Verification elapsed '+Math.floor(elapsed/60)+':'+String(elapsed%60).padStart(2,'0')+'.');}
   await wait(1000);
  }
  return {ok:false,lastMm:last};

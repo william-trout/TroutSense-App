@@ -17,3 +17,19 @@ test('sensor connection retries span quiet advertising period without replaying 
 test('five-minute measurement cadence permits two fresh distinct radar batches',async()=>{const c=clock();const r=await verifyRadar(async()=>snapshot(1+Math.floor(c.now()/300000)),c);assert.equal(r.ok,true);assert.equal(c.now(),300000);});
 
 test('verification reports progress while awaiting the five-minute measurement',async()=>{const c=clock(),messages=[];const r=await verifyRadar(async()=>snapshot(1),{...c,duration:32000,status:m=>messages.push(m)});assert.equal(r.ok,false);assert(messages.some(m=>m.includes('Verification elapsed 0:15')));assert(messages.some(m=>m.includes('1/2 radar readings')));});
+
+test('on-demand verification requests two NEW batches without waiting for normal cadence',async()=>{
+ const c=clock();let seq=1,requests=0,ready=Infinity;
+ const r=await verifyRadar(async()=>{if(c.now()>=ready){seq++;ready=Infinity;}return snapshot(seq);},{...c,requestMeasurement:async()=>{requests++;ready=c.now()+4000;return true;}});
+ assert.equal(r.ok,true);assert.equal(requests,2);assert.equal(c.now(),8000);
+});
+test('unsupported on-demand command falls back to scheduled readings',async()=>{
+ const c=clock();let requests=0;
+ const r=await verifyRadar(async()=>snapshot(1+Math.floor(c.now()/300000)),{...c,requestMeasurement:async()=>{requests++;return false;}});
+ assert.equal(r.ok,true);assert.equal(requests,1);assert.equal(c.now(),300000);
+});
+test('on-demand verification never confirms cached data and bounds requests',async()=>{
+ const c=clock();let requests=0;
+ const r=await verifyRadar(async()=>snapshot(9),{...c,requestMeasurement:async()=>{requests++;return true;}});
+ assert.equal(r.ok,false);assert.equal(requests,4);assert.equal(c.now(),60000);
+});
