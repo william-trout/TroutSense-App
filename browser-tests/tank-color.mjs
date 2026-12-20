@@ -42,15 +42,24 @@ try{
  await page.reload();
  assert.ok(await live.locator('svg.tank-graphic rect[stroke="#23865d"]').count());
  // Mock browser advertisements to exercise scan UI without a physical sensor.
- await page.addInitScript(()=>{const bt=new EventTarget();bt.requestLEScan=async()=>{const scan={active:true,stop(){this.active=false;}};window.mockScan=scan;return scan;};bt.requestDevice=async()=>{throw Error('Not used');};Object.defineProperty(navigator,'bluetooth',{value:bt,configurable:true});window.mockAdvertise=(id,name)=>{const e=new Event('advertisementreceived');Object.assign(e,{device:{id,name},name,rssi:-55,serviceData:new Map()});bt.dispatchEvent(e);};});
+ await page.addInitScript(()=>{const bt=new EventTarget();bt.requestLEScan=async()=>{const scan={active:true,stop(){this.active=false;}};window.mockScan=scan;return scan;};bt.requestDevice=async()=>{throw Error('Not used');};Object.defineProperty(navigator,'bluetooth',{value:bt,configurable:true});window.mockAdvertise=(id,name,bytes)=>{const e=new Event('advertisementreceived');Object.assign(e,{device:{id,name},name,rssi:-55,serviceData:new Map(bytes?[['0000fcd2-0000-1000-8000-00805f9b34fb',new DataView(Uint8Array.from(bytes).buffer)]]:[])});bt.dispatchEvent(e);};});
+ await page.clock.install();
  await page.reload();
  await page.getByText('Searching for Nearby Devices…',{exact:true}).waitFor();
  assert.equal(await page.locator('#scan').isHidden(),true);
  await page.evaluate(()=>window.mockAdvertise('unrelated','Printer'));
- await page.getByText('No Qualified Devices Found',{exact:true}).waitFor({timeout:16000});
+ await page.clock.fastForward(11000);
+ assert.equal(await page.locator('#scanResultTitle').innerText(),'Searching for Nearby Devices…');
+ await page.clock.fastForward(65000);
+ await page.getByText('No Qualified Devices Found Yet',{exact:true}).waitFor();
+ assert.equal(await page.evaluate(()=>window.mockScan.active),true);
  assert.match(await page.locator('#scanResultDetail').innerText(),/Other Bluetooth/);
- await page.evaluate(()=>window.mockAdvertise('sensor','XM126 - AA:BB:CC:DD:EE:FF'));
+ await page.evaluate(()=>window.mockAdvertise('sensor',null,[0x40,0,1,1,95,2,0xc4,0x09,12,0xb8,0x0b,64,0x96,0,85,0xe8,3,0,0]));
  await page.getByText('1 Qualified Device Found',{exact:true}).waitFor();
+ await page.locator('#devices').getByRole('button',{name:'Set Up Tank'}).waitFor();
+ await page.evaluate(()=>window.mockAdvertise('sensor','XM126 - AA:BB:CC:DD:EE:FF'));
+ await page.locator('#devices').getByText('XM126 - AA:BB:CC:DD:EE:FF',{exact:true}).waitFor();
+ assert.equal(await page.locator('#scanResultTitle').innerText(),'1 Qualified Device Found');
  await page.evaluate(()=>window.mockAdvertise('relay','TankRelay-112233445566'));
  await page.getByText('2 Qualified Devices Found',{exact:true}).waitFor();
  await page.locator('#relayDevices').getByRole('button',{name:'Add Relay'}).waitFor();

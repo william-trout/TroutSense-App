@@ -1,9 +1,10 @@
 import {relayId} from './relay.js';
+import {sensorAdvertisement} from './sensor-advertisement.js';
 import {Smp,SMP_SERVICE,SMP_CHAR,OTA_SERVICE,OTA_MODEL,MODEL,bytes} from './smp.js';
 import { Capacitor } from '@capacitor/core';
 import { BleClient } from '@capacitor-community/bluetooth-le';
 import { LocalNotifications } from '@capacitor/local-notifications';
-import { BTHOME,GATT,decodeBTHome,servicePayload,hex,view,decodeSnapshot,decodeCurvePage,configBytes,u32 } from './protocol.js';
+import { BTHOME,GATT,servicePayload,hex,view,decodeSnapshot,decodeCurvePage,configBytes,u32 } from './protocol.js';
 export const native=Capacitor.isNativePlatform();
 let scanning=false,initialized=false;
 // Browser path mirrors the existing XM126 flasher, independently of the native plugin.
@@ -13,14 +14,13 @@ const browser=()=>globalThis.navigator?.bluetooth;
 export function capabilities(){const bt=browser();return {native,secure:globalThis.isSecureContext===true,bluetooth:!!bt,direct:typeof bt?.requestLEScan==='function',watch:typeof globalThis.BluetoothDevice?.prototype?.watchAdvertisements==='function',pair:typeof bt?.requestDevice==='function'};}
 function ingestAdvertisement(e){
  const id=e.device?.id;if(!id||!webCallback)return;webRawCallback?.(id);
- const name=[e.name,e.device.name,webSeen.get(id)].find(n=>/^XM126 (?:- )?[0-9A-F]{2}(?::[0-9A-F]{2}){5}$/i.test(n??''))||e.name||e.device.name||webSeen.get(id)||'';
  const rid=relayId(e.name)||relayId(e.device.name)||relaySeen.get(id);
  if(rid){relaySeen.set(id,rid);webCallback({id:rid,kind:'relay',name:'TankRelay-'+rid,rssi:e.rssi??null});return;}
- if(/^XM126/i.test(name))webSeen.set(id,name);
- if(!webSeen.has(id))return;
  let bytes=null;e.serviceData?.forEach((v,key)=>{if([BTHOME,'fcd2'].includes(String(key).toLowerCase()))bytes=v;});
- let reading=null;if(bytes){try{reading={...decodeBTHome(bytes),fingerprint:hex(bytes),observedAt:Date.now(),rssi:e.rssi??null};}catch{return;}}
- webCallback({id,name:name||'XM126',reading});
+ const sensor=sensorAdvertisement({names:[e.name,e.device.name,webSeen.get(id)],bytes,rssi:e.rssi??null});
+ if(!sensor)return;
+ if(sensor.name!=='XM126')webSeen.set(id,sensor.name);
+ webCallback({id,...sensor});
 }
 function stopDirect(){if(webScan){try{webScan.stop();}catch{}webScan=null;}if(webListener){browser()?.removeEventListener('advertisementreceived',webListener);webListener=null;}}
 export async function pairDiagnostics(){const bt=browser();if(native||!bt?.requestDevice)throw Error('Browser diagnostic pairing is unavailable.');const device=await bt.requestDevice({filters:[{namePrefix:'XM126'}],optionalServices:[BTHOME,GATT.diagnostics,GATT.geometry]});authorized.set(device.id,device);webSeen.set(device.id,device.name||'XM126');return {id:device.id,name:device.name||'XM126'};}
@@ -38,7 +38,7 @@ async function browserScan(cb,onRaw){
 }
 
 export async function initialize(){if(!initialized){await BleClient.initialize(Capacitor.getPlatform()==='android'?{androidNeverForLocation:true}:undefined);initialized=true;}if(native&&!(await BleClient.isEnabled())){if(Capacitor.getPlatform()==='android')await BleClient.requestEnable();else throw Error('Enable Bluetooth in iOS Settings');}}
-export async function scan(cb,onRaw=()=>{}){if(!native)return browserScan(cb,onRaw);await initialize();if(scanning)return;await BleClient.requestLEScan({allowDuplicates:true},r=>{onRaw(r.device.deviceId);const name=r.localName??r.device.name??'';const rid=relayId(name)||relayId(r.device.name);if(rid){cb({id:rid,kind:'relay',name:'TankRelay-'+rid,rssi:r.rssi??null});return;}const bytes=servicePayload(r);if(!bytes&&!/^XM126(?:\b|$)/i.test(name))return;let reading=null;if(bytes){try{reading={...decodeBTHome(bytes),fingerprint:hex(bytes),observedAt:Date.now(),rssi:r.rssi??null};}catch{return;}}if(reading||/^XM126(?:\b|$)/i.test(name))cb({id:r.device.deviceId,name,reading});});scanning=true;}
+export async function scan(cb,onRaw=()=>{}){if(!native)return browserScan(cb,onRaw);await initialize();if(scanning)return;await BleClient.requestLEScan({allowDuplicates:true},r=>{onRaw(r.device.deviceId);const rid=relayId(r.localName)||relayId(r.device.name);if(rid){cb({id:rid,kind:'relay',name:'TankRelay-'+rid,rssi:r.rssi??null});return;}const sensor=sensorAdvertisement({names:[r.localName,r.device.name],bytes:servicePayload(r),rssi:r.rssi??null});if(sensor)cb({id:r.device.deviceId,...sensor});});scanning=true;}
 export function isScanning(){return native?scanning:!!webScan?.active;}
 export async function stop(){if(!native){++webEpoch;webStarting=false;stopDirect();webCallback=null;webRawCallback=null;return;}if(scanning){await BleClient.stopLEScan();scanning=false;}}
 export async function settings(){if(!native)throw Error('Use browser/site settings');await BleClient.openAppSettings();}

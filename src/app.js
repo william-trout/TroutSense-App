@@ -2,7 +2,7 @@ import {mergeTankOperation,enqueueTankOperation} from './account-sync.js';
 import {Capacitor,registerPlugin} from '@capacitor/core';
 import {enableCloudPush,disableCloudPush,testCloudPush,cloudPushPermissionGranted,reconcileCloudPushOwner} from './cloud-push.js';
 import {validEmail,EMAIL_RULE,validUsername,validNewPassword,validLoginPassword,USERNAME_RULE,PASSWORD_RULE} from './account-policy.js';
-import {scanStatus,liveMonitoringStatus} from './scan-status.js';
+import {DISCOVERY_WAIT_MS,scanStatus,liveMonitoringStatus} from './scan-status.js';
 import {sensorMac,knownMac,sameSensor,matchingTanks,reconcile,pendingKey,pendingRecord,tankSensorLabel} from './sensor-identity.js';
 import {relayName,assignTanks,assignSensor,restoreAssignments} from './relay.js';
 import {LiveDemoApi} from './live-demo-api.js';
@@ -620,8 +620,8 @@ setInterval(()=>{
  updateScanButton();
  if(!wantsMonitoring()||!canMonitor()||scanStarting)return;
  if(!ble.isScanning()){autoMonitor();return;}
- // One recovery attempt after returning to a visible page if no fresh telemetry arrives.
- if(!demoMode&&foregroundAt&&!foregroundRetry&&tanks.length&&Date.now()-foregroundAt>=20000&&lastTelemetryAt<foregroundAt){foregroundRetry=true;autoAttempted=true;void startMonitoring({restart:true});}
+ // One recovery attempt only after two discovery windows without fresh telemetry.
+ if(!demoMode&&foregroundAt&&!foregroundRetry&&tanks.length&&Date.now()-Math.max(foregroundAt,scanStartedAt)>=2*DISCOVERY_WAIT_MS&&lastTelemetryAt<foregroundAt){foregroundRetry=true;autoAttempted=true;void startMonitoring({restart:true});}
 },2000);
 updateScanButton();
 window.addEventListener('pagehide',()=>{if(demoMode)backgroundDemo();else void ble.stop().catch(()=>{});});
