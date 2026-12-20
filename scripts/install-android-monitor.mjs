@@ -40,5 +40,8 @@ export function installAndroidMonitor(){
  if(!manifest.includes('TankMonitorPlugin$ScanReceiver')){
   manifest=manifest.replace('</application>', '<receiver android:name=".TankMonitorPlugin$ScanReceiver" android:exported="false" />\n</application>');
  }
+ if(!manifest.includes('TankMonitorPlugin$FirmwareCheckJob')){
+  manifest=manifest.replace('</application>', '<service android:name=".TankMonitorPlugin$FirmwareCheckJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />\n</application>');
+ }
  writeFileSync(path,bluetoothPermissions(manifest));
 }

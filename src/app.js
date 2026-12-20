@@ -1,3 +1,4 @@
+import {validFirmwareVersion,PUBLIC_SENSOR_CATALOG} from './device-versions.js';
 import {mergeBackgroundReadings} from './background-readings.js';
 import {mergeTankOperation,enqueueTankOperation} from './account-sync.js';
 import {Capacitor,registerPlugin} from '@capacitor/core';
@@ -81,6 +82,54 @@ const sandboxStorage=new Map();
 const $=id=>document.getElementById(id),load=(k,f)=>{try{return JSON.parse(demoMode?sandboxStorage.get(k)??'null':localStorage.getItem(k))??f;}catch{return f;}},save=(k,v)=>{const json=JSON.stringify(v);if(demoMode)sandboxStorage.set(k,json);else localStorage.setItem(k,json);};
 let tanks=load('tanks',[]).map(({capacityLiters,...t})=>({...t,alert:{...t.alert,hysteresis:DEFAULT_ALERT.hysteresis}})),readings=load('readings',{}),aliases=load('aliases',{}),sensorNames=load('sensorNames',{}),states=load('alerts',{}),devices=new Map(),latestDiag=null,scanActive=false;
 let tankMacs=load('tankSensorMacs',{});
+let sensorVersions=load('sensorVersions',{});
+let appInstallationId=load('appInstallationId',null);
+if(!appInstallationId&&!demoMode){appInstallationId=crypto.randomUUID();save('appInstallationId',appInstallationId);}
+let firmwareCheckSignature='',versionReportSignature='',versionReportAt=0,versionReportBusy=false,versionReportRetryAt=0;
+function inventoryVersions(){
+ return [...new Set(Object.values(tankMacs).filter(Boolean))].sort().map(sensorMac=>({sensorMac,version:sensorVersions[sensorMac]?.version??null}));
+}
+function syncFirmwareChecks(force=false){
+ if(!androidMonitor)return;
+ const inventory=inventoryVersions(),enabled=localNotificationEnabled,signature=JSON.stringify({inventory,enabled});
+ if(!force&&signature===firmwareCheckSignature)return;
+ firmwareCheckSignature=signature;
+ void androidMonitor.configureFirmwareChecks({inventory:JSON.stringify(inventory),enabled}).catch(e=>{firmwareCheckSignature='';console.debug('Firmware check unavailable',e.message);});
+}
+function rememberSensorVersion(mac,version){
+ if(demoMode||!mac||!validFirmwareVersion(version))return;
+ const old=sensorVersions[mac],at=Date.now();
+ if(old?.version===version&&at-old.observedAt<86400000)return;
+ sensorVersions[mac]={version,observedAt:at};save('sensorVersions',sensorVersions);
+ syncFirmwareChecks();
+ if(!cloudView||!realAccountMode)return;
+ void reportDeviceVersions(cloudView.tanks??[]);
+}
+async function reportDeviceVersions(registered){
+ if(!realAccountMode||!demoCloud?.signedIn||!demoCloud.online||versionReportBusy||Date.now()<versionReportRetryAt)return;
+ const owner=demoCloud.active,app={installationId:appInstallationId,platform:Capacitor.getPlatform(),version:__TANK_APP_VERSION__};
+ const sensors=[...new Set(registered.map(t=>t.sensorMac))].filter(mac=>sensorVersions[mac]).map(sensorMac=>({sensorMac,...sensorVersions[sensorMac]}));
+ const signature=JSON.stringify({owner,app,sensors});
+ if(signature===versionReportSignature&&Date.now()-versionReportAt<3600000)return;
+ versionReportBusy=true;
+ try{await demoCloud.reportDeviceVersions(app,sensors);versionReportSignature=signature;versionReportAt=Date.now();}
+ catch(e){versionReportRetryAt=Date.now()+600000;console.debug('Device version report pending',e.message);}
+ finally{versionReportBusy=false;}
+}
+let relayFirmwareCheckedAt=0,relayFirmwareChecking=false;
+async function notifyRelayUpdates(){
+ if(!realAccountMode||!demoCloud?.signedIn||!localNotificationEnabled||!cloudView?.relays.length||relayFirmwareChecking||Date.now()-relayFirmwareCheckedAt<3600000)return;
+ relayFirmwareChecking=true;relayFirmwareCheckedAt=Date.now();
+ try{
+  const catalog=await demoCloud.checkRelayFirmware();
+  if(!validFirmwareVersion(catalog?.version))return;
+  const outdated=cloudView.relays.filter(r=>validFirmwareVersion(r.health?.firmwareVersion)&&newer(catalog.version,r.health.firmwareVersion));
+  const seen=load('relayFirmwareNotified',{});
+  const key=demoCloud.active+':'+catalog.version;
+  if(outdated.length&&!seen[key]&&await realBle.notify('Relay firmware '+catalog.version+' is available. Open Relay Health to update.','Relay firmware update available')){seen[key]=true;save('relayFirmwareNotified',seen);}
+ }catch(e){console.debug('Relay firmware catalog unavailable',e.message);}
+ finally{relayFirmwareChecking=false;}
+}
 for(const [t,id] of Object.entries(aliases)){const mac=knownMac(id,sensorNames);if(mac&&!tankMacs[t])tankMacs[t]=mac;}
 save('tankSensorMacs',tankMacs);
 let relayReleaseQueues=load('relayReleaseQueues',{});
@@ -190,7 +239,7 @@ async function refreshNativeReadings(force=false){
  }catch(error){console.debug('Background reading refresh unavailable',error.message);}
  finally{nativeReadingBusy=false;}
 }
-const persist=()=>{save('tanks',tanks);save('aliases',aliases);save('tankSensorMacs',tankMacs);save('sensorNames',sensorNames);save('readings',readings);save('alerts',states);void syncNativeMonitor();};
+const persist=()=>{save('tanks',tanks);save('aliases',aliases);save('tankSensorMacs',tankMacs);save('sensorNames',sensorNames);save('readings',readings);save('alerts',states);void syncNativeMonitor();syncFirmwareChecks();};
 const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e;};
 const button=(name,fn)=>{const b=el('button',name);b.type='button';b.onclick=()=>run(fn);return b;};
 const run=async fn=>{try{await fn();}catch(e){status(e.message??String(e));}};
@@ -696,6 +745,7 @@ function onDevice(d){
  if(JSON.stringify(next)!==JSON.stringify(old)){sensorNames[id]=next;save('sensorNames',sensorNames);}}
  if(d.paired){renderDevices();return;}
  const mac=knownMac(id,sensorNames);
+ if(d.firmwareVersion)rememberSensorVersion(mac,d.firmwareVersion);
  if(scanStarting||ble.isScanning()){
   if(mac)qualifiedSeen.delete('sensor:'+id);
   qualifiedSeen.add('sensor:'+(mac||id));renderScanStatus();
@@ -798,7 +848,7 @@ async function startMonitoring({manual=false,restart=false}={}){
  finally{scanStarting=false;updateScanButton();}
 }
 function autoMonitor(){if(demoMode&&demoBrowserInterrupted)return;if(!wantsMonitoring()||!canMonitor()||scanStarting||autoAttempted||ble.isScanning())return;autoAttempted=true;void startMonitoring();}
-function foregroundMonitoring(){if(document.hidden)return;void refreshNativeReadings(true);if(scanStarting)return;void syncNativeMonitor();foregroundAt=Date.now();foregroundRetry=false;autoAttempted=false;autoMonitor();updateScanButton();}
+function foregroundMonitoring(){if(document.hidden)return;syncFirmwareChecks(true);void notifyRelayUpdates();void refreshNativeReadings(true);if(scanStarting)return;void syncNativeMonitor();foregroundAt=Date.now();foregroundRetry=false;autoAttempted=false;autoMonitor();updateScanButton();}
 $('scan').onclick=()=>startMonitoring({manual:true});
 $('resumeScan').onclick=()=>startMonitoring({manual:true,restart:ble.isScanning()});
 $('stopMonitoring').onclick=()=>run(async()=>{if(!ble.isScanning())return;if(!confirm('Stop receiving Bluetooth readings and local tank alerts on this device?'))return;monitoringWanted=false;save('monitoringWanted',false);await syncNativeMonitor();await ble.stop();scanError='';updateScanButton();status('Bluetooth monitoring stopped. Last readings retained.');});
@@ -831,6 +881,7 @@ function sendLocalAlert(message,kind,cloudPush=false){
  }).catch(()=>phoneNotificationResult('Phone notification failed. Check browser and Android notification permissions.'));
 }
 function renderPhoneNotification(){
+ syncFirmwareChecks(true);
  if(androidMonitor)$('directMonitoringNotice').textContent='Direct Bluetooth Monitoring: Android can monitor nearby sensors and deliver local alerts in the background when phone notifications and Bluetooth monitoring are enabled. A relay provides remote monitoring when the phone is out of range or unavailable.';
  void syncNativeMonitor();
  if(localNotificationEnabled){clearNotices();if(demoMode)$('demoAlertHistory').open=false;}
@@ -1470,7 +1521,7 @@ async function refreshRemoteCloud(){
    const values=await demoCloud.pull();await demoCloud.refreshRelays();await demoCloud.refreshEvents();
    if(!remoteViewer||owner!==demoCloud.active)return;
    cloudView={revision:config.revision,tanks:config.tanks??[],readings:Object.fromEntries(Object.entries(values).map(([id,r])=>[id,{...r,source:cloudEnvironment+' Cloud'}])),states:Object.fromEntries((config.tanks??[]).map(t=>[t.id,demoCloud.alertState(t.id)])),relays:demoCloud.account.relayIds.map(id=>demoCloud.relayState(id)).filter(Boolean)};
-   void syncNativeMonitor();renderTanks();renderRelays();if(healthRelayId)renderRelayHealth();if(demoMode)updateResumeRelayControls();
+   void syncNativeMonitor();void reportDeviceVersions(config.tanks??[]);void notifyRelayUpdates();renderTanks();renderRelays();if(healthRelayId)renderRelayHealth();if(demoMode)updateResumeRelayControls();
   }catch(error){status((realAccountMode&&(tankSyncQueues[owner]?.length||relayReleaseQueues[owner]?.length)?'Saved locally. Cloud sync pending: ':'Unable to refresh Cloud readings: ')+error.message);}
  })().finally(()=>{remoteRefresh=null;});
  return remoteRefresh;
@@ -1816,7 +1867,7 @@ async function fwRun(fn){
 $('fwNativeTarget').onchange=()=>{if(fwBusy)return;const id=$('fwNativeTarget').value;try{applyFirmwareSelection(id?{id,name:displaySensorName(id)}:null);}catch(e){fwStatus(e.message);}};
 $('fwSelect').onclick=()=>fwRun(async()=>applyFirmwareSelection(await ble.pairFirmware()));
 $('fwLocalToggle').onclick=()=>{if(fwBusy)return;const panel=$('fwLocalFiles');panel.hidden=!panel.hidden;$('fwLocalToggle').setAttribute('aria-expanded',String(!panel.hidden));if(!panel.hidden)panel.scrollIntoView({block:'nearest'});};
-function describeFirmware(st){const active=st.active,p=currentPending(),staged=st.images.find(x=>x.slot===1&&x.pending===true),matches=(x)=>!!p&&x?.hash instanceof Uint8Array&&hex(x.hash)===p.hash;fwCanReset=!!(active.confirmed&&staged?.bootable&&matches(staged));fwCanConfirm=!!(!active.confirmed&&active.bootable&&matches(active));$('fwImages').textContent='Installed Firmware: '+active.version+(active.confirmed?' (confirmed)':' (awaiting confirmation)')+'\nStaged Firmware: '+(staged?staged.version:'None')+'\nUpdate Status: '+(matches(active)?(active.confirmed?'Confirmed':'Awaiting Verification'):staged?(fwCanReset?'Awaiting Activation':'Pending Image Not Verified'):'No Pending Image');return {active,staged,matchesActive:matches(active)};}
+function describeFirmware(st){const active=st.active;if(active.confirmed)rememberSensorVersion(knownMac(fwId,sensorNames),active.version);const p=currentPending(),staged=st.images.find(x=>x.slot===1&&x.pending===true),matches=(x)=>!!p&&x?.hash instanceof Uint8Array&&hex(x.hash)===p.hash;fwCanReset=!!(active.confirmed&&staged?.bootable&&matches(staged));fwCanConfirm=!!(!active.confirmed&&active.bootable&&matches(active));$('fwImages').textContent='Installed Firmware: '+active.version+(active.confirmed?' (confirmed)':' (awaiting confirmation)')+'\nStaged Firmware: '+(staged?staged.version:'None')+'\nUpdate Status: '+(matches(active)?(active.confirmed?'Confirmed':'Awaiting Verification'):staged?(fwCanReset?'Awaiting Activation':'Pending Image Not Verified'):'No Pending Image');return {active,staged,matchesActive:matches(active)};}
 function forgetPendingFirmware(){const remaining=pendingFw();for(const k of Object.keys(remaining))if(k===pendingKey(fwId,sensorNames)||sameSensor(k,fwId,sensorNames))delete remaining[k];save('pilotFirmwarePending',remaining);}
 function sensorFirmwareSession(fn){return ble.firmwareSession(fwId,fn,{onStatus:fwStatus});}
 async function finishFirmware(s,read,state,requestMeasurement){
@@ -1852,7 +1903,7 @@ $('fwReset').onclick=()=>fwRun(()=>withFirmwareAwake(async()=>{if(!fwCanReset)re
 async function inspectFirmware(local){fwCandidate=null;fwCanConfirm=false;fwCanReset=false;fwProgress(0);fwStatus('Connecting and reading installed firmware…');let resumed=false;const current=await sensorFirmwareSession(async(s,read,requestMeasurement)=>{const st=imageState(await s.state()),info=describeFirmware(st);if(info.matchesActive){resumed=true;await finishFirmware(s,read,st,requestMeasurement);}return st;});if(resumed)return;const {active,staged}=describeFirmware(current);const summary='Installed: '+active.version+' · '+hex(active.hash).slice(0,12)+(active.confirmed?' · confirmed':' · not confirmed');
  if(staged){fwStatus(summary+(fwCanReset?'. Verified update staged; use Restart to Apply Update without uploading again.':'. Pending image is not verified against this app’s update record. No reset or upload requested.'));return;}
  if(!active.confirmed){fwStatus(summary+'. Active image is unconfirmed and is not verified against this app’s update record. No confirmation sent; contact support.');return;}
- let m,raw;if(local){const f=$('fwManifestFile').files[0],b=$('fwBinFile').files[0];if(!f||!b||f.size>4096||b.size>=0x67000)throw Error('Select matching manifest.json and signed .bin from the build artifact');m=validateManifest(JSON.parse(await f.text()));raw=await b.arrayBuffer();}else{const url=new URL('./firmware/manifest.json',location.href);const res=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(30000)});if(!res.ok)throw Error(summary+'. Update catalog unavailable.');const catalog=await res.json();if(catalog.available===false){fwStatus(summary+'. No approved update published yet.');showNoUpdates('Sensor',active.version,null);return;}if(catalog.schema===1&&catalog.available===true&&typeof catalog.model==='string'&&catalog.model!==MODEL){fwStatus(summary+'. No compatible approved firmware is available.');showNoUpdates('Sensor',active.version,null,false,'No compatible approved firmware is available for this sensor.');return;}m=validateManifest(catalog);if(!newer(m.version,active.version)){fwStatus(summary+'. No newer approved firmware.');showNoUpdates('Sensor',active.version,m.version);return;}const bin=await fetch(new URL(m.url,url),{cache:'no-store',signal:AbortSignal.timeout(30000)});if(!bin.ok)throw Error('Update download failed');raw=await bin.arrayBuffer();}
+ let m,raw;if(local){const f=$('fwManifestFile').files[0],b=$('fwBinFile').files[0];if(!f||!b||f.size>4096||b.size>=0x67000)throw Error('Select matching manifest.json and signed .bin from the build artifact');m=validateManifest(JSON.parse(await f.text()));raw=await b.arrayBuffer();}else{const url=new URL(ble.native?PUBLIC_SENSOR_CATALOG:'./firmware/manifest.json',location.href);const res=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(30000)});if(!res.ok)throw Error(summary+'. Update catalog unavailable.');const catalog=await res.json();if(catalog.available===false){fwStatus(summary+'. No approved update published yet.');showNoUpdates('Sensor',active.version,null);return;}if(catalog.schema===1&&catalog.available===true&&typeof catalog.model==='string'&&catalog.model!==MODEL){fwStatus(summary+'. No compatible approved firmware is available.');showNoUpdates('Sensor',active.version,null,false,'No compatible approved firmware is available for this sensor.');return;}m=validateManifest(catalog);if(!newer(m.version,active.version)){fwStatus(summary+'. No newer approved firmware.');showNoUpdates('Sensor',active.version,m.version);return;}const bin=await fetch(new URL(m.url,url),{cache:'no-store',signal:AbortSignal.timeout(30000)});if(!bin.ok)throw Error('Update download failed');raw=await bin.arrayBuffer();}
  if(!newer(m.version,active.version)){fwStatus(summary+'. Selected version is not newer.');showNoUpdates('Sensor',active.version,m.version,true);return;}
  if(current.images.some(x=>x.pending))throw Error('Unexpected pending image. No upload requested.');
  const image=await verifyImage(m,raw);fwCandidate={m,image,old:hex(active.hash),id:fwId};fwStatus(summary+'. Available: '+m.version+' · verified download.');}

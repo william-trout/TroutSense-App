@@ -1,3 +1,4 @@
+import {decodeAdvertisedVersion} from './device-versions.js';
 import {connectSensorWindow,SENSOR_CONNECT_WINDOW_MS} from './firmware-update.js';
 import {relayId} from './relay.js';
 import {RELAY_GATT,readNetworkScan,connectRelayWifi,verifyRelayWifi,installRelayCredential,readRelayDiagnostics,restartPhysicalRelay} from './relay-wifi.js';
@@ -22,7 +23,7 @@ function ingestAdvertisement(e){
  const sensor=sensorAdvertisement({names:[e.name,e.device.name,webSeen.get(id)],bytes,rssi:e.rssi??null});
  if(!sensor)return;
  if(sensor.name!=='XM126')webSeen.set(id,sensor.name);
- webCallback({id,...sensor});
+ webCallback({id,...sensor,firmwareVersion:decodeAdvertisedVersion(e.serviceData)});
 }
 function stopDirect(){if(webScan){try{webScan.stop();}catch{}webScan=null;}if(webListener){browser()?.removeEventListener('advertisementreceived',webListener);webListener=null;}}
 export async function pairDiagnostics(){const bt=browser();if(native||!bt?.requestDevice)throw Error('Browser diagnostic pairing is unavailable.');const device=await bt.requestDevice({filters:[{namePrefix:'XM126'}],optionalServices:[BTHOME,GATT.diagnostics,GATT.geometry]});authorized.set(device.id,device);webSeen.set(device.id,device.name||'XM126');return {id:device.id,name:device.name||'XM126'};}
@@ -40,7 +41,7 @@ async function browserScan(cb,onRaw){
 }
 
 export async function initialize(){if(!initialized){await BleClient.initialize(Capacitor.getPlatform()==='android'?{androidNeverForLocation:true}:undefined);initialized=true;}if(native&&!(await BleClient.isEnabled())){if(Capacitor.getPlatform()==='android')await BleClient.requestEnable();else throw Error('Enable Bluetooth in iOS Settings');}}
-export async function scan(cb,onRaw=()=>{}){if(!native)return browserScan(cb,onRaw);await initialize();if(scanning)return;await BleClient.requestLEScan({allowDuplicates:true},r=>{onRaw(r.device.deviceId);const rid=relayId(r.localName)||relayId(r.device.name);if(rid){cb({id:rid,transportId:r.device.deviceId,kind:'relay',name:'TankRelay-'+rid,rssi:r.rssi??null});return;}const sensor=sensorAdvertisement({names:[r.localName,r.device.name],bytes:servicePayload(r),rssi:r.rssi??null});if(sensor)cb({id:r.device.deviceId,...sensor});});scanning=true;}
+export async function scan(cb,onRaw=()=>{}){if(!native)return browserScan(cb,onRaw);await initialize();if(scanning)return;await BleClient.requestLEScan({allowDuplicates:true},r=>{onRaw(r.device.deviceId);const rid=relayId(r.localName)||relayId(r.device.name);if(rid){cb({id:rid,transportId:r.device.deviceId,kind:'relay',name:'TankRelay-'+rid,rssi:r.rssi??null});return;}const sensor=sensorAdvertisement({names:[r.localName,r.device.name],bytes:servicePayload(r),rssi:r.rssi??null});if(sensor)cb({id:r.device.deviceId,...sensor,firmwareVersion:decodeAdvertisedVersion(r.serviceData)});});scanning=true;}
 export function isScanning(){return native?scanning:!!webScan?.active;}
 export async function stop(){if(!native){++webEpoch;webStarting=false;stopDirect();webCallback=null;webRawCallback=null;return;}if(scanning){await BleClient.stopLEScan();scanning=false;}}
 export async function settings(){if(!native)throw Error('Use browser/site settings');await BleClient.openAppSettings();}

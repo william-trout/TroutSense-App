@@ -2,6 +2,10 @@ package com.xm126.tankmonitor;
 
 import android.Manifest;
 import android.app.*;
+import android.app.job.*;
+import java.net.*;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
 import android.bluetooth.*;
 import android.bluetooth.le.*;
 import android.content.*;
@@ -167,9 +171,101 @@ public class TankMonitorPlugin extends Plugin {
         try{JSObject result=new JSObject();result.put("delivered",postAlert(getContext(),"test","Tank Monitor · Test","This is a test phone notification from My Tanks."));call.resolve(result);}
         catch(Exception e){call.reject("Test notification failed: "+e.getMessage());}
     }
+
+    private static final String FW_CONFIG="firmwareInventory", FW_CHANNEL="firmware_updates";
+    private static final int FW_DAILY_JOB=12610, FW_NOW_JOB=12611, FW_NOTIFICATION=12612;
+    private static final String FW_URL="https://william-trout.github.io/xm126-bthome-tank/firmware/manifest.json";
+    private static final long FW_HOUR=3600000L;
+    private static boolean fwEnabled(Context c){
+        try{return prefs(c).getBoolean("firmwareEnabled",false)&&new JSONArray(prefs(c).getString(FW_CONFIG,"[]")).length()>0;}
+        catch(JSONException e){return false;}
+    }
+    private static void scheduleFirmware(Context c,boolean immediate){
+        JobScheduler scheduler=c.getSystemService(JobScheduler.class);
+        if(scheduler==null)return;
+        if(!fwEnabled(c)){scheduler.cancel(FW_DAILY_JOB);scheduler.cancel(FW_NOW_JOB);NotificationManager n=c.getSystemService(NotificationManager.class);if(n!=null)n.cancel(FW_NOTIFICATION);return;}
+        ComponentName name=new ComponentName(c,FirmwareCheckJob.class);
+        try{
+            if(scheduler.getPendingJob(FW_DAILY_JOB)==null)scheduler.schedule(new JobInfo.Builder(FW_DAILY_JOB,name)
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true).setPeriodic(86400000L).build());
+            if(immediate&&scheduler.getPendingJob(FW_NOW_JOB)==null)scheduler.schedule(new JobInfo.Builder(FW_NOW_JOB,name)
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setMinimumLatency(1000L).build());
+        }catch(RuntimeException ignored){}
+    }
+    @PluginMethod public void configureFirmwareChecks(PluginCall call){
+        try{
+            JSONArray inventory=new JSONArray(call.getString("inventory","[]"));
+            if(inventory.length()>100)throw new JSONException("Too many sensors");
+            boolean enabled=Boolean.TRUE.equals(call.getBoolean("enabled",false));
+            String json=inventory.toString();boolean changed=!json.equals(prefs(getContext()).getString(FW_CONFIG,"[]"))||enabled!=prefs(getContext()).getBoolean("firmwareEnabled",false);
+            prefs(getContext()).edit().putString(FW_CONFIG,json).putBoolean("firmwareEnabled",enabled).commit();
+            scheduleFirmware(getContext(),changed||System.currentTimeMillis()-prefs(getContext()).getLong("firmwareCheckedAt",0)>=FW_HOUR);
+            call.resolve();
+        }catch(Exception e){call.reject("Unable to configure firmware update checks.");}
+    }
+    private static boolean version(String v){return v!=null&&v.matches("[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,5}");}
+    private static int versionCompare(String a,String b){
+        String[] x=a.split("\\."),y=b.split("\\.");
+        for(int i=0;i<3;i++){int n=Integer.compare(Integer.parseInt(x[i]),Integer.parseInt(y[i]));if(n!=0)return n;}
+        return 0;
+    }
+    private static JSONObject approvedSensorRelease() throws Exception{
+        HttpURLConnection connection=(HttpURLConnection)new URL(FW_URL).openConnection();
+        connection.setConnectTimeout(12000);connection.setReadTimeout(12000);
+        connection.setInstanceFollowRedirects(false);connection.setUseCaches(false);
+        try{
+            if(connection.getResponseCode()!=200)throw new IOException("Catalog unavailable");
+            ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+            try(InputStream in=connection.getInputStream()){
+                byte[] buffer=new byte[1024];int n;
+                while((n=in.read(buffer))!=-1){if(bytes.size()+n>4096)throw new IOException("Catalog too large");bytes.write(buffer,0,n);}
+            }
+            return new JSONObject(new String(bytes.toByteArray(),StandardCharsets.UTF_8));
+        }finally{connection.disconnect();}
+    }
+    private static synchronized void checkFirmware(Context c) throws Exception{
+        if(!fwEnabled(c))return;
+        JSONObject m=approvedSensorRelease();
+        String available=m.optString("version");
+        if(!m.optBoolean("available")||m.optInt("schema")!=1||!"xm126-rv-factory-layout-v1".equals(m.optString("model"))||
+          !"pilot".equals(m.optString("channel"))||!"xm126_bthome_tank.signed.bin".equals(m.optString("url"))||
+          !version(available)||!m.optString("sha256").matches("[a-f0-9]{64}")||!m.optString("imageHash").matches("[a-f0-9]{64}")||
+          m.optInt("size")<32||m.optInt("size")>=0x67000)return;
+        if(!fwEnabled(c))return;
+        JSONArray inventory=new JSONArray(prefs(c).getString(FW_CONFIG,"[]"));int older=0,unknown=0;
+        for(int i=0;i<inventory.length();i++){
+            JSONObject row=inventory.optJSONObject(i);if(row==null)continue;
+            String installed=row.optString("version");if(!version(installed))unknown++;else if(versionCompare(available,installed)>0)older++;
+        }
+        prefs(c).edit().putLong("firmwareCheckedAt",System.currentTimeMillis()).apply();
+        NotificationManager n=c.getSystemService(NotificationManager.class);
+        if(n==null)return;
+        if(older==0&&unknown==0){n.cancel(FW_NOTIFICATION);return;}
+        if(Build.VERSION.SDK_INT>=33&&c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return;
+        n.createNotificationChannel(new NotificationChannel(FW_CHANNEL,"Firmware updates",NotificationManager.IMPORTANCE_DEFAULT));
+        if(!n.areNotificationsEnabled()||n.getNotificationChannel(FW_CHANNEL).getImportance()==NotificationManager.IMPORTANCE_NONE)return;
+        if(available.equals(prefs(c).getString("firmwareNotifiedVersion","")))return;
+        String title=older>0?"Sensor firmware update available":"Sensor firmware release available";
+        String body=older>0?"Firmware "+available+" is newer than the last known version on "+older+" sensor(s). Open Tank Monitor to check and install.":"Firmware "+available+" is published. Open Tank Monitor to check your sensor's installed version.";
+        Intent i=c.getPackageManager().getLaunchIntentForPackage(c.getPackageName());
+        PendingIntent open=i==null?null:PendingIntent.getActivity(c,12612,i,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
+        Notification alert=new Notification.Builder(c,FW_CHANNEL).setSmallIcon(android.R.drawable.stat_notify_more)
+          .setContentTitle(title).setContentText(body).setStyle(new Notification.BigTextStyle().bigText(body)).setContentIntent(open).setAutoCancel(true).build();
+        n.notify(FW_NOTIFICATION,alert);
+        prefs(c).edit().putString("firmwareNotifiedVersion",available).apply();
+    }
+    public static class FirmwareCheckJob extends JobService {
+        @Override public boolean onStartJob(JobParameters params){
+            new Thread(()->{boolean retry=false;try{checkFirmware(getApplicationContext());}catch(Exception e){retry=true;}jobFinished(params,retry);},"tank-firmware-catalog").start();
+            return true;
+        }
+        @Override public boolean onStopJob(JobParameters params){return true;}
+    }
+
     public static class BootReceiver extends BroadcastReceiver {
         @Override public void onReceive(Context context,Intent intent){
             if(!Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction()))return;
+            scheduleFirmware(context,true);
             try{if(new JSONArray(prefs(context).getString(CONFIG,"[]")).length()>0)start(context);}catch(Exception ignored){}
         }
     }
