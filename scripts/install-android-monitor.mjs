@@ -1,15 +1,18 @@
 import {readFileSync,writeFileSync,copyFileSync} from 'node:fs';
 // Android 12+: Tank Monitor never derives physical location from BLE data.
-// Keep location permissions only for older Android versions that require them.
+// Wi-Fi scan results require fine location even on newer Android versions.
+// Request that permission only when the user asks for nearby Wi-Fi networks.
 export function bluetoothPermissions(manifest){
  const permissions=[
-  ['ACCESS_COARSE_LOCATION','android:maxSdkVersion="30"'],
-  ['ACCESS_FINE_LOCATION','android:maxSdkVersion="30"'],
+  ['ACCESS_COARSE_LOCATION',''],
+  ['ACCESS_FINE_LOCATION',''],
+  ['ACCESS_WIFI_STATE',''],
+  ['CHANGE_WIFI_STATE',''],
   ['BLUETOOTH_SCAN','android:usesPermissionFlags="neverForLocation"']
  ];
  for(const [name,attributes] of permissions){
   const full='android.permission.'+name;
-  const tag='<uses-permission android:name="'+full+'" '+attributes+' />';
+  const tag='<uses-permission android:name="'+full+'"'+(attributes?' '+attributes:'')+' />';
   const existing=new RegExp('<uses-permission\\s[^>]*android:name=["\\\']'+full.replaceAll('.','\\.')+'["\\\'][^>]*/\\s*>','g');
   if(existing.test(manifest))manifest=manifest.replace(existing,tag);
   else manifest=manifest.replace('</manifest>',tag+'\n</manifest>');

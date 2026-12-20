@@ -1,4 +1,13 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {wifiCommand,decodeNetworks,writeChunks} from '../src/relay-wifi.js';
+import test from 'node:test';import assert from 'node:assert/strict';import {wifiCommand,decodeNetworks,writeChunks,wifiTrialCommand,connectRelayWifi} from '../src/relay-wifi.js';
 test('Wi-Fi command bytes and validation',()=>{assert.equal(wifiCommand('Home Net','password'),'WIFI 486f6d65204e6574 70617373776f7264\n');assert.throws(()=>wifiCommand('x','short'));assert.throws(()=>wifiCommand('x'.repeat(33),'password'));});
 test('scan names, channels and signal',()=>{assert.deepEqual(decodeNetworks('54657374,-70,6,3\n'),[{ssid:'Test',rssi:-70,channel:6,security:3}]);assert.throws(()=>decodeNetworks('zz,-60,1,0'));});
 test('credential writes fit minimum ATT payload and preserve order',async()=>{const writes=[];const cmd=wifiCommand('Long Network Name','password123456');await writeChunks({write:async b=>writes.push(b)},cmd);assert.ok(writes.every(b=>b.length<=20));assert.equal(writes.map(b=>new TextDecoder().decode(b)).join(''),cmd);});
+
+test('tagged setup cannot accept a stale success and completes only after reconnect',async()=>{
+ const token='1234abcd',writes=[];let time=0,sessions=0;
+ const result=await connectRelayWifi(async(fn,reconnecting)=>{sessions++;const state=sessions===1?'Q:'+token:sessions===2?'C:deadbeef':'C:'+token;assert.equal(!!reconnecting,sessions>1);return fn({write:async b=>writes.push(new TextDecoder().decode(b)),status:async()=>state,data:async()=> '192.168.1.10'});},'Home','password',()=>{},{token,now:()=>time,sleep:async ms=>{time+=ms;}});
+ assert.deepEqual(result,{ip:'192.168.1.10'});assert.equal(sessions,3);assert.equal(writes.join(''),wifiTrialCommand(token,'Home','password')+'P:0');
+});
+test('reconnected failure is reported, never saved as a success',async()=>{
+ let time=0;const token='abcdef12';await assert.rejects(connectRelayWifi(async(fn,reconnecting)=>fn({write:async()=>{},status:async()=>reconnecting?'F:'+token:'Q:'+token}),'Home','password',()=>{},{token,now:()=>time,sleep:async ms=>{time+=ms;}}),/four Wi-Fi attempts/);
+});

@@ -202,14 +202,14 @@ function renderRelays(){
 }
 function openRelay(id,{sample=false}={}){
  if(liveDemo&&demoCloud?.signedIn&&existingVirtualRelayIds().length&&!demoCloud.owned(id)){if(remoteViewer){$('demoSettings').open=true;$('resumeVirtualRelay').closest('details').open=true;updateResumeRelayControls();}throw Error('An existing virtual relay is registered. Resume it in Demo Settings → Cloud API Activity; no ownership code is needed.');}
- remoteRelayEdit=null;const shared=cloudView?.relays.find(r=>r.relayId===id);if(shared)return openCloudRelay(shared);$('relayLiveHelp').textContent='Scan for Wi-Fi networks on the relay, then choose a network and enter its password. During this test use the relay pairing PIN displayed in the USB serial monitor. Cloud registration is not yet enabled; phone monitoring continues.';
+ remoteRelayEdit=null;const shared=cloudView?.relays.find(r=>r.relayId===id);if(shared)return openCloudRelay(shared);$('relayLiveHelp').textContent='Choose a 2.4 GHz Wi-Fi network from your phone or enter its name manually. Enter its password. The relay will restart and connect with Bluetooth off, then report the result. Use the pairing PIN from the USB serial monitor if prompted. Cloud registration is not yet enabled.';
  if(demoMode&&!demo.phoneInRange)throw Error('Move the simulated phone into Bluetooth range to configure the relay.');
  if(demoMode&&demo.relay.busy)throw Error('Wait for the relay firmware update to finish before changing setup.');
  const r=relays.find(x=>x.id===id);if(!r&&!nearbyRelays.has(id)&&!sample)throw Error('Discover a relay first.');
  editingRelay=id;dialogStatus();clearRelayErrors();resetRelayPasswordVisibility();const f=$('relayForm').elements;$('relayTitle').textContent=r?'Relay Setup':'Add Relay';
  $('relayIdentity').textContent=relayName(id);f.name.value=r?.name??'My Relay';$('removeRelay').hidden=!r;
- $('relayDemoWifi').hidden=!demoMode;$('relayLiveHelp').hidden=demoMode;$('relayLiveWifi').hidden=demoMode;
- $('relayLiveSsid').value=r?.network??'';$('relayWifiPassword').value='';$('relayWifiChoices').replaceChildren();$('relayWifiStatus').textContent=r?.wifiIp?'Last verified IP: '+r.wifiIp:'';
+ $('relayDemoWifi').hidden=!demoMode;$('relayLiveHelp').hidden=demoMode;$('relayLiveWifi').hidden=demoMode;$('relayScanWifi').hidden=!androidMonitor;
+ $('relayLiveSsid').value=r?.network??'';$('relayWifiPassword').value='';$('relayWifiChoices').replaceChildren();$('relayWifiChoices').hidden=true;$('relayWifiStatus').textContent=r?.wifiIp?'Last verified IP: '+r.wifiIp:'';
  const needsCloud=demoMode&&!demoCloud.owned(id);
  if(demoMode){$('relayNetwork').value=r?.network??DEMO_NETWORK;$('relayNetwork').required=needsCloud;}
  updateRelayAccountControls({initial:true});
@@ -328,16 +328,20 @@ function showRegistrationNotice(title,message){
 $('registrationNoticeOK').onclick=()=>$('registrationNotice').close();
 function clearRelaySecrets(){resetRelayPasswordVisibility();relaySubmitStatus();const f=$('relayForm').elements;f.password.value='';f.code.value='';$('relayWifiPassword').value='';}
 $('relayScanWifi').onclick=async()=>{
- if(demoMode||relaySetupBusy)return;
+ if(demoMode||relaySetupBusy||!androidMonitor)return;
  relaySetupBusy=true;const buttons=[...$('relayForm').querySelectorAll('button')];for(const b of buttons)b.disabled=true;
- const output=$('relayWifiStatus'),id=editingRelay;output.textContent='Connecting to relay. Enter the pairing PIN if prompted.';
+ const output=$('relayWifiStatus');output.textContent='Scanning 2.4 GHz Wi-Fi networks on your phone…';
  try{
-  const networks=await realBle.relayWifiScan(id,nearbyRelays.get(id)?.transportId,message=>output.textContent=message);
-  const root=$('relayWifiChoices');root.replaceChildren();for(const network of networks){const b=button(network.ssid+' · Ch '+network.channel+' · '+network.rssi+' dBm',()=>{$('relayLiveSsid').value=network.ssid;$('relayWifiPassword').focus();});b.type='button';root.append(b);}
-  output.textContent=networks.length?networks.length+' Wi-Fi access point(s) found. Select a network.':'No Wi-Fi networks found.';
+  const result=await androidMonitor.scanWifi();
+  const root=$('relayWifiChoices');root.replaceChildren();root.hidden=true;
+  const placeholder=el('option','Select Wi-Fi Network');placeholder.value='';root.append(placeholder);
+  for(const network of result.networks??[]){const option=el('option',network.ssid+' · Ch '+network.channel+' · '+network.rssi+' dBm');option.value=network.ssid;root.append(option);}
+  root.hidden=!(result.networks?.length);root.value='';
+  output.textContent=result.networks?.length?(result.scanRequested?'Phone Wi-Fi scan results. Select a network.':'Recent phone Wi-Fi scan results. Select a network.'):'No 2.4 GHz networks found. Enter a network name manually.';
  }catch(error){output.textContent=error.message??String(error);}
  finally{relaySetupBusy=false;for(const b of buttons)b.disabled=false;autoAttempted=false;autoMonitor();updateScanButton();}
 };
+$('relayWifiChoices').onchange=e=>{if(e.target.value){$('relayLiveSsid').value=e.target.value;$('relayWifiPassword').focus();}};
 $('relayForm').onsubmit=async e=>{e.preventDefault();if(relaySetupBusy||cloudAccountBusy)return;
  const buttons=[...$('relayForm').querySelectorAll('button')];
  relaySetupBusy=true;
@@ -1195,7 +1199,7 @@ function openCloudRelay(r){
  for(const id of ['relayDemoWifi','relayCloud','relayNotifications','provisionRelay'])$(id).hidden=true;
  $('removeRelay').hidden=false;
  $('saveRelay').hidden=false;$('saveRelay').textContent='Save';$('saveRelay').disabled=false;$('relayTankChoices').replaceChildren();
- $('relayLiveWifi').hidden=demoMode||!nearbyRelays.has(r.relayId);$('relayLiveSsid').value='';$('relayWifiPassword').value='';$('relayWifiChoices').replaceChildren();$('relayWifiStatus').textContent='';
+ $('relayLiveWifi').hidden=true;$('relayLiveSsid').value='';$('relayWifiPassword').value='';$('relayWifiChoices').replaceChildren();$('relayWifiChoices').hidden=true;$('relayWifiStatus').textContent='';
  for(const t of cloudView.tanks){const label=el('label'),input=el('input');input.type='checkbox';input.value=t.id;input.checked=r.tankIds.includes(t.id);label.append(input,document.createTextNode(' '+t.name));$('relayTankChoices').append(label);}
  $('relayDialog').showModal();
 }

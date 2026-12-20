@@ -35,15 +35,51 @@ export async function readNetworkScan(io,onStatus=()=>{}){
  }
  throw Error('Wi-Fi scan timed out. Reopen the Relay Setup and retry.');
 }
-export async function connectRelayWifi(io,ssid,password,onStatus=()=>{}){
- await writeChunks(io,wifiCommand(ssid,password));let started=false;
- const deadline=Date.now()+130000;
- while(Date.now()<deadline){
-  const state=await io.status();
-  if(/^W:\d+$/.test(state)){started=true;onStatus('Connecting Wi-Fi · attempt '+state.slice(2)+' of 4…');}
-  if(started&&state==='FAIL')throw Error('Relay could not connect to Wi-Fi after four attempts.');
-  if(started&&/^C:\d+\.\d+\.\d+\.\d+$/.test(state))return {ip:state.slice(2)};
-  await pause(500);
+// One transaction ID ties acknowledgement and final outcome to this exact
+// credential submission, never to an old successful Wi-Fi connection.
+export function wifiTrialCommand(token,ssid,password){
+ if(!/^[0-9a-f]{8}$/.test(token))throw Error('Invalid relay setup transaction.');
+ return 'TRY '+token+' '+wifiCommand(ssid,password);
+}
+function makeToken(){return Array.from(crypto.getRandomValues(new Uint8Array(4)),b=>b.toString(16).padStart(2,'0')).join('');}
+function validIp(ip){return /^\d{1,3}(\.\d{1,3}){3}$/.test(ip)&&ip.split('.').every(v=>Number(v)<=255)&&ip!=='0.0.0.0';}
+export async function connectRelayWifi(openSession,ssid,password,onStatus=()=>{},options={}){
+ const token=options.token??makeToken(),sleep=options.sleep??pause,now=options.now??Date.now;
+ const command=wifiTrialCommand(token,ssid,password);
+ await openSession(async io=>{
+  await writeChunks(io,command);
+  const deadline=now()+1500;
+  while(now()<deadline){
+   let state;try{state=await io.status();}catch{return;}
+   if(state==='Q:'+token)return;
+   await sleep(100);
+  }
+  // Firmware may have already rebooted before acknowledgement was read.
+  // Only a verified result with this token can finish the setup successfully.
+ });
+ onStatus('Credentials sent. Relay restarting with Bluetooth off; waiting for Wi-Fi…');
+ const deadline=now()+155000;
+ await sleep(3500);
+ while(now()<deadline){
+  let result;
+  try{
+   result=await openSession(async io=>{
+    const state=await io.status();
+    if(state==='F:'+token)return {failed:true};
+    if(state==='E:'+token)return {saveFailed:true};
+    if(state==='C:'+token){
+     await writeChunks(io,'P:0');
+     const ip=await io.data();
+     if(validIp(ip))return {ip};
+    }
+    return null;
+   },true);
+  }catch{/* Expected while relay's Bluetooth is completely off. */}
+  if(result?.failed)throw Error('Relay could not connect after four Wi-Fi attempts. Check network and password, then retry.');
+  if(result?.saveFailed)throw Error('Wi-Fi connected, but the relay could not save the settings. Please retry.');
+  if(result?.ip)return result;
+  onStatus('Waiting for the relay to return after its Wi-Fi-only connection attempt…');
+  await sleep(2500);
  }
- throw Error('Relay Wi-Fi connection timed out.');
+ throw Error('Relay setup result was not received. Verify relay firmware 0.1.7 or later, then retry nearby.');
 }

@@ -7,12 +7,16 @@ import android.bluetooth.le.*;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.os.*;
+import android.net.wifi.WifiManager;
+import android.location.LocationManager;
 import com.getcapacitor.*;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
 import org.json.*;
 import java.util.*;
 
-@CapacitorPlugin(name="TankMonitor")
+@CapacitorPlugin(name="TankMonitor",permissions={@Permission(alias="wifiLocation",strings={Manifest.permission.ACCESS_COARSE_LOCATION,Manifest.permission.ACCESS_FINE_LOCATION})})
 public class TankMonitorPlugin extends Plugin {
     private static final String PREF="tank_background_monitor", CONFIG="config";
     private static final String STATUS="tank_monitor_status", ALERTS="tank_monitor_alerts";
@@ -31,6 +35,49 @@ public class TankMonitorPlugin extends Plugin {
         if(Build.VERSION.SDK_INT<26||!permitted(c))return false;
         try { c.startForegroundService(new Intent(c,MonitorService.class));return true; }
         catch(RuntimeException e){return false;}
+    }
+    // Android requires precise location permission for Wi-Fi scan results.
+    // Only SSID, channel and RSSI are returned; no location or BSSID is transmitted.
+    @PluginMethod public void scanWifi(PluginCall call){
+        if(getContext().checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){
+            requestPermissionForAlias("wifiLocation",call,"wifiScanPermission");return;
+        }
+        readWifiNetworks(call);
+    }
+    @PermissionCallback private void wifiScanPermission(PluginCall call){
+        if(getContext().checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){
+            call.reject("Wi-Fi network listing needs precise location permission on Android. You can enter the network name manually instead.");return;
+        }
+        readWifiNetworks(call);
+    }
+    private void readWifiNetworks(PluginCall call){
+        try{
+            LocationManager location=getContext().getSystemService(LocationManager.class);
+            if(Build.VERSION.SDK_INT>=28&&location!=null&&!location.isLocationEnabled()){
+                call.reject("Enable Android Location to list Wi-Fi networks, or enter the network name manually.");return;
+            }
+            WifiManager wifi=(WifiManager)getContext().getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if(wifi==null||!wifi.isWifiEnabled()){call.reject("Enable Wi-Fi on the phone or enter the network name manually.");return;}
+            boolean started=wifi.startScan();
+            new Handler(Looper.getMainLooper()).postDelayed(()->{
+                try{
+                    Map<String,android.net.wifi.ScanResult> strongest=new HashMap<>();
+                    for(android.net.wifi.ScanResult r:wifi.getScanResults()){
+                        if(r.frequency<2412||r.frequency>2484||r.SSID==null||r.SSID.isEmpty())continue;
+                        android.net.wifi.ScanResult prior=strongest.get(r.SSID);
+                        if(prior==null||r.level>prior.level)strongest.put(r.SSID,r);
+                    }
+                    List<android.net.wifi.ScanResult> sorted=new ArrayList<>(strongest.values());
+                    sorted.sort((a,b)->Integer.compare(b.level,a.level));
+                    JSArray rows=new JSArray();
+                    for(android.net.wifi.ScanResult r:sorted){
+                        JSObject row=new JSObject();row.put("ssid",r.SSID);row.put("rssi",r.level);
+                        row.put("channel",r.frequency==2484?14:(r.frequency-2407)/5);rows.put(row);
+                    }
+                    JSObject result=new JSObject();result.put("networks",rows);result.put("scanRequested",started);call.resolve(result);
+                }catch(Exception e){call.reject("Cannot read phone Wi-Fi networks. Enter the network name manually.");}
+            },started?4000:0);
+        }catch(Exception e){call.reject("Cannot scan phone Wi-Fi networks. Enter the network name manually.");}
     }
     @PluginMethod public void configure(PluginCall call){
         String config=call.getString("config","[]");
