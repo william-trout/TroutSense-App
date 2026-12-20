@@ -1,5 +1,24 @@
 import {hex,imageState} from './smp.js';
 export const firmwareWait=ms=>new Promise(r=>setTimeout(r,ms));
+export const SENSOR_CONNECT_WINDOW_MS=95000;
+export const SENSOR_RADAR_VERIFY_MS=630000;
+// Connect retries cover a full 60s quiet + 10s connectable advertising cycle.
+// Never retry the operation body (particularly firmware upload) automatically.
+export async function connectSensorWindow(connect,cleanup,{timeout=SENSOR_CONNECT_WINDOW_MS,now=Date.now,wait=firmwareWait,status=()=>{}}={}){
+ const deadline=now()+timeout;let lastError='';
+ do{
+  const remaining=deadline-now();
+  status('Waiting for sensor Bluetooth configuration window (up to '+Math.ceil(remaining/1000)+' s)…');
+  try{return await connect(Math.min(30000,remaining));}
+  catch(e){
+   lastError=e.message??String(e);await cleanup();
+   if(/permission|not authorized|bluetooth is disabled|bluetooth is off/i.test(lastError))throw e;
+   if(now()>=deadline)break;
+   await wait(Math.min(1500,deadline-now()));
+  }
+ }while(now()<deadline);
+ throw Error('Sensor connection timed out waiting for a configuration window'+(lastError?' ('+lastError+')':'')+'. Keep it powered and nearby.');
+}
 
 // A reset can drop GATT before the SMP response reaches the phone. Only a new
 // connection and verified active hash prove activation; never infer it from the reply.
@@ -9,7 +28,7 @@ export async function requestFirmwareRestart(s,{status=()=>{},wait=firmwareWait}
  catch(e){return e.message??String(e);}
 }
 
-// The sensor opens connectable advertising windows every five seconds and
+// The sensor opens connectable advertising windows after a 60-second quiet period and
 // MCUboot may spend additional time swapping the slots. Allow either delay.
 export async function reconnectFirmware(session,inspect,{status=()=>{},wait=firmwareWait,attempts=4}={}){
  status('Restarting sensor; waiting for Bluetooth…');await wait(8000);
@@ -25,9 +44,9 @@ export async function reconnectFirmware(session,inspect,{status=()=>{},wait=firm
 
 // Valid fresh batches, not cached advertisements or repeated reads of one batch,
 // are required before marking a test image permanent.
-export async function verifyRadar(read,{status=()=>{},wait=firmwareWait,now=()=>Date.now(),duration=35000}={}){
+export async function verifyRadar(read,{status=()=>{},wait=firmwareWait,now=()=>Date.now(),duration=SENSOR_RADAR_VERIFY_MS}={}){
  const deadline=now()+duration,seen=new Set();let last=null;
- status('New firmware active. Checking fresh radar readings (0/2)…');
+ status('New firmware active. Checking two fresh radar readings (0/2). On five-minute firmware this may take up to 10 minutes…');
  while(now()<deadline){
   let snapshot;
   try{snapshot=await read();}
