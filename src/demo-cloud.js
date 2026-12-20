@@ -51,6 +51,11 @@ export class DemoCloud {
  async deleteAccount(password){const owner=this.active,result=await this.#request('POST','/accounts/current/delete',{password,confirm:true});for(const [id,r] of this.#registered)if(r.owner===owner){this.#registered.delete(id);this.#devices.delete(id);}this.#account=null;this.signOut();return result;}
  async sample(){if(this.signedIn)return;try{return await this.authenticate(DEFAULT_CLOUD_URL,SAMPLE_ACCOUNT,SAMPLE_PASSWORD,false);}catch(e){if(e.code!=='INVALID_LOGIN')throw e;return this.authenticate(DEFAULT_CLOUD_URL,SAMPLE_ACCOUNT,SAMPLE_PASSWORD,true,null,SAMPLE_EMAIL);}}
  claim(id,code,alerts,reuseExisting=false,physical=false){return map(this.#request('POST','/relay-claims',{relayId:id,ownershipCode:code,...(alerts===undefined?{}:{alerts}),...(reuseExisting?{reuseExisting:true}:{}),...(physical?{physical:true}:{})}),x=>{this.#account=x.account;this.#emailVerification=null;this.#adoptClaim(x.claim);});}
+ async readOwnershipCode(id){
+  if(!this.owned(id)||/^02[A-F0-9]{10}$/.test(id))throw Error('Sign in as the physical relay owner.');
+  const result=await this.#request('GET','/relays/'+id+'/ownership-code');
+  return result.ownershipCode;
+ }
  async physicalCredential(id,code){
   if(!this.owned(id)||/^02[A-F0-9]{10}$/.test(id))throw Error('Sign in as the physical relay owner.');
   const existing=this.#devices.get(id);
