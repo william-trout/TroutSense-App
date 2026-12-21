@@ -1024,7 +1024,7 @@ function resetAccountFields(panel,account){
  panel.querySelector('[data-account-name]').value=account?.name??'';
  panel.querySelector('[data-account-url]').value=realCloud?deployment.cloudUrl:(account?.url??selectedCloudUrl);
  panel.querySelector('[data-account-password]').value='';
- panel.querySelector('[data-account-email]').value=account?.email??'';
+ panel.querySelector('[data-account-email]').value='';
  panel.querySelector('[data-account-error]').textContent='';
  setPasswordVisibility(panel.querySelector('[data-password-eye]'),false);
 }
@@ -1034,11 +1034,11 @@ function renderAccountPanels(){
  for(const panel of optionalAccountPanels){
   
   const summary=panel.querySelector('[data-account-summary]');summary.textContent=account?account.name:'Not Signed In';summary.title=summary.textContent;
-  panel.querySelector('[data-account-help]').textContent=realAccountMode||remoteViewer?(account?'Signed in. Manage this account’s tanks, relays and Cloud Notifications.':'Sign in to your existing Cloud account to view its tanks and receive alerts. No relay setup is needed on this phone.'):!demoMode?'Bluetooth monitoring works without an account. This deployment has no live Cloud service yet.':account?(!demoCloud.online?'Signed in. Cloud API unavailable; local settings are retained.':accountConfigSync?.blocked?'Signed in. Tank configuration sync paused; sign out and back in to review cloud settings.':'Signed in. Enter credentials below to switch accounts. Tank settings are synchronized with your demo account.'):'Connect to an existing demo account. To create an account, add a relay or load the sample relay.';
+  panel.querySelector('[data-account-help]').textContent=realAccountMode||remoteViewer?(account?'Signed in. Manage this account’s tanks, relays and Cloud Notifications.':'Sign in to your existing Cloud account to view its tanks and receive alerts. No relay setup is needed on this phone.'):!demoMode?'Bluetooth monitoring works without an account. This deployment has no live Cloud service yet.':account?(!demoCloud.online?'Signed in. Cloud API unavailable; local settings are retained.':accountConfigSync?.blocked?'Signed in. Tank configuration sync paused; sign out and back in to review cloud settings.':'Signed in. Enter credentials below to switch accounts. Tank settings are synchronized with your demo account.'):'Connect to Cloud to sign in. For a new demo account, also enter an email address.';
   if(realCloud)panel.querySelector('[data-account-url]').readOnly=true;
   panel.querySelector('[data-account-create]').hidden=true;
   panel.querySelector('[data-account-signin]').textContent='Connect to Cloud';
-  panel.querySelector('[data-account-email-label]').hidden=true;
+  panel.querySelector('[data-account-email-label]').hidden=!emulatedAccountActions;
   if(panel.dataset.identity!==identity){panel.dataset.identity=identity;resetAccountFields(panel,account);}
   for(const control of panel.querySelector('[data-account-fields]').querySelectorAll('input,button'))control.disabled=!cloudAccountAvailable||cloudAccountBusy;
   const signOut=panel.querySelector('[data-account-signout]');signOut.hidden=!account;signOut.disabled=cloudAccountBusy||relaySetupBusy;
@@ -1050,13 +1050,11 @@ function clearCloudCredentials(){
  $('cloud').elements.password.value='';setPasswordVisibility($('cloudAccountShowPassword'),false);
  $('relayCloudPassword').value='';setPasswordVisibility($('relayShowCloudPassword'),false);
 }
-async function authenticateCloud(fields,create){
+async function authenticateCloud(fields){
  if(!cloudAccountAvailable||cloudAccountBusy||relaySetupBusy||cloudSaveBusy||remoteWriteBusy)return false;
  const {url,account,password,email}=fields;
- if(realCloud&&create)throw Error('Create a Live Demo account using Load Sample Relay and an admin-issued code.');
  if(!validUsername(account))throw Error(USERNAME_RULE);
- if(create?!validNewPassword(password):!validLoginPassword(password))throw Error(create?PASSWORD_RULE:'Enter your Password');
- if(create&&!validEmail(email))throw Error(EMAIL_RULE);
+ if(!validLoginPassword(password))throw Error('Enter your Password');
  const old=demoCloud.active;
  cloudAccountBusy=true;renderAccountPanels();
  const relayButtons=[...$('relayCloudFields').querySelectorAll('button'),$('saveRelay'),$('provisionRelay')];
@@ -1067,7 +1065,17 @@ async function authenticateCloud(fields,create){
   if(liveDemo&&liveDelivery)await liveDelivery;
   if(remoteRefresh)await remoteRefresh;
   if(realCloud&&old&&demoCloud.account.name.toLowerCase()!==account.toLowerCase())await disableCloudPush(demoCloud);
-  await demoCloud.authenticate(url,account,password,create,null,email);if(old&&old!==demoCloud.active)dropCloudOnlyTanks(old);accountConfigSync=null;liveAssignmentBaseline.clear();cloudFormAccount=null;
+  try{await demoCloud.authenticate(url,account,password,false);}
+  catch(error){
+   // An optional address permits account creation only in the emulated demo.
+   // Never turn an invalid Live login into a registration attempt.
+   if(!emulatedAccountActions||error.code!=='INVALID_LOGIN'||!email.trim())throw error;
+   if(!validEmail(email))throw Error(EMAIL_RULE);
+   if(!validNewPassword(password))throw Error(PASSWORD_RULE);
+   try{await demoCloud.authenticate(url,account,password,true,null,email);}
+   catch(createError){if(createError.code==='ACCOUNT_EXISTS')throw error;throw createError;}
+  }
+  if(old&&old!==demoCloud.active)dropCloudOnlyTanks(old);accountConfigSync=null;liveAssignmentBaseline.clear();cloudFormAccount=null;
   cloudView=null;
   const installer=installerRelay();
   remoteViewer=realAccountMode||!!(liveDemo&&demoCloud.account.relayIds.length&&!(installer?.account===demoCloud.active&&demoCloud.account.relayIds.includes(installer.id)));
@@ -1094,14 +1102,13 @@ async function authenticateCloud(fields,create){
 }
 for(const panel of optionalAccountPanels){
  const error=panel.querySelector('[data-account-error]');
- const submit=async create=>{
+ const submit=async()=>{
   error.textContent='';
-  try{await authenticateCloud({url:panel.querySelector('[data-account-url]').value,account:panel.querySelector('[data-account-name]').value,password:panel.querySelector('[data-account-password]').value,email:panel.querySelector('[data-account-email]').value},create);}
+  try{await authenticateCloud({url:panel.querySelector('[data-account-url]').value,account:panel.querySelector('[data-account-name]').value,password:panel.querySelector('[data-account-password]').value,email:panel.querySelector('[data-account-email]').value});}
   catch(e){error.textContent=e.message??String(e);}
  };
- panel.querySelector('[data-account-signin]').onclick=()=>submit(false);
- panel.querySelector('[data-account-create]').onclick=()=>submit(true);
- panel.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches('input')){e.preventDefault();void submit(false);}});
+ panel.querySelector('[data-account-signin]').onclick=()=>submit();
+ panel.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches('input')){e.preventDefault();void submit();}});
  panel.addEventListener('toggle',()=>{if(!panel.open)resetAccountFields(panel,demoCloud?.account);});
 }
 $('editor').addEventListener('close',()=>{remoteTankEdit=null;$('tankCloudAccount').open=false;resetAccountFields($('tankCloudAccount'),demoCloud?.account);});
@@ -1180,7 +1187,7 @@ $('cloudDetails').addEventListener('toggle',()=>{
 });
 $('cloud').onsubmit=async e=>{
  e.preventDefault();const f=e.currentTarget.elements;
- try{if(await authenticateCloud({url:f.url.value,account:f.account.value,password:f.password.value,email:f.email.value},e.submitter?.value==='create'))$('cloudAccountDialog').close();}
+ try{if(await authenticateCloud({url:f.url.value,account:f.account.value,password:f.password.value,email:f.email.value}))$('cloudAccountDialog').close();}
  catch(error){status(error.message??String(error));}
 };
 async function signOutCloud(){
@@ -1192,12 +1199,12 @@ async function signOutCloud(){
  status('Signed out. Local Bluetooth monitoring continues for tanks without a relay. Registered relays continue uploading.');
 }
 function showCloudAccount(){
- if(!cloudAccountAvailable)return;const f=$('cloud').elements;f.password.value='';setPasswordVisibility($('cloudAccountShowPassword'),false);
+ if(!cloudAccountAvailable)return;const f=$('cloud').elements;f.password.value='';f.email.value='';setPasswordVisibility($('cloudAccountShowPassword'),false);
  if(demoCloud.account){f.account.value=demoCloud.account.name;f.url.value=demoCloud.account.url;}
  else {f.url.value=selectedCloudUrl;if(!f.account.value)f.account.value=realCloud?'':SAMPLE_ACCOUNT;}
  if(realCloud){f.url.value=selectedCloudUrl;f.url.readOnly=true;$('createCloudAccount').hidden=true;}
  $('createCloudAccount').hidden=true;
- $('cloudDialogEmailLabel').hidden=true;
+ $('cloudDialogEmailLabel').hidden=!emulatedAccountActions;
  dialogStatus();$('cloudAccountDialog').showModal();
 }
 $('cloudSignIn').onclick=()=>showCloudAccount();

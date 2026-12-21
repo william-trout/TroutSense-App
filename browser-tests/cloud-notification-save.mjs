@@ -77,7 +77,7 @@ try{
   await acct.locator('summary').click();
   await acct.locator('[data-account-name]').fill('demo-account');
   await acct.locator('[data-account-password]').fill('demo-only');
-  await acct.getByRole('button',{name:'Sign In',exact:true}).click();
+  await acct.getByRole('button',{name:'Connect to Cloud',exact:true}).click();
   await page.waitForFunction(()=>!document.getElementById('cloudAccountSettings').open);
  };
  await page.evaluate(()=>{window.denyPermission=false;});

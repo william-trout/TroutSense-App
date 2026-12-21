@@ -58,7 +58,8 @@ try{
   await panel.locator('[data-account-name]').fill(name);
   await panel.locator('[data-account-password]').fill(password);
   if(create) await panel.locator('[data-account-email]').fill(name+'@example.invalid');
-  await panel.getByRole('button',{name:create?'Create Account':'Sign In',exact:true}).click();
+  assert.equal(await panel.getByRole('button',{name:'Create Account',exact:true}).count(),0);
+  await panel.getByRole('button',{name:'Connect to Cloud',exact:true}).click();
   await waitCollapsed(panel);
   assert.match(await panel.locator('summary').innerText(),new RegExp(name));
  };

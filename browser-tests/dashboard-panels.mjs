@@ -87,7 +87,7 @@ try{
  assert.match(await accountState.innerText(),/demo-account/);
  await account.getByRole('button',{name:'Sign Out',exact:true}).click();
  assert.equal(await accountState.innerText(),'Not Signed In');
- assert.match(await account.locator('[data-account-help]').textContent(),/^Connect to an existing demo account/);
+ assert.match(await account.locator('[data-account-help]').textContent(),/^Connect to Cloud to sign in/);
  assert.equal(await account.evaluate(e=>e.open),false);
  await toggle('cloudAccountSettings');
  assert.equal(await account.locator('[data-account-create]').isVisible(),false);

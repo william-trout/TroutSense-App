@@ -237,7 +237,7 @@ try{
  assert.deepEqual(await page.locator('#tanks .last-reading').allTextContents(),signedOutReadings);
  await page.locator('#cloudSignIn').click();
  await page.locator('#cloud input[name="password"]').fill('fake-password');
- await page.locator('#cloud').getByRole('button',{name:'Sign In'}).click();
+ await page.locator('#cloud').getByRole('button',{name:'Connect to Cloud'}).click();
  await page.locator('#cloudAlerts').waitFor();
  assert.equal(await page.locator('#dashboardScanState').isHidden(),true);
  assert.equal(await page.locator('#cloudAlerts input[name="enableEmail"]').isChecked(),true);
