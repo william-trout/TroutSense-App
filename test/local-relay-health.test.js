@@ -9,7 +9,7 @@ const commands=app.slice(app.indexOf('async function localRelayHealthCommand('),
 const id='1CDBD44511B4';
 function fixture({saved=true,nearby=true,owned=false,demoMode=false}={}){
  const result={textContent:''},input={value:'TEST-CODE'},controls=[{disabled:false}],calls=[];
- const elements={relayLocalDiagnosticResult:result,relayHealthCode:input,relayHealthAuth:{open:false},relayHealthDialog:{querySelectorAll:()=>controls}};
+ const elements={relayLocalDiagnosticResult:result,relayHealthCode:input,relayHealthAuth:{open:false},relayHealthLocal:{open:false},relayHealthDialog:{querySelectorAll:()=>controls}};
  const context=vm.createContext({demoMode,relays:saved?[{id}]:[],nearbyRelays:new Map(nearby?[[id,{transportId:'ble-address'}]]:[]),demoCloud:{owned:()=>owned},healthRelayId:id,relaySetupBusy:false,localRelayDiagnostic:null,cloudOwnedRelayCode:()=>'',loadOwnerRelayCode:async()=>{},relayOperationCode:(_,i)=>i.value,realBle:{relayPublicDiagnostics:async(...args)=>{calls.push(['public',...args]);return {firmwareVersion:'0.1.13',wifiConnected:true,wifiRssi:-70,uptimeSeconds:60,cloudConfigured:false,queuedReadings:0,lastHttpStatus:0,freeHeap:1024,droppedReadings:0};},relayDiagnostics:async(...args)=>{calls.push(['legacy',...args]);return {firmwareVersion:'0.1.12',wifiConnected:true,wifiRssi:-70,uptimeSeconds:60,cloudConfigured:false,queuedReadings:0,lastHttpStatus:0,freeHeap:1024,droppedReadings:0};},relayRestart:async(...args)=>calls.push(['restart',...args])},$:(name)=>elements[name],renderRelayHealth:()=>{},autoAttempted:false,autoMonitor:()=>{},updateScanButton:()=>{}});
  vm.runInContext(policy+commands,context);
  return {context,calls,result,controls};
@@ -32,3 +32,22 @@ test('Cloud repair remains inaccessible signed out, and undiscovered unowned rel
  f=fixture({saved:false,nearby:false});assert.equal(f.context.canViewRelayHealth(id),false);
  f=fixture({saved:false,nearby:true});assert.equal(f.context.canViewRelayHealth(id),true);
 });
+
+ test('successful firmware completion uses terminal state, not the reporting message',()=>{
+ const code=app.slice(app.indexOf('function relayFirmwareCompleted('),app.indexOf('function renderRelayHealth('));
+ const context=vm.createContext({});
+ vm.runInContext(code,context);
+ assert.equal(context.relayFirmwareCompleted({state:'installed',progress:100,message:'New firmware running and reporting to Cloud'}),true);
+ assert.equal(context.relayFirmwareCompleted({state:'confirmed',progress:100}),true);
+ assert.equal(context.relayFirmwareCompleted({state:'rebooting',progress:100}),false);
+ assert.equal(context.relayFirmwareCompleted({state:'failed',progress:100}),false);
+ assert.ok(app.includes("installed successfully."));
+ });
+ test('relay health has unboxed diagnostics, optional reception, and no duplicate saved relay health action',()=>{
+ const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ assert.match(html,/<details id="relayHealthLocal" hidden><summary>Local Diagnostics<\/summary>/);
+ assert.match(html,/<div id="relayHealthReception" hidden>/);
+ assert.match(html,/<summary>Protected Actions<\/summary>/);
+ assert.doesNotMatch(html,/<label>Cloud URL/);
+ assert.match(app,/if\(!demoMode&&!r&&!cloudView\?\.relays\.some\(c=>c\.relayId===id\)\)card\.append\(button\('Health'/);
+ });

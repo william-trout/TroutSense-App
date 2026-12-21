@@ -127,7 +127,7 @@ export async function readPublicRelayDiagnostics(io,{token=makeToken(),sleep=pau
    let value='';for(let p=0;p<pages;p++){await writeChunks(io,'P:'+p);value+=await io.data();}
    return decodeRelayDiagnostics(value);
   }
-  if(state==='AUTHFAIL'||state==='NO_CODE')throw Error('This relay may need firmware 0.1.13. Use the legacy diagnostics option or update the relay.');
+  if(state==='AUTHFAIL'||state==='NO_CODE')throw Error('This relay may need firmware 0.1.13. Use Protected Actions to read authenticated diagnostics, or update the relay.');
   await sleep(150);
  }
  throw Error('No public relay health response. Retry nearby or update the relay to 0.1.13.');
