@@ -129,12 +129,13 @@ export async function capture(id,{count=10,includeCurve=false,onBatch=()=>{},can
   if(n<count&&!cancelled())await sleep(700);
  }return {count:n,stopped:cancelled(),timedOut:n<count&&!cancelled()};},onStatus);
 }
-export async function readPowerSettings(id,onStatus){return diagSession(id,io=>powerTransport(io.read,io.write,GATT.power).readPower(),onStatus);}
-export async function writePowerSettings(id,p,onStatus){return diagSession(id,io=>powerTransport(io.read,io.write,GATT.power).writePower(p),onStatus);}
 export async function readDetector(id){return diagSession(id,readCfg);}
 export async function applyDetector(id,s,onStatus=()=>{}){const bytes=configBytes(s);return diagSession(id,async io=>{const before=await readCfg(io);if(before.state===1||before.state===2)throw Error('Sensor is already applying settings');for(let part=0;part<2;part++){const a=new Uint8Array(13);a[0]=part;a.set(bytes.slice(part*12,part*12+12),1);await io.write(GATT.config,view(a));}
  await io.requestMeasurement(); // Apply pending calibration immediately on capable firmware.
  const deadline=Date.now()+90000;while(Date.now()<deadline){const r=await readCfg(io);onStatus(r);if(r.revision!==before.revision&&r.state===3)throw Error('Sensor rejected configuration and restored settings');if(r.revision!==before.revision&&r.state===0){if(r.activeConfig!==s.toLowerCase())throw Error('Active configuration does not match requested settings');return r;}await sleep(500);}throw Error('Settings sent but calibration not confirmed. Read Current Settings before retrying.');});}
+
+export async function readPowerSettings(id,onStatus){return diagSession(id,io=>powerTransport(io.read,io.write,GATT.power).readPower(),onStatus);}
+export async function writePowerSettings(id,p,onStatus){return diagSession(id,io=>powerTransport(io.read,io.write,GATT.power).writePower(p),onStatus);}
 
 export async function pairFirmware(){const bt=browser();if(native||!bt?.requestDevice)throw Error('Bluetooth chooser unavailable');const device=await bt.requestDevice({filters:[{namePrefix:'XM126'}],optionalServices:[SMP_SERVICE,OTA_SERVICE,GATT.diagnostics]});authorized.set(device.id,device);return {id:device.id,name:device.name||'XM126'};}
 // Bound individual connection/discovery/cleanup calls, not the whole upload.
