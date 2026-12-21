@@ -10,4 +10,22 @@ export function decodeAdvertisedVersion(serviceData){
  }catch{return null;}
 }
 export const validFirmwareVersion=v=>typeof v==='string'&&/^\d{1,3}\.\d{1,3}\.\d{1,5}$/.test(v);
-export const PUBLIC_SENSOR_CATALOG='https://william-trout.github.io/xm126-bthome-tank/firmware/manifest.json';
+// Prefer the permanent renamed Pages path, but keep the current site usable
+// throughout the migration. Firmware binary URLs resolve against the catalog that succeeded.
+export const PUBLIC_SENSOR_CATALOG='https://william-trout.github.io/TroutSense-App/firmware/manifest.json';
+export const LEGACY_SENSOR_CATALOG='https://william-trout.github.io/xm126-bthome-tank/firmware/manifest.json';
+export async function fetchSensorCatalog({native=false,baseURL,fetcher=fetch}={}){
+ const candidates=native?[PUBLIC_SENSOR_CATALOG,LEGACY_SENSOR_CATALOG]:[new URL('./firmware/manifest.json',baseURL).href];
+ let lastError;
+ for(const candidate of candidates){
+  try{
+   const url=new URL(candidate);
+   const res=await fetcher(url,{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)});
+   if(!res.ok)throw Error('Catalog HTTP '+res.status);
+   const catalog=await res.json();
+   if(!catalog||typeof catalog!=='object'||Array.isArray(catalog))throw Error('Invalid update catalog');
+   return {url,catalog};
+  }catch(e){lastError=e;}
+ }
+ throw Error('Update catalog unavailable',{cause:lastError});
+}

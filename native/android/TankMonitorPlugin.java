@@ -212,7 +212,7 @@ public class TankMonitorPlugin extends Plugin {
 
     private static final String FW_CONFIG="firmwareInventory", FW_CHANNEL="firmware_updates";
     private static final int FW_DAILY_JOB=12610, FW_NOW_JOB=12611, FW_NOTIFICATION=12612;
-    private static final String FW_URL="https://william-trout.github.io/xm126-bthome-tank/firmware/manifest.json";
+    private static final String[] FW_URLS={"https://william-trout.github.io/TroutSense-App/firmware/manifest.json","https://william-trout.github.io/xm126-bthome-tank/firmware/manifest.json"};
     private static final long FW_HOUR=3600000L;
     private static boolean fwEnabled(Context c){
         try{return prefs(c).getBoolean("firmwareEnabled",false)&&new JSONArray(prefs(c).getString(FW_CONFIG,"[]")).length()>0;}
@@ -248,7 +248,14 @@ public class TankMonitorPlugin extends Plugin {
         return 0;
     }
     private static JSONObject approvedSensorRelease() throws Exception{
-        HttpURLConnection connection=(HttpURLConnection)new URL(FW_URL).openConnection();
+        Exception last=null;
+        for(String url:FW_URLS){
+            try{return readSensorRelease(url);}catch(Exception e){last=e;}
+        }
+        throw new IOException("Catalog unavailable",last);
+    }
+    private static JSONObject readSensorRelease(String url) throws Exception{
+        HttpURLConnection connection=(HttpURLConnection)new URL(url).openConnection();
         connection.setConnectTimeout(12000);connection.setReadTimeout(12000);
         connection.setInstanceFollowRedirects(false);connection.setUseCaches(false);
         try{
