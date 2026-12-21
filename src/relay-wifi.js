@@ -106,10 +106,31 @@ export async function installRelayCredential(io,id,code,origin,token,options={})
 }
 export async function readRelayDiagnostics(io,id,code,authenticate=authenticateRelay){
  const session=await authenticate(io,id,code);
- const parts=String(await session.diagnostic()).split(',');
+ return decodeRelayDiagnostics(await session.diagnostic());
+}
+function decodeRelayDiagnostics(value){
+ const parts=String(value).split(',');
  if(parts.length!==9||!/^\d+\.\d+\.\d+$/.test(parts[0])||parts.slice(1).some(v=>! /^-?\d+$/.test(v)))throw Error('Invalid relay diagnostic response.');
  const [firmwareVersion,wifi,rssi,uptime,queued,http,heap,credential,dropped]=parts;
  return {firmwareVersion,wifiConnected:wifi==='1',wifiRssi:Number(rssi),uptimeSeconds:Number(uptime),queuedReadings:Number(queued),lastHttpStatus:Number(http),freeHeap:Number(heap),cloudConfigured:credential==='1',droppedReadings:Number(dropped)};
+}
+// Public health is paged like the secure responses, but never authenticates.
+export async function readPublicRelayDiagnostics(io,{token=makeToken(),sleep=pause,now=Date.now}={}){
+ if(!/^[0-9a-f]{8}$/.test(token))throw Error('Invalid health request.');
+ await writeChunks(io,'HEALTH:'+token+'\n');
+ const prefix='D:'+token+':',deadline=now()+6000;
+ while(now()<deadline){
+  const state=await io.status();
+  if(state.startsWith(prefix)){
+   const pages=Number(state.slice(prefix.length));
+   if(!Number.isInteger(pages)||pages<1||pages>8)throw Error('Invalid relay health response.');
+   let value='';for(let p=0;p<pages;p++){await writeChunks(io,'P:'+p);value+=await io.data();}
+   return decodeRelayDiagnostics(value);
+  }
+  if(state==='AUTHFAIL'||state==='NO_CODE')throw Error('This relay may need firmware 0.1.13. Use the legacy diagnostics option or update the relay.');
+  await sleep(150);
+ }
+ throw Error('No public relay health response. Retry nearby or update the relay to 0.1.13.');
 }
 export async function restartPhysicalRelay(io,id,code){
  const session=await authenticateRelay(io,id,code);await session.send('RESTART');await waitAck(io,'RESTARTOK','RESTARTFAIL');

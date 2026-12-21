@@ -38,3 +38,13 @@ test('physical relay Cloud handoff sends credential only inside an authenticated
 });
 
 test('credential rotation occurs only after successful Bluetooth ownership authentication',async()=>{const {installRelayCredential}=await import('../src/relay-wifi.js');const order=[];const args=[{status:async()=> 'CLOUDOK'},'1CDBD44511B4','2345-6789','https://test.example',async()=>{order.push('rotate');return 'a'.repeat(64);}];await assert.rejects(installRelayCredential(...args,{authenticate:async()=>{throw Error('auth failed')}}),/auth failed/);assert.deepEqual(order,[]);await installRelayCredential(...args,{authenticate:async()=>{order.push('authenticated');return {send:async()=>order.push('sent')};}});assert.deepEqual(order,['authenticated','rotate','sent']);});
+
+ test('public diagnostics require no authentication and match the request token',async()=>{
+ const {readPublicRelayDiagnostics}=await import('../src/relay-wifi.js');
+ const value='0.1.13,1,-67,300,2,200,70000,1,3',writes=[];let page=0,reads=0;
+ const io={write:async b=>{const v=new TextDecoder().decode(b);writes.push(v);if(v.startsWith('P:'))page=Number(v.slice(2));},status:async()=>++reads===1?'D:deadbeef:2':'D:1234abcd:2',data:async()=>value.slice(page*20,page*20+20)};
+ const d=await readPublicRelayDiagnostics(io,{token:'1234abcd',sleep:async()=>{}});
+ assert.equal(d.firmwareVersion,'0.1.13');assert.equal(d.cloudConfigured,true);
+ assert.deepEqual(writes,['HEALTH:1234abcd\n','P:0','P:1']);
+ await assert.rejects(readPublicRelayDiagnostics({...io,status:async()=> 'AUTHFAIL'},{token:'1234abcd'}),/0.1.13/);
+ });

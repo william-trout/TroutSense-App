@@ -29,3 +29,14 @@ export async function fetchSensorCatalog({native=false,baseURL,fetcher=fetch}={}
  }
  throw Error('Update catalog unavailable',{cause:lastError});
 }
+
+// Release metadata is public; the Cloud still authorizes each install separately.
+export async function fetchRelayCatalog(cloudUrl,fetcher=fetch){
+ const res=await fetcher(new URL('/api/v1/firmware/relay',cloudUrl).href,{credentials:'omit',cache:'no-store',redirect:'error'});
+ if(!res.ok)throw Error('Relay update catalog unavailable (HTTP '+res.status+').');
+ const data=await res.json();
+ if(data?.manifest===null)return null;
+ const m=data?.manifest;
+ if(!validFirmwareVersion(m?.version)||!Number.isSafeInteger(m.size)||m.size<=0)throw Error('Invalid relay update catalog.');
+ return {version:m.version,size:m.size};
+}

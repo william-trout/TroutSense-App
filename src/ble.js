@@ -1,7 +1,7 @@
 import {decodeAdvertisedVersion} from './device-versions.js';
 import {connectSensorWindow,SENSOR_CONNECT_WINDOW_MS} from './firmware-update.js';
 import {relayId} from './relay.js';
-import {RELAY_GATT,readNetworkScan,connectRelayWifi,verifyRelayWifi,installRelayCredential,readRelayDiagnostics,restartPhysicalRelay} from './relay-wifi.js';
+import {RELAY_GATT,readNetworkScan,connectRelayWifi,verifyRelayWifi,installRelayCredential,readRelayDiagnostics,readPublicRelayDiagnostics,restartPhysicalRelay} from './relay-wifi.js';
 import {sensorAdvertisement} from './sensor-advertisement.js';
 import {Smp,SMP_SERVICE,SMP_CHAR,OTA_SERVICE,OTA_MODEL,MODEL,bytes} from './smp.js';
 import { Capacitor,registerPlugin } from '@capacitor/core';
@@ -175,3 +175,5 @@ export const relayWifiVerify=(id,transportId,code)=>relaySession(id,transportId,
 export const relayCloudInstall=(id,transportId,code,url,token)=>relaySession(id,transportId,io=>installRelayCredential(io,id,code,url,token));
 export const relayDiagnostics=(id,transportId,code)=>relaySession(id,transportId,io=>readRelayDiagnostics(io,id,code));
 export const relayRestart=(id,transportId,code)=>relaySession(id,transportId,io=>restartPhysicalRelay(io,id,code));
+
+export const relayPublicDiagnostics=(id,transportId)=>relaySession(id,transportId,io=>readPublicRelayDiagnostics(io));
