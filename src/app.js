@@ -729,12 +729,25 @@ function saveTankRelayChoices(id){
 function captureEmptyDistance(){
  const r=devices.get(editingSensor)?.reading,at=demoMode?demo.now:Date.now();
  if(!r||!Number.isFinite(r.distanceMm)||r.distanceMm<=0||!Number.isFinite(r.observedAt)||at-r.observedAt>60000||r.observedAt>at+5000){
-  $('emptyCaptureStatus').textContent='No recent valid reading. Wait for the next sensor reading, then try again or measure manually.';return;
+  $('emptyCaptureStatus').textContent='No recent valid reading. Select Use Latest Sensor Reading to request a fresh measurement, or measure manually.';return false;
  }
  $('tankForm').elements.empty.value=String(+(r.distanceMm/25.4).toFixed(4));
- $('emptyCaptureStatus').textContent='Latest sensor reading captured. Confirm the tank is empty before saving.';
+ $('emptyCaptureStatus').textContent='Latest sensor reading captured. Confirm the tank is empty before saving.';return true;
 }
-$('captureEmptyDistance').onclick=captureEmptyDistance;
+$('captureEmptyDistance').onclick=()=>run(async()=>{
+ if(powerBusy||diagBusy||fwBusy||captureEmptyDistance())return;
+ const expected=powerMac||knownMac(editingSensor,sensorNames);if(!expected){$('emptyCaptureStatus').textContent='Discover this sensor nearby or measure manually.';return;}
+ powerBusy=true;powerControls();let id=editingSensor;
+ try{
+  if(!ble.native){const selected=await ble.pairDiagnostics();if(sensorMac(selected.name)!==expected)throw Error('Select the assigned sensor.');id=selected.id;onDevice({...selected,paired:true,reading:null});}
+  if(!id)throw Error('Discover this sensor nearby or measure manually.');
+  let batch=null;const target=$('emptyCaptureStatus');target.textContent='Connecting for a fresh radar measurement…';
+  await ble.capture(id,{count:1,onStatus:s=>target.textContent=s,onBatch:b=>{batch=b;}});
+  if(!batch||!Number.isFinite(batch.filteredMm)||batch.filteredMm<=0)throw Error('No valid fresh radar reading. Check placement or measure manually.');
+  $('tankForm').elements.empty.value=String(+(batch.filteredMm/25.4).toFixed(4));target.textContent='Fresh radar reading captured. Confirm the tank is empty before saving.';
+ }catch(e){$('emptyCaptureStatus').textContent=e.message??String(e);}
+ finally{powerBusy=false;powerControls();scanActive=ble.isScanning();autoAttempted=false;updateScanButton();void autoMonitor();}
+});
 function powerMessage(s){$('powerStatus').textContent=s;}
 function savedPower(mac){const p=load('sensorPowerSettings',{})[mac];return validPower(p)?p:null;}
 function rememberPower(mac,p){if(!mac||!validPower(p))return;const all=load('sensorPowerSettings',{});all[mac]={...p};save('sensorPowerSettings',all);}
@@ -755,7 +768,7 @@ async function recordRadarForMac(mac,minutes){
  }
 }
 function showPower(p){$('powerRadar').value=p.radarMinutes;$('powerWindow').value=p.windowSeconds;$('powerQuiet').value=p.quietSeconds;}
-function powerControls(){for(const id of ['powerRadar','powerWindow','powerQuiet','powerApply','powerDefaults'])$(id).disabled=powerBusy||!powerLoaded;$('powerRead').disabled=powerBusy||!powerMac;$('powerRestore').disabled=powerBusy||!powerLoaded||!savedPower(powerMac)||(!powerExpanded&&!legacyPower(savedPower(powerMac)));for(const [id,legacy] of [['powerRadar',[5,15,30]],['powerWindow',[5,10]],['powerQuiet',[30,60]]])for(const o of $(id).options)o.disabled=!powerExpanded&&!legacy.includes(Number(o.value));for(const id of ['cancel','removeTank','tankFirmware'])$(id).disabled=powerBusy;$('tankForm').querySelector('button:not([type])').disabled=powerBusy;}
+function powerControls(){$('captureEmptyDistance').disabled=powerBusy;for(const id of ['powerRadar','powerWindow','powerQuiet','powerApply','powerDefaults'])$(id).disabled=powerBusy||!powerLoaded;$('powerRead').disabled=powerBusy||!powerMac;$('powerRestore').disabled=powerBusy||!powerLoaded||!savedPower(powerMac)||(!powerExpanded&&!legacyPower(savedPower(powerMac)));for(const [id,legacy] of [['powerRadar',[5,15,30]],['powerWindow',[5,10]],['powerQuiet',[30,60]]])for(const o of $(id).options)o.disabled=!powerExpanded&&!legacy.includes(Number(o.value));for(const id of ['cancel','removeTank','tankFirmware'])$(id).disabled=powerBusy;$('tankForm').querySelector('button:not([type])').disabled=powerBusy;}
 function resetPowerEditor(t){powerLoaded=false;powerExpanded=false;powerCurrentRadar=null;powerMac=t?.sensorMac||tankMacs[t?.id]||knownMac(editingSensor,sensorNames)||'';$('tankPowerSettings').open=false;showPower(DEFAULT_POWER);powerMessage(powerMac?'Read the sensor to enable editing.':'Discover this sensor nearby to read or change power settings.');powerControls();}
 async function powerOperation(action){
  if(powerBusy||diagBusy||fwBusy||!powerMac)return;

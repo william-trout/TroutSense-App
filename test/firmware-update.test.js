@@ -49,3 +49,5 @@ test('Android scan registration failure permits a bounded direct connection',asy
  const result=await connectSensorWindow(async ms=>{assert(ms<=30000);attempts++;return 'connected';},async()=>{},{...c,awaitWindow:async()=>{throw Error('Connectable scan failed (2).');}});
  assert.equal(result,'connected');assert.equal(attempts,1);
 });
+
+test('180 second retry covers an 80 second cycle and a second short window',async()=>{const {connectSensorWindow,SENSOR_CONNECT_WINDOW_MS}=await import('../src/firmware-update.js');const c=clock();let scans=0,attempts=0;const result=await connectSensorWindow(async ms=>{attempts++;if(attempts===1){await c.wait(ms);throw Error('Missed first short window');}return 'connected';},async()=>{},{...c,awaitWindow:async ms=>{scans++;const delay=scans===1?80_000:60_000;assert(ms>=delay);await c.wait(delay);}});assert.equal(result,'connected');assert.equal(attempts,2);assert(c.now()<=SENSOR_CONNECT_WINDOW_MS);});
