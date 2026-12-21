@@ -20,7 +20,8 @@ try{
  const step=async n=>{for(let i=0;i<n;i++)await page.locator('#demoStep').click();};
  const check=async()=>{await page.locator('#relayHealthFirmware > summary').click();await page.locator('#relayCheckFirmware').click();};
  await health();
- assert.match(await page.locator('#relayHealthSource').innerText(),/Local Relay/);
+ assert.equal(await page.locator('#relayHealthSource').count(),0);
+ assert.equal(await page.locator('#relayHealthReception').isVisible(),true);
  assert.match(await page.locator('#relayHealthStats').innerText(),/Firmware: 0\.1\.0[\s\S]*Uptime:/);
  assert.match(await page.locator('#relayHealthStats').innerText(),/Wi-Fi Network: Demo RV Wi-Fi/);
  assert.match(await page.locator('#relayHealthStats').innerText(),/Last Cloud Contact: Just now/);
@@ -41,7 +42,7 @@ try{
  // Cloud heartbeat remains fresh when one sensor stops reporting to the relay.
  await page.locator('#demoRelaySensorRange input').first().uncheck();await step(4);
  assert.equal(await page.locator('#tanks').getByText('Last Known • Stale',{exact:true}).count(),1);
- await health();assert.match(await page.locator('#relayHealthSource').innerText(),/Cloud/);
+ await health();assert.equal(await page.locator('#relayHealthReception').isVisible(),true);
  assert.match(await page.locator('#relayHealthSensors').innerText(),/No Recent Reception/);
  assert.match(await page.locator('#relayHealthStats').innerText(),/Last Cloud Contact: Just now/);await close();
  await page.locator('#demoRelaySensorRange input').first().check();await step(1);
@@ -67,7 +68,7 @@ try{
  assert.match(await page.locator('#relayFirmwareStatus').innerText(),/Downloading/);await close();
  await step(6);
  await health();assert.match(await page.locator('#relayHealthStats').innerText(),/Firmware: 0\.1\.1/);
- assert.match(await page.locator('#relayFirmwareStatus').textContent(),/installed and confirmed/);
+ assert.match(await page.locator('#relayFirmwareStatus').textContent(),/installed successfully/);
  await check();
  await page.locator('#noUpdatesDialog').waitFor();
  assert.match(await page.locator('#noUpdatesMessage').innerText(),/0\.1\.1.*No newer approved firmware/);
