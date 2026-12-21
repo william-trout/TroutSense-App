@@ -51,3 +51,16 @@ test('Android scan registration failure permits a bounded direct connection',asy
 });
 
 test('180 second retry covers an 80 second cycle and a second short window',async()=>{const {connectSensorWindow,SENSOR_CONNECT_WINDOW_MS}=await import('../src/firmware-update.js');const c=clock();let scans=0,attempts=0;const result=await connectSensorWindow(async ms=>{attempts++;if(attempts===1){await c.wait(ms);throw Error('Missed first short window');}return 'connected';},async()=>{},{...c,awaitWindow:async ms=>{scans++;const delay=scans===1?80_000:60_000;assert(ms>=delay);await c.wait(delay);}});assert.equal(result,'connected');assert.equal(attempts,2);assert(c.now()<=SENSOR_CONNECT_WINDOW_MS);});
+
+test('cancelling a connectable-window scan prevents a late connection or retry',async()=>{
+ const {connectSensorWindow}=await import('../src/firmware-update.js');let release,attempts=0,cleanups=0,cancelled=false;
+ const pending=connectSensorWindow(async()=>{attempts++;},async()=>{cleanups++;},{awaitWindow:()=>new Promise(r=>{release=r;}),cancelled:()=>cancelled});
+ assert.equal(typeof release,'function');cancelled=true;release();
+ await assert.rejects(pending,{name:'AbortError'});assert.equal(attempts,0);assert.equal(cleanups,1);
+});
+test('cancelling a pending GATT connection cleans up the late connection without retrying',async()=>{
+ const {connectSensorWindow}=await import('../src/firmware-update.js');let release,attempts=0,cleanups=0,cancelled=false;
+ const pending=connectSensorWindow(async()=>{attempts++;return new Promise(r=>{release=r;});},async()=>{cleanups++;},{cancelled:()=>cancelled});
+ cancelled=true;release('connected late');
+ await assert.rejects(pending,{name:'AbortError'});assert.equal(attempts,1);assert.equal(cleanups,1);
+});

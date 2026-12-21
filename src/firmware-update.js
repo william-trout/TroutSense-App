@@ -4,9 +4,12 @@ export const SENSOR_CONNECT_WINDOW_MS=180000;
 export const SENSOR_RADAR_VERIFY_MS=630000;
 // Cover up to two 80-second power cycles with bounded retries. On Android, wait for the connectable advertisement before starting GATT.
 // Never retry the operation body (particularly firmware upload) automatically.
-export async function connectSensorWindow(connect,cleanup,{timeout=SENSOR_CONNECT_WINDOW_MS,now=Date.now,wait=firmwareWait,status=()=>{},awaitWindow=null}={}){
+export async function connectSensorWindow(connect,cleanup,{timeout=SENSOR_CONNECT_WINDOW_MS,now=Date.now,wait=firmwareWait,status=()=>{},awaitWindow=null,cancelled=()=>false}={}){
  const deadline=now()+timeout;let lastError='';
+ const check=()=>{if(cancelled())throw Object.assign(Error('Bluetooth operation cancelled.'),{name:'AbortError'});};
+ const connectOnce=async ms=>{check();const result=await connect(ms);check();return result;};
  do{
+  check();
   const remaining=deadline-now();
   status('Waiting for sensor Bluetooth configuration window (up to '+Math.ceil(remaining/1000)+' s)…',{phase:'connection',deadline});
   try{
@@ -14,19 +17,22 @@ export async function connectSensorWindow(connect,cleanup,{timeout=SENSOR_CONNEC
     if(remaining<=12000)break;
     try{await awaitWindow(Math.min(90000,remaining-12000));}
     catch(e){
+     check();
      // Scanner throttling/registration errors permit a bounded direct fallback.
      // A real scan timeout is not a signal to connect blindly.
      if(!/scan failed|scan could not start|scanner unavailable|scan unavailable/i.test(e.message??'')||/permission/i.test(e.message??''))throw e;
      status('Bluetooth window scan unavailable. Trying direct connection…',{phase:'connection',deadline});
-     return await connect(Math.min(30000,Math.max(1000,deadline-now())));
+     return await connectOnce(Math.min(30000,Math.max(1000,deadline-now())));
     }
+    check();
     status('Sensor connection window detected. Connecting now…',{phase:'connection',deadline});
-    return await connect(Math.min(15000,Math.max(1000,deadline-now())));
+    return await connectOnce(Math.min(15000,Math.max(1000,deadline-now())));
    }
-   return await connect(Math.min(30000,remaining));
+   return await connectOnce(Math.min(30000,remaining));
   }
   catch(e){
    lastError=e.message??String(e);await cleanup();
+   check();
    if(/permission|not authorized|bluetooth is disabled|bluetooth is off/i.test(lastError))throw e;
    if(now()>=deadline)break;
    await wait(Math.min(250,deadline-now()));

@@ -72,14 +72,14 @@ export async function geometry(id,floor){return session(id,async()=>{if(floor!==
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 // Capability discovery is performed once per BLE session. Older firmware
 // continues to work without issuing unsupported writes.
-function measurementRequest(read,write){
+function measurementRequest(read,write,cancelled=()=>false){
  let supported;
  return async()=>{
   if(supported===undefined){
    try{const v=view(await read(GATT.measure));supported=v.byteLength===1&&v.getUint8(0)===1;}
    catch(e){if(e.name==='NotFoundError'||/characteristic.*(not found|does not exist|unavailable|not available|missing|not supported)|not found.*characteristic/i.test(e.message??''))supported=false;else throw e;}
   }
-  if(!supported)return false;
+  if(cancelled()||!supported)return false;
   await write(GATT.measure,new DataView(Uint8Array.of(1).buffer));
   return true;
  };
@@ -89,45 +89,47 @@ function nativeWindow(id){
  if(!sensorWindowMonitor)return null;
  return ms=>sensorWindowMonitor.awaitSensorWindow({address:id.toUpperCase(),timeout:ms});
 }
-async function diagSession(id,fn,onStatus=()=>{}){
- if(native){await initialize();await stop();try{
- await connectSensorWindow(ms=>BleClient.connect(id,()=>{},{timeout:ms}),async()=>{try{await BleClient.disconnect(id);}catch{}},{awaitWindow:nativeWindow(id),status:onStatus});
+async function diagSession(id,fn,onStatus=()=>{},cancelled=()=>false){
+ const check=()=>{if(cancelled())throw Object.assign(Error('Bluetooth operation cancelled.'),{name:'AbortError'});};check();
+ if(native){await initialize();check();await stop();try{
+ await connectSensorWindow(ms=>BleClient.connect(id,()=>{},{timeout:ms}),async()=>{try{await BleClient.disconnect(id);}catch{}},{awaitWindow:nativeWindow(id),status:onStatus,cancelled});check();
  const io={read:ch=>BleClient.read(id,GATT.diagnostics,ch),write:(ch,d)=>BleClient.write(id,GATT.diagnostics,ch,d)};
- return await fn({...io,requestMeasurement:measurementRequest(io.read,io.write)});
+ return await fn({...io,requestMeasurement:measurementRequest(io.read,io.write,cancelled)});
  }finally{try{await BleClient.disconnect(id);}catch{}}}
  const bt=navigator.bluetooth;if(!bt?.requestDevice)throw Error('This browser cannot connect to Bluetooth devices. Use native app.');
  // Use the device explicitly selected in Diagnostics. No second chooser.
  const device=authorized.get(id);if(!device)throw Error('Pair the sensor in Diagnostics first.');
  if(device.id!==id)throw Error('Selected device does not match this tank. No connection or settings changed. Choose its assigned sensor or use native app.');
  authorized.set(id,device);
- await stop();try{const server=await connectSensorWindow(ms=>firmwareStep(device.gatt.connect(),'Connecting to sensor',ms),async()=>{try{device.gatt.disconnect();}catch{}},{status:onStatus}),service=await server.getPrimaryService(GATT.diagnostics),chars=new Map();
+ await stop();try{const server=await connectSensorWindow(ms=>firmwareStep(device.gatt.connect(),'Connecting to sensor',ms),async()=>{try{device.gatt.disconnect();}catch{}},{status:onStatus,cancelled}),service=await server.getPrimaryService(GATT.diagnostics),chars=new Map();check();
  const characteristic=async ch=>{if(!chars.has(ch))chars.set(ch,await service.getCharacteristic(ch));return chars.get(ch);};
  const io={read:async ch=>(await characteristic(ch)).readValue(),write:async(ch,d)=>{const c=await characteristic(ch);return c.writeValueWithResponse?c.writeValueWithResponse(d):c.writeValue(d);}};
- return await fn({...io,requestMeasurement:measurementRequest(io.read,io.write)});
+ return await fn({...io,requestMeasurement:measurementRequest(io.read,io.write,cancelled)});
  }finally{if(device.gatt?.connected)device.gatt.disconnect();}
 }
 async function readCfg(io){const d=view(await io.read(GATT.config));if(d.byteLength!==28)throw Error('Unsupported detector config');return {activeConfig:hex(new DataView(d.buffer,d.byteOffset,24)),state:d.getUint8(24),revision:d.getUint16(26,true)};}
-async function readCurve(io,snapshot){let points=[],seq,total,flags;for(let page=0;page<26;page++){const d=new DataView(new ArrayBuffer(2));d.setUint16(0,page,true);await io.write(GATT.curve,d);const p=decodeCurvePage(await io.read(GATT.curve));if(page===0){seq=p.seq;total=p.total;flags=p.flags;}if(p.seq!==seq||p.total!==total||p.first!==points.length)throw Error('Curve changed');points.push(...p.points);if(points.length===total)break;}if(points.length!==total)throw Error('Incomplete curve');return {seq,flags,points,matchesSnapshot:seq===snapshot.seq};}
+async function readCurve(io,snapshot,cancelled=()=>false){let points=[],seq,total,flags;for(let page=0;page<26;page++){if(cancelled())throw Error('Capture cancelled.');const d=new DataView(new ArrayBuffer(2));d.setUint16(0,page,true);await io.write(GATT.curve,d);if(cancelled())throw Error('Capture cancelled.');const p=decodeCurvePage(await io.read(GATT.curve));if(page===0){seq=p.seq;total=p.total;flags=p.flags;}if(p.seq!==seq||p.total!==total||p.first!==points.length)throw Error('Curve changed');points.push(...p.points);if(points.length===total)break;}if(points.length!==total)throw Error('Incomplete curve');return {seq,flags,points,matchesSnapshot:seq===snapshot.seq};}
 export async function capture(id,{count=10,includeCurve=false,onBatch=()=>{},cancelled=()=>false,onStatus=()=>{}}={}){
  return diagSession(id,async io=>{
  const deadline=Date.now()+180000;let last=null,n=0,requestedAt=0,supported,tries=0;
   onStatus('Connected. Requesting fresh radar measurement…',{phase:'measurement',deadline});
  while(n<count&&!cancelled()&&Date.now()<deadline){
  let snapshot;try{snapshot=decodeSnapshot(await io.read(GATT.snapshot));}catch(e){if(!/not ready or inconsistent/i.test(e.message))throw e;}
+ if(cancelled())break;
  // Use the initial sequence only as a baseline when on-demand is available.
  if(supported===undefined){
-  supported=await io.requestMeasurement();requestedAt=Date.now();tries=1;
+  supported=await io.requestMeasurement();if(cancelled())break;requestedAt=Date.now();tries=1;
   if(supported){last=snapshot?.seq??null;onStatus('Requesting fresh radar measurements…',{phase:'measurement',deadline:Math.min(deadline,requestedAt+60000)});await sleep(700);continue;}
   throw Error('This sensor firmware does not support on-demand readings. Update sensor firmware, then retry.');
  }
- if(snapshot&&snapshot.seq!==last){last=snapshot.seq;const batch={...snapshot,...await readCfg(io),ts:Date.now()};if(includeCurve){try{batch.curve=await readCurve(io,snapshot);}catch(e){batch.curveError=e.message;}}
- onBatch(batch,++n);tries=0;requestedAt=0;}
+ if(snapshot&&snapshot.seq!==last){last=snapshot.seq;const batch={...snapshot,...await readCfg(io),ts:Date.now()};if(cancelled())break;if(includeCurve){try{batch.curve=await readCurve(io,snapshot,cancelled);}catch(e){batch.curveError=e.message;}}
+ if(cancelled())break;onBatch(batch,++n);tries=0;requestedAt=0;}
  if(supported&&n<count&&!cancelled()&&(!requestedAt||Date.now()-requestedAt>=15000)&&tries<4){
   await io.requestMeasurement();requestedAt=Date.now();tries++;
  }
  if(supported&&tries>=4&&Date.now()-requestedAt>=15000)break;
   if(n<count&&!cancelled())await sleep(700);
- }return {count:n,stopped:cancelled(),timedOut:n<count&&!cancelled()};},onStatus);
+ }return {count:n,stopped:cancelled(),timedOut:n<count&&!cancelled()};},onStatus,cancelled);
 }
 export async function readDetector(id){return diagSession(id,readCfg);}
 export async function applyDetector(id,s,onStatus=()=>{}){const bytes=configBytes(s);return diagSession(id,async io=>{const before=await readCfg(io);if(before.state===1||before.state===2)throw Error('Sensor is already applying settings');for(let part=0;part<2;part++){const a=new Uint8Array(13);a[0]=part;a.set(bytes.slice(part*12,part*12+12),1);await io.write(GATT.config,view(a));}
