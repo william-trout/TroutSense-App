@@ -288,7 +288,7 @@ function renderRelays(){
  if(!relays.length&&!cloudView?.relays.length)root.append(el('p','No relays configured. Start Bluetooth Scan to find a relay.','muted'));
  for(const r of relays){if(cloudView?.relays.some(c=>c.relayId===r.id))continue;const card=el('article',null,'tank');card.append(el('strong',r.name),el('small',relayName(r.id),'tank-meta'),el('p','Assigned Tanks: '+(tanks.filter(t=>r.tankIds.includes(t.id)).map(t=>t.name).join(', ')||'None')),el('p',demoMode?(r.provisioned?(demo.relayOnline?'Online · Simulated Wi-Fi':'Offline · Simulated Wi-Fi'):'Not Provisioned · Simulated'):(r.wifiIp?'Wi-Fi Verified · '+r.wifiIp:'Not Provisioned')+' · Phone Monitoring Continues','muted'));card.append(el('p',demoMode?(demoCloud.registered(r.id)?(demoCloud.owned(r.id)?'Cloud: Registered':'Cloud: Registered · Sign In to View'):'Cloud: Not Registered'):'Cloud: Setup Pending','muted'));const actions=el('div',null,'actions');actions.append(button('Setup',()=>openRelay(r.id)));if(demoMode&&demoCloud.owned(r.id)){const h=demoCloud.relayState(r.id)?.health;if(h)card.append(el('small','Firmware: '+h.firmwareVersion+' · Last Cloud Contact: '+demoAge(h.lastCloudContact??demoCloud.relayState(r.id)?.lastSeen),'tank-meta'));}if(canViewRelayHealth(r.id))actions.append(button('Health',()=>openRelayHealth(r.id)));card.append(actions);root.append(card);}
  for(const r of cloudView?.relays??[]){if(relayReleaseQueues[demoCloud?.active]?.some(op=>op.id===r.relayId))continue;const card=el('article',null,'tank');card.append(el('strong',r.name??'My Relay'),el('small',relayName(r.relayId),'tank-meta'),el('p','Assigned Tanks: '+(cloudView.tanks.filter(t=>r.tankIds.includes(t.id)).map(t=>t.name).join(', ')||'None')),el('p',r.lastSeen?'Last Cloud Contact: '+new Date(r.lastSeen).toLocaleString():'Cloud: Registered · Waiting for first relay contact','muted'));const actions=el('div',null,'actions');actions.append(button('Setup',()=>relays.some(local=>local.id===r.relayId)?openRelay(r.relayId):openCloudRelay(r)),button('Health',()=>openRelayHealth(r.relayId)));card.append(actions);root.append(card);}
- for(const [id,d] of nearbyRelays){const card=el('article',null,'tank scan-device'),r=relays.find(x=>x.id===id);card.append(el('strong',relayName(id)),el('small',(demoMode?'Virtual Relay':'Relay')+' · '+(d.rssi??'—')+' dBm','tank-meta'));if(r)card.append(el('p','Already Defined As '+r.name,'assigned'));else card.append(button('Add Relay',()=>openRelay(id)));if(!r&&!cloudView?.relays.some(c=>c.relayId===id)&&canViewRelayHealth(id))card.append(button('Health',()=>openRelayHealth(id)));near.append(card);}
+ for(const [id,d] of nearbyRelays){const card=el('article',null,'tank scan-device'),r=relays.find(x=>x.id===id);card.append(el('strong',relayName(id)),el('small',(demoMode?'Virtual Relay':'Relay')+' · '+(d.rssi??'—')+' dBm','tank-meta'));if(r)card.append(el('p','Already Defined As '+r.name,'assigned'));else card.append(button('Add Relay',()=>openRelay(id)));near.append(card);}
  renderCloud();
 }
 function openRelay(id,{sample=false}={}){
@@ -769,13 +769,14 @@ async function recordRadarForMac(mac,minutes){
 }
 function showPower(p){$('powerRadar').value=p.radarMinutes;$('powerWindow').value=p.windowSeconds;$('powerQuiet').value=p.quietSeconds;}
 function powerControls(){$('captureEmptyDistance').disabled=powerBusy;for(const id of ['powerRadar','powerWindow','powerQuiet','powerApply','powerDefaults'])$(id).disabled=powerBusy||!powerLoaded;$('powerRead').disabled=powerBusy||!powerMac;$('powerRestore').disabled=powerBusy||!powerLoaded||!savedPower(powerMac)||(!powerExpanded&&!legacyPower(savedPower(powerMac)));for(const [id,legacy] of [['powerRadar',[5,15,30]],['powerWindow',[5,10]],['powerQuiet',[30,60]]])for(const o of $(id).options)o.disabled=!powerExpanded&&!legacy.includes(Number(o.value));for(const id of ['cancel','removeTank','tankFirmware'])$(id).disabled=powerBusy;$('tankForm').querySelector('button:not([type])').disabled=powerBusy;}
-function resetPowerEditor(t){powerLoaded=false;powerExpanded=false;powerCurrentRadar=null;powerMac=t?.sensorMac||tankMacs[t?.id]||knownMac(editingSensor,sensorNames)||'';$('tankPowerSettings').open=false;showPower(DEFAULT_POWER);powerMessage(powerMac?'Read the sensor to enable editing.':'Discover this sensor nearby to read or change power settings.');powerControls();}
+function resetPowerEditor(t){powerLoaded=false;powerExpanded=false;powerCurrentRadar=null;powerMac=t?.sensorMac||tankMacs[t?.id]||knownMac(editingSensor,sensorNames)||'';$('tankPowerSettings').open=false;showPower(DEFAULT_POWER);powerMessage(powerMac?'Read Current Settings to connect to the sensor and unlock its supported power settings.':'Discover this sensor nearby to read or change power settings.');powerControls();}
 async function powerOperation(action){
  if(powerBusy||diagBusy||fwBusy||!powerMac)return;
  powerBusy=true;powerControls();let id=editingSensor;
  try{
+  if(ble.native)id=[...devices.keys()].find(key=>knownMac(key,sensorNames)===powerMac)||id;
   if(!ble.native){const chosen=await ble.pairDiagnostics();if(sensorMac(chosen.name)!==powerMac)throw Error('Select the assigned sensor. Nothing was changed.');id=chosen.id;onDevice({...chosen,paired:true,reading:null});}
-  if(!id)throw Error('Discover this sensor nearby, then retry.');
+  if(!id||ble.native&&knownMac(id,sensorNames)!==powerMac)throw Error('Discover this sensor nearby, then tap Read Current Settings again.');
   powerMessage('Connecting to sensor…');
   const current=action==='read'?await ble.readPowerSettings(id,powerMessage):null;
   if(action==='read'&&!current){powerLoaded=false;powerMessage('Power settings require sensor firmware 0.1.15 or later.');return;}
@@ -1033,9 +1034,11 @@ function renderAccountPanels(){
  for(const panel of optionalAccountPanels){
   
   const summary=panel.querySelector('[data-account-summary]');summary.textContent=account?account.name:'Not Signed In';summary.title=summary.textContent;
-  panel.querySelector('[data-account-help]').textContent=realAccountMode||remoteViewer?(account?'Signed in. Manage this account’s tanks, relays and Cloud Notifications.':'Sign in to your existing Cloud account to view its tanks and receive alerts. No relay setup is needed on this phone.'):!demoMode?'Bluetooth monitoring works without an account. This deployment has no live Cloud service yet.':account?(!demoCloud.online?'Signed in. Cloud API unavailable; local settings are retained.':accountConfigSync?.blocked?'Signed in. Tank configuration sync paused; sign out and back in to review cloud settings.':'Signed in. Enter credentials below to switch accounts. Tank settings are synchronized with your demo account.'):'Sign in to back up and synchronize tank settings and receive Cloud Notifications. Bluetooth monitoring does not require an account.';
-  if(realCloud){panel.querySelector('[data-account-url]').readOnly=true;panel.querySelector('[data-account-create]').hidden=true;}
-  panel.querySelector('[data-account-email-label]').hidden=realCloud||!demoMode;
+  panel.querySelector('[data-account-help]').textContent=realAccountMode||remoteViewer?(account?'Signed in. Manage this account’s tanks, relays and Cloud Notifications.':'Sign in to your existing Cloud account to view its tanks and receive alerts. No relay setup is needed on this phone.'):!demoMode?'Bluetooth monitoring works without an account. This deployment has no live Cloud service yet.':account?(!demoCloud.online?'Signed in. Cloud API unavailable; local settings are retained.':accountConfigSync?.blocked?'Signed in. Tank configuration sync paused; sign out and back in to review cloud settings.':'Signed in. Enter credentials below to switch accounts. Tank settings are synchronized with your demo account.'):'Connect to an existing demo account. To create an account, add a relay or load the sample relay.';
+  if(realCloud)panel.querySelector('[data-account-url]').readOnly=true;
+  panel.querySelector('[data-account-create]').hidden=true;
+  panel.querySelector('[data-account-signin]').textContent='Connect to Cloud';
+  panel.querySelector('[data-account-email-label]').hidden=true;
   if(panel.dataset.identity!==identity){panel.dataset.identity=identity;resetAccountFields(panel,account);}
   for(const control of panel.querySelector('[data-account-fields]').querySelectorAll('input,button'))control.disabled=!cloudAccountAvailable||cloudAccountBusy;
   const signOut=panel.querySelector('[data-account-signout]');signOut.hidden=!account;signOut.disabled=cloudAccountBusy||relaySetupBusy;
@@ -1193,7 +1196,8 @@ function showCloudAccount(){
  if(demoCloud.account){f.account.value=demoCloud.account.name;f.url.value=demoCloud.account.url;}
  else {f.url.value=selectedCloudUrl;if(!f.account.value)f.account.value=realCloud?'':SAMPLE_ACCOUNT;}
  if(realCloud){f.url.value=selectedCloudUrl;f.url.readOnly=true;$('createCloudAccount').hidden=true;}
- $('cloudDialogEmailLabel').hidden=realCloud||!demoMode;
+ $('createCloudAccount').hidden=true;
+ $('cloudDialogEmailLabel').hidden=true;
  dialogStatus();$('cloudAccountDialog').showModal();
 }
 $('cloudSignIn').onclick=()=>showCloudAccount();

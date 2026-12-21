@@ -61,13 +61,19 @@ try{
  await page.setViewportSize({width:384,height:832});await page.locator('#demoSettings > summary').click();
  await page.getByText('4 Qualified Devices Found',{exact:true}).waitFor();
  await assertPanels(false,false,true);
- // Like Live, an unclaimed nearby Demo relay supports public local diagnostics.
- await page.locator('#nearbyDevicesPanel').getByRole('button',{name:'Health',exact:true}).click();
- await page.locator('#relayReadLocalDiagnostics').click();
- assert.match(await page.locator('#relayLocalDiagnosticResult').innerText(),/Firmware .*Simulated/);
- await page.locator('#relayHealthClose').click();
+ // Nearby discovery is for adding devices; Health remains under My Relays.
+ assert.equal(await page.locator('#nearbyDevicesPanel').getByRole('button',{name:'Health',exact:true}).count(),0);
  await page.locator('#demoSamples').click();
  await assertPanels(true,false,true);
+ // Native-style simulated sensor reads unlock the real power settings controls.
+ await page.locator('#tanks article').first().getByRole('button',{name:'Setup',exact:true}).click();
+ await page.locator('#tankPowerSettings > summary').click();
+ await page.waitForFunction(()=>!document.getElementById('powerRadar').disabled);
+ await page.locator('#powerRadar').selectOption('60');
+ await page.locator('#powerApply').click();
+ await page.getByText('Power settings saved and verified on sensor.',{exact:true}).waitFor();
+ assert.equal(await page.locator('#powerRadar').inputValue(),'60');
+ await page.locator('#cancel').click();
  // Manual collapse must survive readings and discovery redraws.
  await toggle('myTanksPanel');await assertPanels(false,false,true);
  await page.locator('#demoPhoneRange').uncheck();
@@ -81,12 +87,13 @@ try{
  assert.match(await accountState.innerText(),/demo-account/);
  await account.getByRole('button',{name:'Sign Out',exact:true}).click();
  assert.equal(await accountState.innerText(),'Not Signed In');
- assert.match(await account.locator('[data-account-help]').textContent(),/^Sign in.*Cloud Notifications/);
+ assert.match(await account.locator('[data-account-help]').textContent(),/^Connect to an existing demo account/);
  assert.equal(await account.evaluate(e=>e.open),false);
  await toggle('cloudAccountSettings');
+ assert.equal(await account.locator('[data-account-create]').isVisible(),false);
  await account.locator('[data-account-name]').fill('demo-account');
  await account.locator('[data-account-password]').fill('demo-only');
- await account.getByRole('button',{name:'Sign In',exact:true}).click();
+ await account.getByRole('button',{name:'Connect to Cloud',exact:true}).click();
  await page.waitForFunction(()=>!document.getElementById('cloudAccountSettings').open);
  assert.match(await accountState.innerText(),/demo-account/);
  await toggle('nearbyDevicesPanel');
@@ -142,7 +149,7 @@ try{
  const shared=wife.locator('#cloudAccountSettings');
  assert.equal(await shared.locator('[data-account-name]').isEnabled(),true);
  await shared.locator('[data-account-name]').fill('household');await shared.locator('[data-account-password]').fill('testonly');
- await shared.getByRole('button',{name:'Sign In',exact:true}).click();
+ await shared.getByRole('button',{name:'Connect to Cloud',exact:true}).click();
  await wife.locator('#tanks article').getByText('Shared Black Tank',{exact:true}).waitFor();
  assert.equal(await wife.locator('#tanks article').count(),1);
  assert.equal(await wife.locator('#relays article').count(),1);
@@ -182,4 +189,5 @@ try{
  assert.deepEqual(errors,[]);
  console.log('Dashboard disclosure regression passed: startup matrix, consistent account heading, required relay account, sign-out/in, independent manual panels, discovery/reading redraws, add and remove transitions.');
 }finally{await browser?.close();server.kill();}
+
 
