@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {newestReading,onDemandReading,nativeReadingConfig,pendingRelayCloudStatus} from '../src/reading-policy.js';
+import {newestReading,onDemandReading,nativeReadingConfig,pendingRelayCloudStatus,readNowCountdown} from '../src/reading-policy.js';
 
 test('Read Now records the new radar level without inventing fresh battery or radio telemetry',()=>{
  const prior={distanceMm:150,observedAt:1000,batteryPct:75,temperatureC:24,voltageV:2.91,rssi:-69,packetId:98,fingerprint:'abcd'};
@@ -27,4 +27,11 @@ test('pending relay states distinguish signed-out from unprovisioned and unavail
  assert.match(pendingRelayCloudStatus(unconfigured,{available:true,signedIn:true}),/Finish Provision Relay/);
  assert.match(pendingRelayCloudStatus(unconfigured,{available:true,signedIn:true,owned:true}),/Registered/);
  assert.match(pendingRelayCloudStatus(unconfigured,{available:false,signedIn:false}),/Unavailable/);
+});
+
+test('Read Now timer displays actual remaining connection or measurement time',()=>{
+ assert.equal(readNowCountdown(35000,0),'0:35');
+ assert.equal(readNowCountdown(180000,1200),'2:59');
+ assert.equal(readNowCountdown(35000,34000),'0:01');
+ assert.match(readNowCountdown(35000,35000),/Finishing/);
 });

@@ -16,9 +16,15 @@ export function onDemandReading(batch,prior,now,simulated=false){
 export function nativeReadingConfig(tanks,macs,aliases,{monitor=true,notifications=false,covered=()=>false}={}){
  return monitor?tanks.filter(t=>macs[t.id]&&!covered(t)).map(t=>({id:t.id,name:t.name,sensorMac:macs[t.id],radioAddress:aliases[t.id]??'',fullMm:t.fullMm,emptyMm:t.emptyMm,alert:{...t.alert,enabled:notifications&&t.alert.enabled}})):[];
 }
-export function pendingRelayCloudStatus(relay,{available,signedIn,owned=false}){
+export function pendingRelayCloudStatus(relay,{available,signedIn,owned=false,monitoring=false}){
  if(!available)return 'Cloud: Unavailable in this deployment';
+ if(!signedIn&&monitoring)return 'Cloud: Awaiting Cloud Refresh';
  if(!signedIn)return relay.cloudCredentialReady?'Cloud: Sign in to view readings':'Cloud: Sign in to check registration';
  if(owned)return 'Cloud: Registered · Awaiting Cloud Refresh';
  return relay.cloudCredentialReady?'Cloud: Check account or refresh Cloud settings':'Cloud: Setup Pending · Finish Provision Relay';
+}
+
+export function readNowCountdown(deadline,now=Date.now()){
+ const seconds=Math.max(0,Math.ceil((deadline-now)/1000));
+ return seconds?Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0'):'Finishing current Bluetooth operation…';
 }

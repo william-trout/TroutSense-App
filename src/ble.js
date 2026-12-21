@@ -111,13 +111,13 @@ async function readCurve(io,snapshot){let points=[],seq,total,flags;for(let page
 export async function capture(id,{count=10,includeCurve=false,onBatch=()=>{},cancelled=()=>false,onStatus=()=>{}}={}){
  return diagSession(id,async io=>{
  const deadline=Date.now()+180000;let last=null,n=0,requestedAt=0,supported,tries=0;
-  onStatus('Connected. Requesting fresh radar measurements…');
+  onStatus('Connected. Requesting fresh radar measurement…',{phase:'measurement',deadline});
  while(n<count&&!cancelled()&&Date.now()<deadline){
  let snapshot;try{snapshot=decodeSnapshot(await io.read(GATT.snapshot));}catch(e){if(!/not ready or inconsistent/i.test(e.message))throw e;}
  // Use the initial sequence only as a baseline when on-demand is available.
  if(supported===undefined){
   supported=await io.requestMeasurement();requestedAt=Date.now();tries=1;
-  if(supported){last=snapshot?.seq??null;onStatus('Requesting fresh radar measurements…');await sleep(700);continue;}
+  if(supported){last=snapshot?.seq??null;onStatus('Requesting fresh radar measurements…',{phase:'measurement',deadline:Math.min(deadline,requestedAt+60000)});await sleep(700);continue;}
   throw Error('This sensor firmware does not support on-demand readings. Update sensor firmware, then retry.');
  }
  if(snapshot&&snapshot.seq!==last){last=snapshot.seq;const batch={...snapshot,...await readCfg(io),ts:Date.now()};if(includeCurve){try{batch.curve=await readCurve(io,snapshot);}catch(e){batch.curveError=e.message;}}

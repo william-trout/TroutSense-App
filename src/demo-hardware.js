@@ -58,7 +58,7 @@ export class DemoHardware{
  }
  async capture(id,{count=10,includeCurve=false,onBatch=()=>{},cancelled=()=>false,onStatus=()=>{}}={}){
   const s=this.sensor(id),cfg=await this.readDetector(id);let n=0;
-  onStatus('Connected. Requesting fresh radar measurements…');
+  onStatus('Connected. Requesting fresh radar measurements…',{phase:'measurement',deadline:Date.now()+60000});
   while(n<count&&!cancelled()){
    await sleep(70);if(cancelled())break;
    const mm=Math.round(demoAdvertisement(s,this.step,this.now).reading.distanceMm+Math.sin(n)*1.5),seq=++this.diagnosticSequence;

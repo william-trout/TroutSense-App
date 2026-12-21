@@ -77,6 +77,8 @@ export class DemoCloud {
  registered(id){return this.#registered.has(id);}
  covered(relays){return relays.some(r=>this.owned(r.id)&&r.provisioned&&r.tankIds.length);}
  releaseRelay(id,claimedAt){return map(this.#request('POST','/relays/'+id+'/release',{claimedAt}),result=>{this.#registered.delete(id);this.#devices.delete(id);this.#relayState.delete(id);return result;});}
+ grantMonitoring(installationId){return this.#request('POST','/monitoring',{installationId});}
+ revokeAllMonitoring(){return this.#request('DELETE','/monitoring/all');}
  reportDeviceVersions(app,sensors){return this.#request('POST','/device-versions',{app,sensors});}
  readAccountConfiguration(){return this.#request('GET','/configuration');}
  saveAccountConfiguration(tanks,revision){return this.#request('PUT','/configuration',{tanks,revision});}

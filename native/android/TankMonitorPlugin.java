@@ -47,7 +47,9 @@ public class TankMonitorPlugin extends Plugin {
     private static String cloudSessionPref(PluginCall call){
         String origin=call.getString("origin","");
         if(!origin.matches("https://[A-Za-z0-9.-]+"))throw new IllegalArgumentException("Invalid Cloud origin");
-        return SESSION_KEY+":"+origin;
+        String purpose=call.getString("purpose","session");
+        if(!purpose.equals("session")&&!purpose.equals("monitor"))throw new IllegalArgumentException("Invalid Cloud credential purpose");
+        return SESSION_KEY+":"+origin+(purpose.equals("session")?"":":monitor");
     }
     @PluginMethod public void saveCloudSession(PluginCall call){
         try{

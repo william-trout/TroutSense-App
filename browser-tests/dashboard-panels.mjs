@@ -27,7 +27,7 @@ try{
   await page.reload();
   await assertPanels(hasTank,hasRelay,!hasTank||!hasRelay);
   assert.equal(await accountState.innerText(),'Not Signed In');
-  assert.match(await account.locator('[data-account-help]').textContent(),/^Sign in to your existing Cloud account/);
+  assert.match(await account.locator('[data-account-help]').textContent(),/^Connect to your existing Cloud account/);
   if(hasRelay){
    // Local relay health must remain accessible without any Cloud session.
    await page.locator('#relays article').getByRole('button',{name:'Health',exact:true}).click();
@@ -127,6 +127,7 @@ try{
  // request a relay credential or write its empty configuration into the account.
  const wife=await browser.newPage({viewport:{width:384,height:832},isMobile:true,hasTouch:true,serviceWorkers:'block'});
  wife.on('pageerror',e=>errors.push(e.message));
+ let monitorRevoked=false;const monitorToken='a'.repeat(64);
  let remoteTank={...tank,id:'remote-tank',name:'Shared Black Tank',sensorMac:'02:00:00:00:00:03'};
  let revision=7,remoteRelay={name:'My Relay',relayId:'020102030405',tankIds:[remoteTank.id],lastSeen:Date.now(),health:null};
  const household={id:'shared-account',name:'household',url:'https://tank-monitor.trout-william-p.workers.dev',email:'household@example.test',relayIds:[remoteRelay.relayId],alerts:{enableEmail:false,email:'household@example.test',enablePush:true}};
@@ -138,6 +139,9 @@ try{
   requests.push(m+' '+path);
   let data;
   if(path==='/sessions'&&m==='POST')data={sessionToken:'viewer-session',account:household};
+  else if(path==='/monitoring'&&m==='POST'){monitorRevoked=false;data={monitorToken,accountId:household.id};}
+  else if(path==='/monitoring'&&m==='GET'){assert.equal(req.headers().authorization,'Bearer '+monitorToken);if(monitorRevoked){await route.fulfill({status:401,headers,json:{error:{code:'MONITOR_REVOKED',message:'Revoked'}}});return;}data={accountId:household.id,configuration:{revision,tanks:[remoteTank]},readings:{[remoteTank.id]:{distanceMm:75,observedAt:Date.now(),batteryPct:91}},alertStates:{},relays:[remoteRelay]};}
+  else if(path==='/monitoring'&&m==='DELETE'){monitorRevoked=true;data={ok:true};}
   else if(path==='/configuration'&&m==='GET')data={revision,tanks:[remoteTank]};
   else if(path==='/configuration'&&m==='PUT'){const value=req.postDataJSON();assert.equal(value.revision,revision);remoteTank=value.tanks[0];revision++;data={revision,tanks:[remoteTank]};}
   else if(path==='/relays/'+remoteRelay.relayId+'/configuration'&&m==='PUT'){const value=req.postDataJSON();assert.deepEqual(value.expectedTankIds,remoteRelay.tankIds);remoteRelay={...remoteRelay,name:value.name,tankIds:value.tanks.map(t=>t.id)};data={ok:true};}
@@ -189,7 +193,18 @@ try{
  assert(requests.includes('GET /readings/latest'));
  assert(!requests.some(r=>r.includes('demo-credential')||r.startsWith('POST /relays')));
  await shared.getByRole('button',{name:'Sign Out',exact:true}).click();
+ await wife.locator('#tanks article').getByText('Shared Black Tank',{exact:true}).waitFor();
+ await wife.waitForFunction(()=>document.querySelector('#cloudAccountSettings [data-account-summary]').textContent==='Not Signed In');
+ await wife.reload();
+ await wife.locator('#tanks article').getByText('Shared Black Tank',{exact:true}).waitFor();
+ assert.equal(await shared.locator('[data-account-summary]').innerText(),'Not Signed In');
+ assert.match(await wife.locator('#tanks article').innerText(),/2.95 in to surface/);
+ assert(requests.includes('GET /monitoring'));
+ await wife.locator('#relays article').getByRole('button',{name:'Health',exact:true}).click();
+ await wife.locator('#relayHealthDialog').waitFor();await wife.locator('#relayHealthClose').click();
+ await wife.locator('#cloudDetails > summary').click();wife.once('dialog',d=>d.accept());await wife.locator('#disconnectMonitoring').click();
  await wife.locator('#tanks article').getByText('Shared Black Tank',{exact:true}).waitFor({state:'hidden'});
+ assert.equal(monitorRevoked,true);
  await wife.close();
  assert.deepEqual(errors,[]);
  console.log('Dashboard disclosure regression passed: startup matrix, consistent account heading, required relay account, sign-out/in, independent manual panels, discovery/reading redraws, add and remove transitions.');
