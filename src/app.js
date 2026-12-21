@@ -1,4 +1,4 @@
-import {DEFAULT_POWER,validPower,samePower} from './power-settings.js';
+import {DEFAULT_POWER,validPower,samePower,legacyPower,validRadarMinutes,freshnessMinutes} from './power-settings.js';
 import {validFirmwareVersion,fetchSensorCatalog,fetchRelayCatalog} from './device-versions.js';
 import {mergeBackgroundReadings} from './background-readings.js';
 import {mergeTankOperation,enqueueTankOperation} from './account-sync.js';
@@ -167,7 +167,7 @@ function dropCloudOnlyTanks(owner){
  for(const t of removed){delete tankMacs[t.id];delete readings[t.id];delete states[t.id];}
  tanks=tanks.filter(t=>!removed.includes(t));persist();
 }
-function definition(t){return t&&tankMacs[t.id]?{id:t.id,name:t.name,color:tankColorKey(t),fullMm:t.fullMm,emptyMm:t.emptyMm,sensorMac:tankMacs[t.id],alert:{...t.alert}}:null;}
+function definition(t){return t&&tankMacs[t.id]?{id:t.id,name:t.name,color:tankColorKey(t),fullMm:t.fullMm,emptyMm:t.emptyMm,sensorMac:tankMacs[t.id],...(validRadarMinutes(t.radarMinutes)?{radarMinutes:t.radarMinutes}:{}),alert:{...t.alert}}:null;}
 function queueTankSync(id,value){
  if(!realAccountMode)return;
  const owner=demoCloud?.active??tankCloudOwners[id];if(!owner)return;
@@ -269,7 +269,7 @@ const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.te
 const button=(name,fn)=>{const b=el('button',name);b.type='button';b.onclick=()=>run(fn);return b;};
 const run=async fn=>{try{await fn();}catch(e){status(e.message??String(e));}};
 const dialogStatus=()=>{for(const e of document.querySelectorAll('.dialog-status'))e.textContent='';};
-let editingSensor='',diagTank=null,diagSensor='',diagSim=false,diagBusy=false,powerBusy=false,powerLoaded=false,powerMac='';
+let editingSensor='',diagTank=null,diagSensor='',diagSim=false,diagBusy=false,powerBusy=false,powerLoaded=false,powerMac='',powerExpanded=false,powerCurrentRadar=null;
 // Apply defaults on startup and when a panel's configuration condition changes.
 // Telemetry/scan renders must never reopen a panel the user manually collapsed.
 const dashboardDefaults=new Map();
@@ -679,7 +679,7 @@ function tankGraphic(t,p){const ns='http://www.w3.org/2000/svg',svg=document.cre
  for(const y of [24.5,42,59.5])shape('path',{d:'M 7 '+y+' H 18',stroke:'#16343a',opacity:.45});
  if(t.alert.enabled){const y=77-70*t.alert.threshold/100;shape('path',{d:'M 5 '+y+' H 105',stroke:'#b85a15','stroke-width':1.8,'stroke-dasharray':'4 3'});}return svg;}
 function renderTanks(){updateDashboardPanels();const root=$('tanks'),list=realAccountMode?tanks:[...(cloudView?.tanks??[]),...tanks.filter(t=>!cloudView?.tanks.some(c=>c.id===t.id||c.sensorMac===tankMacs[t.id]))],values=realAccountMode?Object.fromEntries([...new Set([...Object.keys(readings),...Object.keys(cloudView?.readings??{})])].map(id=>[id,(readings[id]?.observedAt??0)>=(cloudView?.readings[id]?.observedAt??0)?readings[id]:cloudView.readings[id]])):{...readings,...cloudView?.readings},alertStates=realAccountMode?{...cloudView?.states,...states}:{...states,...cloudView?.states};root.replaceChildren();if(!list.length)root.append(el('p','No tanks configured. Start Bluetooth scan below to discover and set up a sensor.'));
- for(const t of list){const remote=cloudView?.tanks.includes(t),r=values[t.id],p=level(t,r),isFresh=fresh(r,demoMode?demo.now:Date.now()),active=alertStates[t.id]?.active,card=el('article',null,'tank');card.dataset.tankId=t.id;if(active)card.classList.add('alert-active');
+ for(const t of list){const remote=cloudView?.tanks.includes(t),r=values[t.id],p=level(t,r),isFresh=fresh(r,demoMode?demo.now:Date.now(),freshnessMinutes(t.radarMinutes)),active=alertStates[t.id]?.active,card=el('article',null,'tank');card.dataset.tankId=t.id;if(active)card.classList.add('alert-active');
  const head=el('div',null,'tank-head');head.append(el('strong',t.name));card.append(head);
  const layout=el('div',null,'tank-layout'),info=el('div',null,'tank-info');layout.append(tankGraphic(t,p),info);
  const levelRow=el('div',null,'level-row');levelRow.append(el('span',p===null?'—':p.toFixed(1)+'%','level'),el('small',p===null?'No Valid Level':isFresh?'Fill Height':'Last Known • Stale',isFresh?'muted':'warn'));info.append(levelRow);if(r?.batteryPct!=null)info.append(el('div','Battery: '+r.batteryPct+'%','battery tank-detail'));
@@ -738,9 +738,25 @@ $('captureEmptyDistance').onclick=captureEmptyDistance;
 function powerMessage(s){$('powerStatus').textContent=s;}
 function savedPower(mac){const p=load('sensorPowerSettings',{})[mac];return validPower(p)?p:null;}
 function rememberPower(mac,p){if(!mac||!validPower(p))return;const all=load('sensorPowerSettings',{});all[mac]={...p};save('sensorPowerSettings',all);}
+// Store the observed cadence independently of the previous-power-settings backup.
+async function recordRadarForMac(mac,minutes){
+ if(!mac||!validRadarMinutes(minutes))return;
+ const matching=tanks.find(t=>tankMacs[t.id]===mac);
+ if(matching&&matching.radarMinutes!==minutes){
+  const updated={...matching,radarMinutes:minutes};tanks=tanks.map(t=>t.id===matching.id?updated:t);persist();queueTankSync(updated.id,definition(updated));renderTanks();
+  if(demoMode){if(liveDemo&&liveDelivery)liveDelivery.then(()=>deliverDemoRelay());else deliverDemoRelay();}
+ }
+ if(!matching){
+  const remote=cloudView?.tanks.find(t=>t.sensorMac===mac);
+  if(remote&&remote.radarMinutes!==minutes){
+   await saveCloudTankEdit(cloudEditSnapshot(remote.id),{...remote,radarMinutes:minutes});
+   if(remoteTankEdit?.id===remote.id)remoteTankEdit=cloudEditSnapshot(remote.id);
+  }
+ }
+}
 function showPower(p){$('powerRadar').value=p.radarMinutes;$('powerWindow').value=p.windowSeconds;$('powerQuiet').value=p.quietSeconds;}
-function powerControls(){for(const id of ['powerRadar','powerWindow','powerQuiet','powerApply','powerDefaults'])$(id).disabled=powerBusy||!powerLoaded;$('powerRead').disabled=powerBusy||!powerMac;$('powerRestore').disabled=powerBusy||!powerLoaded||!savedPower(powerMac);for(const id of ['cancel','removeTank','tankFirmware'])$(id).disabled=powerBusy;$('tankForm').querySelector('button:not([type])').disabled=powerBusy;}
-function resetPowerEditor(t){powerLoaded=false;powerMac=t?.sensorMac||tankMacs[t?.id]||knownMac(editingSensor,sensorNames)||'';$('tankPowerSettings').open=false;showPower(DEFAULT_POWER);powerMessage(powerMac?'Read the sensor to enable editing.':'Discover this sensor nearby to read or change power settings.');powerControls();}
+function powerControls(){for(const id of ['powerRadar','powerWindow','powerQuiet','powerApply','powerDefaults'])$(id).disabled=powerBusy||!powerLoaded;$('powerRead').disabled=powerBusy||!powerMac;$('powerRestore').disabled=powerBusy||!powerLoaded||!savedPower(powerMac)||(!powerExpanded&&!legacyPower(savedPower(powerMac)));for(const [id,legacy] of [['powerRadar',[5,15,30]],['powerWindow',[5,10]],['powerQuiet',[30,60]]])for(const o of $(id).options)o.disabled=!powerExpanded&&!legacy.includes(Number(o.value));for(const id of ['cancel','removeTank','tankFirmware'])$(id).disabled=powerBusy;$('tankForm').querySelector('button:not([type])').disabled=powerBusy;}
+function resetPowerEditor(t){powerLoaded=false;powerExpanded=false;powerCurrentRadar=null;powerMac=t?.sensorMac||tankMacs[t?.id]||knownMac(editingSensor,sensorNames)||'';$('tankPowerSettings').open=false;showPower(DEFAULT_POWER);powerMessage(powerMac?'Read the sensor to enable editing.':'Discover this sensor nearby to read or change power settings.');powerControls();}
 async function powerOperation(action){
  if(powerBusy||diagBusy||fwBusy||!powerMac)return;
  powerBusy=true;powerControls();let id=editingSensor;
@@ -750,11 +766,11 @@ async function powerOperation(action){
   powerMessage('Connecting to sensor…');
   const current=action==='read'?await ble.readPowerSettings(id,powerMessage):null;
   if(action==='read'&&!current){powerLoaded=false;powerMessage('Power settings require sensor firmware 0.1.15 or later.');return;}
-  if(action==='read'){showPower(current);if(!savedPower(powerMac))rememberPower(powerMac,current);powerLoaded=true;powerMessage(savedPower(powerMac)&&!samePower(savedPower(powerMac),current)?'Sensor settings differ from your saved settings. Restore Previous Power Settings if desired.':'Current settings read.');return;}
+  if(action==='read'){powerExpanded=current.expanded===true;showPower(current);if(!savedPower(powerMac))rememberPower(powerMac,current);powerLoaded=true;powerCurrentRadar=current.radarMinutes;await recordRadarForMac(powerMac,current.radarMinutes);powerMessage((savedPower(powerMac)&&!samePower(savedPower(powerMac),current)?'Sensor settings differ from your saved settings. Restore Previous Power Settings if desired.':'Current settings read.')+(!powerExpanded?' Update sensor firmware to 0.1.16 for more choices.':''));return;}
   const desired=action==='restore'?savedPower(powerMac):action==='defaults'?DEFAULT_POWER:{radarMinutes:Number($('powerRadar').value),windowSeconds:Number($('powerWindow').value),quietSeconds:Number($('powerQuiet').value)};
-  if(!validPower(desired))throw Error('No valid saved settings.');
+  if(!validPower(desired))throw Error('No valid saved settings.');if(!powerExpanded&&!legacyPower(desired))throw Error('Update sensor firmware to 0.1.16 for these settings.');
   // Apply and read back within one Bluetooth connection.
-  const verified=await ble.writePowerSettings(id,desired,powerMessage);showPower(verified);rememberPower(powerMac,verified);powerLoaded=true;powerMessage('Power settings saved and verified on sensor.');
+  const verified=await ble.writePowerSettings(id,desired,powerMessage);showPower(verified);rememberPower(powerMac,verified);powerLoaded=true;powerCurrentRadar=verified.radarMinutes;try{await recordRadarForMac(powerMac,verified.radarMinutes);}catch(e){throw Error('Power settings verified on sensor, but Cloud sync needs attention: '+e.message);}powerMessage('Power settings saved and verified on sensor.');
  }catch(e){powerMessage(e.message??String(e));}
  finally{powerBusy=false;powerControls();scanActive=ble.isScanning();autoAttempted=false;updateScanButton();void autoMonitor();}
 }
@@ -764,7 +780,7 @@ $('editor').addEventListener('cancel',e=>{if(powerBusy)e.preventDefault();});
 function openEditor(t=null,id=''){remoteTankEdit=t&&cloudView?.tanks.includes(t)?cloudEditSnapshot(t.id):null;if(!t&&!id)throw Error('Scan for a sensor first');editingSensor=remoteTankEdit?cloudSensorHandle(t):t?aliases[t.id]??'':id;const f=$('tankForm');dialogStatus();f.elements.id.value=t?.id??'';f.elements.name.value=t?.name??'';colorEdited=!!t;setColorChoice(tankColorKey(t));f.elements.full.value=t?String(+(t.fullMm/25.4).toFixed(4)):'1.5';f.elements.empty.value=t?String(+(t.emptyMm/25.4).toFixed(4)):demoMode?'10':'';$('emptyCaptureStatus').textContent='';if(!t&&!demoMode)captureEmptyDistance();$('setupSensor').textContent=(remoteTankEdit?'Cloud tank · '+t.sensorMac+' · ':demoMode?'Virtual · ':'')+(editingSensor?displaySensorName(editingSensor)+' · Device ID: '+editingSensor:'Cloud tank · no local sensor assigned');$('removeTank').hidden=!t;$('tankFirmware').hidden=demoMode||!t||!editingSensor;$('tankCloudAccount').open=false;resetPowerEditor(t);renderAccountPanels();renderTankRelayChoices(t?.id??'',true);$('editor').showModal();}
 $('tankForm').onsubmit=async e=>{e.preventDefault();try{const f=e.currentTarget.elements,list=remoteTankEdit?.tanks??tanks,old=list.find(x=>x.id===f.id.value),id=old?.id??crypto.randomUUID();
  const color=$('tankColorValue').value;if(!Object.hasOwn(TANK_COLORS,color)){status('Choose a Tank Color.');return;}
- const t={...old,id,name:f.name.value.trim(),color,fullMm:+f.full.value*25.4,emptyMm:+f.empty.value*25.4,alert:old?.alert??{...DEFAULT_ALERT}};
+ const t={...old,...(validRadarMinutes(powerCurrentRadar)?{radarMinutes:powerCurrentRadar}:{}),id,name:f.name.value.trim(),color,fullMm:+f.full.value*25.4,emptyMm:+f.empty.value*25.4,alert:old?.alert??{...DEFAULT_ALERT}};
  if(!validTank(t)){status('Invalid calibration: empty distance must exceed full distance.');return;}if(!old&&(!editingSensor||!devices.has(editingSensor)||assignedTanks(editingSensor).some(t=>t.id!==id))){status('Choose an unassigned discovered sensor.');return;}
  if(cloudAccountBusy||relaySetupBusy){status('Wait for account setup to finish.');return;}
  if(remoteTankEdit){await saveCloudTankEdit(remoteTankEdit,t);remoteTankEdit=null;$('editor').close();return;}
@@ -816,7 +832,7 @@ function onDevice(d){
  acceptReading(t,r,demoMode?'Bluetooth (Simulated)':'Bluetooth');}
 // A provisioned relay owns alert delivery even during cloud/Wi-Fi outages or
 // when the phone signs out. Local Bluetooth can still update the display.
-function relayOwnsAlert(t){return realAccountMode?!!cloudView?.relays.some(r=>r.tankIds.includes(t.id)&&(/^02[A-F0-9]{10}$/.test(r.relayId)||fresh(cloudView.readings[t.id],Date.now(),35))):demoMode&&relays.some(r=>r.provisioned&&demoNetworkValid(r.network)&&demoCloud.registered(r.id)&&r.tankIds.includes(t.id)&&DEMO_SENSORS.some(s=>s.mac===tankMacs[t.id]));}
+function relayOwnsAlert(t){return realAccountMode?!!cloudView?.relays.some(r=>r.tankIds.includes(t.id)&&(/^02[A-F0-9]{10}$/.test(r.relayId)||fresh(cloudView.readings[t.id],Date.now(),freshnessMinutes(t.radarMinutes)))):demoMode&&relays.some(r=>r.provisioned&&demoNetworkValid(r.network)&&demoCloud.registered(r.id)&&r.tankIds.includes(t.id)&&DEMO_SENSORS.some(s=>s.mac===tankMacs[t.id]));}
 function acceptReading(t,r,source){
  const old=readings[t.id];if(sameBurst(old,r)||(old&&r.observedAt<old.observedAt))return;
  readings[t.id]={...r,source};if(relayOwnsAlert(t)){persist();if(!demoCatchingUp)renderTanks();return;}const prior=states[t.id],x=evaluate(t,r,prior,demoMode?demo.now:Date.now(),true),nativeDelivery=!!(androidMonitor&&localNotificationEnabled&&monitoringWanted!==false&&t.alert.enabled);states[t.id]=nativeDelivery?{...x.state,lastSent:prior?.lastSent??null}:x.state;persist();if(!demoCatchingUp)renderTanks();
@@ -1330,7 +1346,7 @@ function renderRelayHealth(){
   if(h.droppedReadings!==undefined)row('Superseded or Rejected Readings',h.droppedReadings);
   for(const t of assigned){
    const reception=h.sensors?.[t.sensorMac??tankMacs[t.id]];if(!reception)continue;
-   const r=el('div',null,'diag-known-row');r.append(el('strong',t.name),el('small',demoAge(reception.observedAt)+' · '+(reception.rssi??'—')+' dBm'+((demoMode?demo.now:Date.now())-reception.observedAt>35*60000?' · No Recent Reception':''),'tank-meta'));sensors.append(r);$('relayHealthReception').hidden=false;
+   const r=el('div',null,'diag-known-row');r.append(el('strong',t.name),el('small',demoAge(reception.observedAt)+' · '+(reception.rssi??'—')+' dBm'+((demoMode?demo.now:Date.now())-reception.observedAt>freshnessMinutes(t.radarMinutes)*60000?' · No Recent Reception':''),'tank-meta'));sensors.append(r);$('relayHealthReception').hidden=false;
   }
  }
  const u=h?.update,job=snap.job,update=realAccountMode?job:job&&relayUpdateBusy(job.state)?job:u,staleJob=realAccountMode&&job?.updatedAt&&Date.now()-job.updatedAt>30*60000,busy=(!staleJob&&relayUpdateBusy(update?.state))||(snap.local&&(demo.relay.busy||demo.relay.restarting));
@@ -1444,7 +1460,7 @@ $('relayRestart').onclick=()=>run(()=>{
  if(!confirm('Restart the relay?'))return;demo.relay.restart(demo.now);deliverDemoRelay();drawDemo();renderRelayHealth();
 });
 function accountTankDefinitions(){
- return tanks.filter(t=>tankMacs[t.id]).map(t=>({id:t.id,name:t.name,color:tankColorKey(t),fullMm:t.fullMm,emptyMm:t.emptyMm,sensorMac:tankMacs[t.id],alert:{...t.alert}}));
+ return tanks.filter(t=>tankMacs[t.id]).map(t=>({id:t.id,name:t.name,color:tankColorKey(t),fullMm:t.fullMm,emptyMm:t.emptyMm,sensorMac:tankMacs[t.id],...(validRadarMinutes(t.radarMinutes)?{radarMinutes:t.radarMinutes}:{}),alert:{...t.alert}}));
 }
 // Provision owns the selected sensor MACs. Merge missing definitions without
 // replacing existing cloud settings, then explicitly save the relay assignment.
@@ -1973,7 +1989,8 @@ async function finishFirmware(s,read,state,requestMeasurement,powerIO){
  describeFirmware(result.state);
  if(!result.confirmed){fwStatus('Firmware '+p.version+' is active, but two valid fresh radar readings were not received. No confirmation sent. Use Retry Verification to retry; no new upload is needed.');return;}
  let powerNotice='';
- if(validPower(p.power)){try{if(!powerIO)throw Error('Power settings transport unavailable.');const restored=await powerIO.writePower(p.power);if(!savedPower(knownMac(fwId,sensorNames)))rememberPower(knownMac(fwId,sensorNames),restored);powerNotice=' Previous power settings restored and verified.';}catch(e){powerNotice=' Power settings not restored automatically; use Restore Previous Power Settings in Tank Setup.';}}
+ if(validPower(p.power)){try{if(!powerIO)throw Error('Power settings transport unavailable.');const restored=await powerIO.writePower(p.power);if(!savedPower(knownMac(fwId,sensorNames)))rememberPower(knownMac(fwId,sensorNames),restored);powerNotice=' Previous power settings restored and verified.';try{await recordRadarForMac(knownMac(fwId,sensorNames),restored.radarMinutes);}catch(e){powerNotice+=' Cloud synchronization needs attention.';}}catch(e){powerNotice=' Power settings not restored automatically; use Restore Previous Power Settings in Tank Setup.';}}
+ if(!validPower(p.power)&&powerIO){try{const actual=await powerIO.readPower();if(actual)await recordRadarForMac(knownMac(fwId,sensorNames),actual.radarMinutes);}catch(e){powerNotice+=' Read Power Settings in Tank Setup to synchronize reporting cadence.';}}
  forgetPendingFirmware();fwProgress(100);
  fwStatus('Firmware '+p.version+' installed and confirmed.'+(result.reading?' Radar readings verified ('+(result.reading.lastMm/25.4).toFixed(2)+' in).':'')+powerNotice+' Update complete. Close to return to MyTanks.');
 }

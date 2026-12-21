@@ -49,7 +49,7 @@ export class DemoHardware{
  }
  advance({manual=false,steps=1,emit=true}={}){this.step+=steps;this.now=this.realClock?Date.now():this.now+steps*DEMO_MINUTES_PER_STEP*MINUTE;if(emit)this.emit({manual});}
  sensor(id){const s=DEMO_SENSORS.find(x=>x.id===id);if(!s)throw Error('Unknown virtual sensor');if(!this.phoneInRange)throw Error('Simulated phone is out of Bluetooth range');return s;}
- async readPowerSettings(id){this.sensor(id);return {...(this.powerSettings.get(id)??DEFAULT_POWER)};}
+ async readPowerSettings(id){this.sensor(id);return {...(this.powerSettings.get(id)??DEFAULT_POWER),expanded:true};}
  async writePowerSettings(id,p){this.sensor(id);if(!validPower(p))throw Error('Invalid power settings.');this.powerSettings.set(id,{...p});return {...p};}
  async readDetector(id){this.sensor(id);return this.configs.get(id)??{activeConfig:encodeDetector(defaults),state:0,revision:0};}
  async applyDetector(id,config,onStatus=()=>{}){

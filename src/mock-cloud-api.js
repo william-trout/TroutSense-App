@@ -156,7 +156,7 @@ export class MockCloudApi {
    if(!Array.isArray(tanks)||tanks.length>50||!tanks.every(t=>validTank(t)&&DEMO_SENSORS.some(s=>s.mac===t.sensorMac))||new Set(tanks.map(t=>t.id)).size!==tanks.length||new Set(tanks.map(t=>t.sensorMac)).size!==tanks.length)reject(400,'INVALID_CONFIGURATION','Invalid tank or sensor configuration.');
    if(b.revision!==a.configurationRevision)reject(409,'CONFIGURATION_CHANGED','Cloud tank settings have changed. Sign in again to review them.');
    // Explicitly allowlist configuration only: no readings, device IDs, or alert history.
-   a.configuration=tanks.map(t=>({id:t.id,name:t.name,color:tankColorKey(t),fullMm:t.fullMm,emptyMm:t.emptyMm,sensorMac:t.sensorMac,alert:{enabled:t.alert.enabled,direction:t.alert.direction,threshold:t.alert.threshold,confirm:t.alert.confirm,repeatMinutes:t.alert.repeatMinutes,hysteresis:t.alert.hysteresis}}));
+   a.configuration=tanks.map(t=>({id:t.id,name:t.name,color:tankColorKey(t),fullMm:t.fullMm,emptyMm:t.emptyMm,sensorMac:t.sensorMac,...(t.radarMinutes!=null?{radarMinutes:t.radarMinutes}:{}),alert:{enabled:t.alert.enabled,direction:t.alert.direction,threshold:t.alert.threshold,confirm:t.alert.confirm,repeatMinutes:t.alert.repeatMinutes,hysteresis:t.alert.hysteresis}}));
    return [200,{tanks:a.configuration,revision:++a.configurationRevision}];
   }
   if(method==='GET'&&p==='/firmware/relay')return [200,{manifest:RELAY_MANIFEST}];

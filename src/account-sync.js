@@ -1,6 +1,6 @@
 // Merge a single durable maintenance operation into an authoritative account
 // snapshot. A stale local change must never erase edits from another phone.
-const fields=t=>t?JSON.stringify([t.id,t.sensorMac,t.name,t.color,t.fullMm,t.emptyMm,t.alert.enabled,t.alert.direction,t.alert.threshold,t.alert.confirm,t.alert.repeatMinutes,t.alert.hysteresis]):null;
+const fields=t=>t?JSON.stringify([t.id,t.sensorMac,t.name,t.color,t.fullMm,t.emptyMm,t.radarMinutes??null,t.alert.enabled,t.alert.direction,t.alert.threshold,t.alert.confirm,t.alert.repeatMinutes,t.alert.hysteresis]):null;
 export function mergeTankOperation(remote,op){
  const current=remote.find(t=>t.id===op.id);
  if(fields(current)===fields(op.value))return {tanks:remote,changed:false};

@@ -134,7 +134,7 @@ export async function applyDetector(id,s,onStatus=()=>{}){const bytes=configByte
  await io.requestMeasurement(); // Apply pending calibration immediately on capable firmware.
  const deadline=Date.now()+90000;while(Date.now()<deadline){const r=await readCfg(io);onStatus(r);if(r.revision!==before.revision&&r.state===3)throw Error('Sensor rejected configuration and restored settings');if(r.revision!==before.revision&&r.state===0){if(r.activeConfig!==s.toLowerCase())throw Error('Active configuration does not match requested settings');return r;}await sleep(500);}throw Error('Settings sent but calibration not confirmed. Read Current Settings before retrying.');});}
 
-export async function readPowerSettings(id,onStatus){return diagSession(id,io=>powerTransport(io.read,io.write,GATT.power).readPower(),onStatus);}
+export async function readPowerSettings(id,onStatus){return diagSession(id,io=>powerTransport(io.read,io.write,GATT.power,GATT.powerRange).readPower(),onStatus);}
 export async function writePowerSettings(id,p,onStatus){return diagSession(id,io=>powerTransport(io.read,io.write,GATT.power).writePower(p),onStatus);}
 
 export async function pairFirmware(){const bt=browser();if(native||!bt?.requestDevice)throw Error('Bluetooth chooser unavailable');const device=await bt.requestDevice({filters:[{namePrefix:'XM126'}],optionalServices:[SMP_SERVICE,OTA_SERVICE,GATT.diagnostics]});authorized.set(device.id,device);return {id:device.id,name:device.name||'XM126'};}

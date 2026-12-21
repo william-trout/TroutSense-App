@@ -1,8 +1,8 @@
 import {hex,imageState} from './smp.js';
 export const firmwareWait=ms=>new Promise(r=>setTimeout(r,ms));
-export const SENSOR_CONNECT_WINDOW_MS=120000;
+export const SENSOR_CONNECT_WINDOW_MS=180000;
 export const SENSOR_RADAR_VERIFY_MS=630000;
-// Cover legacy 70-second and newer 35-second cycles. On Android, wait for the connectable advertisement before starting GATT.
+// Cover up to two 80-second power cycles with bounded retries. On Android, wait for the connectable advertisement before starting GATT.
 // Never retry the operation body (particularly firmware upload) automatically.
 export async function connectSensorWindow(connect,cleanup,{timeout=SENSOR_CONNECT_WINDOW_MS,now=Date.now,wait=firmwareWait,status=()=>{},awaitWindow=null}={}){
  const deadline=now()+timeout;let lastError='';
@@ -29,7 +29,7 @@ export async function connectSensorWindow(connect,cleanup,{timeout=SENSOR_CONNEC
    lastError=e.message??String(e);await cleanup();
    if(/permission|not authorized|bluetooth is disabled|bluetooth is off/i.test(lastError))throw e;
    if(now()>=deadline)break;
-   await wait(Math.min(awaitWindow?250:1500,deadline-now()));
+   await wait(Math.min(250,deadline-now()));
   }
  }while(now()<deadline);
  throw Error('Sensor connection timed out waiting for a configuration window'+(lastError?' ('+lastError+')':'')+'. Keep it powered and nearby.');
