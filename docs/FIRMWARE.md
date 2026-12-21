@@ -1,6 +1,6 @@
 # Firmware compatibility and backlog
 
-Baseline: [rv-test commit 56383662](https://github.com/william-trout/xm126-bthome/tree/56383662e6a28200208bd1e6074169db9fdfe2f1), Actions artifact ID 16843359658. Source inspected, not the binary or the device. main is the older upstream import. The exact flashed image is not yet independently verified.
+Baseline: [rv-test commit 56383662](https://github.com/william-trout/TroutSense-xm126/tree/56383662e6a28200208bd1e6074169db9fdfe2f1), Actions artifact ID 16843359658. Source inspected, not the binary or the device. main is the older upstream import. The exact flashed image is not yet independently verified.
 
 ## Available in baseline
 - BTHome v2 UUID FCD2, unencrypted flag 0x40. Packet ID uint8, battery uint8, MCU temperature signed LE16 /100 C, voltage LE16 /1000 V, valid distance LE16 mm and volume LE32 /1000 L. Missing distance means invalid, NOT zero/empty. Legacy packet 30/31 bytes. Fixed identity BLE address; no embedded serial.
