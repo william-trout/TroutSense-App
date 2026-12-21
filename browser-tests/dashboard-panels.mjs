@@ -28,6 +28,13 @@ try{
   await assertPanels(hasTank,hasRelay,!hasTank||!hasRelay);
   assert.equal(await accountState.innerText(),(hasRelay?'Required':'Optional')+' · Not Signed In');
   assert.match(await account.locator('[data-account-help]').textContent(),hasRelay?/^Required for relay Cloud Notifications/:/^Optional/);
+  if(hasRelay){
+   // Local relay health must remain accessible without any Cloud session.
+   await page.locator('#relays article').getByRole('button',{name:'Health',exact:true}).click();
+   await page.locator('#relayHealthDialog').waitFor();
+   assert.match(await page.locator('#relayHealthStats').innerText(),/Read Local Diagnostics.*No Cloud sign-in required/);
+   await page.locator('#relayHealthClose').click();
+  }
  }
  // Account heading uses exactly the same native disclosure styling as the dashboard.
  for(const viewportWidth of [320,384,768]){
@@ -140,7 +147,7 @@ try{
  for(let i=0;i<100&&remoteTank.alert.threshold!==92;i++)await new Promise(r=>setTimeout(r,100));
  assert.equal(remoteTank.alert.threshold,92);assert.equal(remoteTank.alert.enabled,true);
  await wife.locator('#relays article').getByRole('button',{name:'Health',exact:true}).click();
- await wife.locator('#relayHealthDialog').waitFor();assert.match(await wife.locator('#relayHealthStats').innerText(),/No report available/);
+ await wife.locator('#relayHealthDialog').waitFor();assert.match(await wife.locator('#relayHealthStats').innerText(),/Read Local Diagnostics.*No Cloud sign-in required/);
  await wife.locator('#relayHealthClose').click();
  await wife.locator('#relays article').getByRole('button',{name:'Setup',exact:true}).click();
  await wife.locator('#relayForm [name=name]').fill('Our RV');
