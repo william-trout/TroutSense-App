@@ -19,6 +19,7 @@ import {TANK_COLORS,defaultTankColor,tankColorKey,tankColor} from './tank-colors
 import './style.css';
 import {submitSupportMessage} from './support-message.js';
 import {installModalScrollLock} from './modal-scroll.js';
+import {setupPwaInstall} from './pwa-install.js';
 import {fields,defaults,decodeDetector,encodeDetector} from './detector.js';
 import * as realBle from './ble.js';
 import {ownershipCode} from './relay-secure.js';
@@ -66,6 +67,7 @@ for(const links of document.querySelectorAll('[data-recovery-links]')){
 }
 const cloudEnvironment=deployment.environment==='staging'?'Staging':'Production';
 installModalScrollLock();
+setupPwaInstall({native:Capacitor.isNativePlatform(),demo:demoMode});
 function persistentVirtualRelayMac(){
  const key='tankMonitor.virtualRelayMac';
  try{

@@ -118,3 +118,44 @@ jobs:
           name: tank-monitor-release-aab
           path: android/app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error
+  release:
+    name: Publish verified Android APK
+    needs: [web, android]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: public-android-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: tank-monitor-release-apk
+          path: release-apk
+      - name: Publish signed APK and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="tank-monitor-v$version"
+          # A slow build must not replace a newer release.
+          head="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "Main advanced; the newer build will publish its release."
+            exit 0
+          fi
+          if gh release view "$tag" --json isDraft,assets > existing-release.json 2>/dev/null; then
+            node -e 'const r=require("./existing-release.json");if(r.isDraft||!["TroutSense-Tank-Monitor.apk","TroutSense-Tank-Monitor.apk.sha256"].every(n=>r.assets.some(a=>a.name===n)))process.exit(1)'
+            echo "Version $version is already published; no asset overwritten."
+            exit 0
+          fi
+          mv release-apk/app-release.apk release-apk/TroutSense-Tank-Monitor.apk
+          (cd release-apk && sha256sum TroutSense-Tank-Monitor.apk > TroutSense-Tank-Monitor.apk.sha256)
+          gh release create "$tag" release-apk/TroutSense-Tank-Monitor.apk release-apk/TroutSense-Tank-Monitor.apk.sha256 \
+            --target "$GITHUB_SHA" --latest --title "Tank Monitor $version" \
+            --notes "Signed Android APK built from commit $GITHUB_SHA after automated tests and signature verification. Current distribution connects to the staging Cloud service for product testing."
