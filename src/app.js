@@ -38,7 +38,29 @@ rememberDemoApiMode(demoMode?(liveDemo?'live':'mock'):null);
 const selectedCloudUrl=demoMode&&!liveDemo?DEFAULT_CLOUD_URL:deployment.cloudUrl;
 // Remove obsolete pre-provision proofs left by v0.1.66.
 try{sessionStorage.removeItem('tankMonitor.liveDemoRegistration');}catch{}
-for(const links of document.querySelectorAll('[data-recovery-links]')){links.hidden=demoMode&&!liveDemo;if(!links.hidden){links.querySelector('[data-forgot-username]').href=deployment.cloudUrl+'/forgot-username';links.querySelector('[data-forgot-password]').href=deployment.cloudUrl+'/forgot-password';links.querySelector('[data-account-settings]').href=deployment.cloudUrl+'/account';}}
+const emulatedAccountActions=demoMode&&!liveDemo;
+const accountActionHelp={
+ 'forgot-username':['Forgot Username','Sends an email to the Recovery Email address for the account listing your username(s).'],
+ 'forgot-password':['Forgot Password','Sends a password reset link to the Recovery Email address for this account.'],
+ 'account-settings':['Account Settings','Redirects to your Cloud Account where you can see and change your account username, password, devices, and notification settings, but not Sensor Alerts.'],
+ 'delete-account':['Delete Account','Removes all information associated with your account, including usernames, passwords, devices, and notification settings.']
+};
+function showDemoAccountAction(action){
+ const [title,message]=accountActionHelp[action];
+ $('demoAccountActionTitle').textContent=title;
+ $('demoAccountActionMessage').textContent=message;
+ $('demoAccountActionDialog').showModal();
+}
+for(const links of document.querySelectorAll('[data-recovery-links]')){
+ links.hidden=false;
+ for(const [action,path] of [['forgot-username','/forgot-username'],['forgot-password','/forgot-password'],['account-settings','/account']]){
+  const link=links.querySelector('[data-'+action+']');
+  if(emulatedAccountActions){
+   link.href='#demoAccountActionDialog';link.removeAttribute('target');
+   link.onclick=e=>{e.preventDefault();showDemoAccountAction(action);};
+  }else link.href=deployment.cloudUrl+path;
+ }
+}
 const cloudEnvironment=deployment.environment==='staging'?'Staging':'Production';
 installModalScrollLock();
 function persistentVirtualRelayMac(){
@@ -961,7 +983,7 @@ function renderAccountPanels(){
   if(panel.dataset.identity!==identity){panel.dataset.identity=identity;resetAccountFields(panel,account);}
   for(const control of panel.querySelector('[data-account-fields]').querySelectorAll('input,button'))control.disabled=!cloudAccountAvailable||cloudAccountBusy;
   const signOut=panel.querySelector('[data-account-signout]');signOut.hidden=!account;signOut.disabled=cloudAccountBusy||relaySetupBusy;
-  const remove=panel.querySelector('[data-account-delete]');remove.hidden=!account;remove.disabled=cloudAccountBusy||relaySetupBusy||cloudSaveBusy||remoteWriteBusy;
+  const remove=panel.querySelector('[data-account-delete]');remove.hidden=!account&&!emulatedAccountActions;remove.disabled=cloudAccountBusy||relaySetupBusy||cloudSaveBusy||remoteWriteBusy;
  }
 }
 function clearCloudCredentials(){
@@ -1025,13 +1047,15 @@ for(const panel of optionalAccountPanels){
 }
 $('editor').addEventListener('close',()=>{remoteTankEdit=null;$('tankCloudAccount').open=false;resetAccountFields($('tankCloudAccount'),demoCloud?.account);});
 for(const panel of optionalAccountPanels)panel.querySelector('[data-account-delete]').onclick=()=>{
+ if(emulatedAccountActions){showDemoAccountAction('delete-account');return;}
  if(!demoCloud?.signedIn||cloudAccountBusy||relaySetupBusy||cloudSaveBusy||remoteWriteBusy)return;
  const f=$('deleteAccountForm');f.reset();$('deleteAccountError').textContent='';$('deleteAccountName').textContent=demoCloud.account.name;$('deleteAccountDialog').showModal();
 };
+$('demoAccountActionClose').onclick=()=>$('demoAccountActionDialog').close();
 $('cancelDeleteAccount').onclick=()=>$('deleteAccountDialog').close();
 $('deleteAccountDialog').addEventListener('cancel',e=>{if(accountDeletionBusy)e.preventDefault();});
 $('deleteAccountForm').onsubmit=async e=>{
- e.preventDefault();if(!demoCloud?.signedIn||cloudAccountBusy||relaySetupBusy||cloudSaveBusy||remoteWriteBusy)return;
+ e.preventDefault();if(emulatedAccountActions||!demoCloud?.signedIn||cloudAccountBusy||relaySetupBusy||cloudSaveBusy||remoteWriteBusy)return;
  const f=e.currentTarget,owner=demoCloud.active,relayIds=new Set(demoCloud.account.relayIds);
  accountDeletionBusy=cloudAccountBusy=true;renderAccountPanels();$('deleteAccountError').textContent='';
  const controls=[...f.querySelectorAll('button,input')];for(const x of controls)x.disabled=true;

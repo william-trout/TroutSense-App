@@ -11,6 +11,28 @@ try{
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto(base+'?demo=1');assert.equal(await page.locator('#demoSettings').getAttribute('open'),null);await page.locator('#demoSettings > summary').click();
  const settings=page.locator('#cloudAccountSettings');
+ const helpDialog=page.locator('#demoAccountActionDialog');
+ const explanations=[
+  ['[data-forgot-username]','Forgot Username',/Recovery Email.*username\(s\)/],
+  ['[data-forgot-password]','Forgot Password',/password reset link.*Recovery Email/],
+  ['[data-account-settings]','Account Settings',/username, password, devices, and notification settings, but not Sensor Alerts/],
+  ['[data-account-delete]','Delete Account',/Removes all information.*usernames, passwords, devices, and notification settings/]
+ ];
+ const explain=async panel=>{
+  for(const [selector,title,message] of explanations){
+   await panel.locator(selector).click();
+   await helpDialog.waitFor();
+   assert.equal(await helpDialog.locator('h2').innerText(),title);
+   assert.match(await helpDialog.locator('#demoAccountActionMessage').innerText(),message);
+   assert.equal(await page.locator('#deleteAccountDialog').isVisible(),false);
+   await helpDialog.getByRole('button',{name:'Close',exact:true}).click();
+   await helpDialog.waitFor({state:'hidden'});
+  }
+ };
+ await settings.locator('summary').click();
+ await explain(settings);
+ assert.match(await settings.locator('summary').innerText(),/Not Signed In/);
+ await settings.locator('summary').click();
  await page.locator('#cloudDetails > summary').click();
  assert.equal(await page.locator('#cloudSignIn').isVisible(),true);
  assert.equal(await page.locator('#cloudAlerts').isHidden(),true);
@@ -47,6 +69,8 @@ try{
  // A signed-in panel still offers account fields; the password is never populated.
  await tankPanel.locator('summary').click();
  assert.equal(await tankPanel.locator('[data-account-name]').inputValue(),'shared-demo');
+ await explain(tankPanel);
+ assert.match(await tankPanel.locator('summary').innerText(),/shared-demo/);
  assert.equal(await tankPanel.locator('[data-account-password]').isVisible(),true);
  assert.equal(await tankPanel.locator('[data-account-password]').inputValue(),'');
  const password=tankPanel.locator('[data-account-password]');
@@ -143,6 +167,18 @@ try{
  assert.equal(await page.locator('#relayTankChoices input:checked').count(),1);
  assert.match(await page.locator('#relayTankChoices label').filter({has:page.locator('input:checked')}).innerText(),/Relay Water/);
  await page.locator('#cancelRelay').click();
+ // Live API Demo uses the actual Cloud navigation, not the explanatory dialogs.
+ const live=await browser.newPage({viewport:{width:384,height:832},isMobile:true,hasTouch:true,serviceWorkers:'block'});
+ await live.goto(base+'?demo=1&demoApi=live');
+ const livePanel=live.locator('#cloudAccountSettings');await livePanel.locator('summary').click();
+ for(const [selector,path] of [['[data-forgot-username]','/forgot-username'],['[data-forgot-password]','/forgot-password'],['[data-account-settings]','/account']]){
+  const link=livePanel.locator(selector);assert.equal(await link.isVisible(),true);
+  assert.equal(new URL(await link.getAttribute('href')).pathname,path);
+  assert.equal(await link.getAttribute('target'),'_blank');
+ }
+ assert.equal(await livePanel.locator('[data-account-delete]').isHidden(),true);
+ assert.equal(await live.locator('#demoAccountActionDialog').isVisible(),false);
+ await live.close();
  assert.deepEqual(errors,[]);
  console.log('Cloud account browser checks passed');
 }finally{await browser?.close();server?.kill();}

@@ -167,6 +167,13 @@ try{
  assert.equal(remoteRelay.name,'Our RV');
 
  assert.equal(await wife.locator('#cloudSetup').isVisible(),true);
+ await shared.locator('summary').click();
+ assert.equal(await shared.locator('[data-account-delete]').isVisible(),true);
+ await shared.locator('[data-account-delete]').click();
+ await wife.locator('#deleteAccountDialog').waitFor();
+ assert.equal(await wife.locator('#demoAccountActionDialog').isVisible(),false);
+ await wife.locator('#cancelDeleteAccount').click();
+ assert(!requests.some(r=>r==='POST /accounts/current/delete'));
  assert(requests.includes('GET /readings/latest'));
  assert(!requests.some(r=>r.includes('demo-credential')||r.startsWith('POST /relays')));
  await shared.getByRole('button',{name:'Sign Out',exact:true}).click();
