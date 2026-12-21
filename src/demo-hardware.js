@@ -1,3 +1,4 @@
+import {DEFAULT_POWER,validPower} from './power-settings.js';
 import {decodeBTHome,hex,configBytes} from './protocol.js';
 import {defaults,encodeDetector} from './detector.js';
 import {DEMO_MINUTES_PER_STEP} from './demo.js';
@@ -35,7 +36,7 @@ export class DemoHardware{
  constructor(now=Date.now(),{relayId=DEMO_RELAY_ID,realClock=false}={}){
   this.relayId=relayId;this.realClock=realClock;
   this.start=now;this.now=now;this.step=0;this.active=false;this.phoneInRange=true;this.phonePaused=false;this.relayOnline=false;
-  this.relay=new VirtualRelay(now);this.events=[];this.queue=new Map();this.delivered=new Map();this.configs=new Map();this.diagnosticSequence=0;
+  this.relay=new VirtualRelay(now);this.events=[];this.queue=new Map();this.delivered=new Map();this.configs=new Map();this.powerSettings=new Map();this.diagnosticSequence=0;
  }
  capabilities(){return {native:true,secure:true,bluetooth:true,direct:true,pair:true};}
  isScanning(){return this.active;}
@@ -48,6 +49,8 @@ export class DemoHardware{
  }
  advance({manual=false,steps=1,emit=true}={}){this.step+=steps;this.now=this.realClock?Date.now():this.now+steps*DEMO_MINUTES_PER_STEP*MINUTE;if(emit)this.emit({manual});}
  sensor(id){const s=DEMO_SENSORS.find(x=>x.id===id);if(!s)throw Error('Unknown virtual sensor');if(!this.phoneInRange)throw Error('Simulated phone is out of Bluetooth range');return s;}
+ async readPowerSettings(id){this.sensor(id);return {...(this.powerSettings.get(id)??DEFAULT_POWER)};}
+ async writePowerSettings(id,p){this.sensor(id);if(!validPower(p))throw Error('Invalid power settings.');this.powerSettings.set(id,{...p});return {...p};}
  async readDetector(id){this.sensor(id);return this.configs.get(id)??{activeConfig:encodeDetector(defaults),state:0,revision:0};}
  async applyDetector(id,config,onStatus=()=>{}){
   configBytes(config);const prior=await this.readDetector(id);const r={activeConfig:config.toLowerCase(),state:0,revision:prior.revision+1};
