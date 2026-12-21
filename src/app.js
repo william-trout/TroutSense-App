@@ -1,4 +1,5 @@
 import {CloudMonitor} from './cloud-monitor.js';
+import {refreshAfterPending} from './foreground-refresh.js';
 import {newestReading,onDemandReading,nativeReadingConfig,pendingRelayCloudStatus,readNowCountdown} from './reading-policy.js';
 import {DEFAULT_POWER,validPower,samePower,legacyPower,validRadarMinutes,freshnessMinutes} from './power-settings.js';
 import {validFirmwareVersion,fetchSensorCatalog,fetchRelayCatalog} from './device-versions.js';
@@ -1017,7 +1018,7 @@ $('scan').onclick=()=>startMonitoring({manual:true});
 $('resumeScan').onclick=()=>startMonitoring({manual:true,restart:ble.isScanning()});
 $('stopMonitoring').onclick=()=>run(async()=>{if(!ble.isScanning())return;if(!confirm('Stop receiving Bluetooth readings and local tank alerts on this device?'))return;monitoringWanted=false;save('monitoringWanted',false);await syncNativeMonitor();await ble.stop();scanError='';updateScanButton();status('Bluetooth monitoring stopped. Last readings retained.');});
 document.addEventListener('visibilitychange',()=>{if(demoMode){if(document.hidden)backgroundDemo();else resumeDemo();}if(!document.hidden)foregroundMonitoring();else updateScanButton();});
-window.addEventListener('focus',()=>{if(!document.hidden)void refreshNativeReadings(true);if(!document.hidden&&!scanStarting){if(!ble.isScanning())autoMonitor();updateScanButton();}});
+window.addEventListener('focus',foregroundMonitoring);
 window.addEventListener('pageshow',()=>{if(!document.hidden){if(demoMode)resumeDemo();foregroundMonitoring();}});
 setInterval(()=>{
  void refreshNativeReadings();updateScanButton();
@@ -2205,14 +2206,12 @@ renderAccountPanels();
 async function restoreCloudAccount(){
  if(!rememberedSession||demoCloud.signedIn||cloudAccountBusy)return;
  cloudAccountBusy=true;renderAccountPanels();
- try{if(await demoCloud.restoreSession(deployment.cloudUrl)){remoteViewer=true;clearCloudCredentials();renderCloud();await refreshRemoteCloud();try{await reconcileCloudPushOwner(demoCloud);}catch{}}}
+ try{if(await demoCloud.restoreSession(deployment.cloudUrl)){remoteViewer=true;clearCloudCredentials();renderCloud();await refreshAfterPending(()=>remoteRefresh,refreshRemoteCloud);try{await reconcileCloudPushOwner(demoCloud);}catch{}}}
  catch(error){status('Cloud session could not be restored. '+error.message);}
  finally{cloudAccountBusy=false;renderAccountPanels();}
 }
-void restoreCloudAccount();void refreshRemoteCloud();window.addEventListener('online',()=>{void restoreCloudAccount();void refreshRemoteCloud();});
-// After all UI and operation state has initialized, use the same path as manual scanning.
+window.addEventListener('online',foregroundMonitoring);
 for(const id of ['diagDialog','fwDialog'])$(id).addEventListener('close',foregroundMonitoring);
-foregroundMonitoring();
 
 
 
@@ -2245,3 +2244,5 @@ supportForm.addEventListener('submit',async e=>{
   finally{supportSending=false;$('sendSupport').disabled=false;$('cancelSupport').disabled=false;}
 });
 
+// Cold launches, visibility changes, and restored app focus share the same refresh path.
+foregroundMonitoring();
