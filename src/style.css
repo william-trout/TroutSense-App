@@ -115,3 +115,6 @@ button.tank-color-choice{min-width:0;min-height:50px;padding:4px 1px;font-size:c
 .tank-color-swatch{width:22px;height:19px;max-width:100%}
 
 .header-actions{display:flex;align-items:center;gap:10px;flex-shrink:0}#installPwa{border:1px solid #b1dedc;background:#fff;color:#124c52;font-size:.82rem;font-weight:700;padding:5px 10px;min-height:36px}.pwa-install-help{background:white;border:1px solid #d5e1e3;border-radius:8px;margin:2px 0 10px;padding:12px;font-size:.9rem}@media(max-width:340px){.header-actions{gap:5px}#installPwa{padding:4px 6px}header{padding-inline:12px}}
+
+/* Compact the Tank Setup fields without changing their units or precision. */
+.tank-distance-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.tank-distance-fields label{min-width:0;font-size:clamp(.72rem,3.5vw,.94rem);white-space:nowrap}.tank-distance-fields input{min-width:0;width:100%;font-size:1rem}.scan-title strong{min-width:0;overflow-wrap:anywhere}#setupSensor{overflow-wrap:anywhere}

@@ -152,8 +152,17 @@ try{
   const nearby=page.locator('#nearbyDevicesPanel');
   if(!await nearby.evaluate(e=>e.open))await nearby.locator('summary').first().click();
   const card=page.locator('#devices .scan-device').filter({hasText:'02:00:00:00:00:'+suffix});
+  const mac='02:00:00:00:00:'+suffix;
+  assert.equal((await card.innerText()).split(mac).length,2,'show the MAC once in Nearby Devices');
   await card.getByRole('button',{name:'Set Up Tank'}).click();
+  const identity=await page.locator('#setupSensor').innerText();
+  assert.equal(identity.split(mac).length,2,'show the MAC once in Tank Setup');
+  assert.doesNotMatch(identity,/Device ID:/);
+  const full=await page.locator('#tankForm input[name=full]').boundingBox(),empty=await page.locator('#tankForm input[name=empty]').boundingBox();
+  assert.ok(full&&empty&&Math.abs(full.y-empty.y)<1&&full.x+full.width<=empty.x,'distance fields are side by side');
   await page.locator('#tankForm input[name=name]').fill(name);
+  assert.equal(await page.locator('#tankRelaySetup').evaluate(e=>e.open),false);
+  await page.locator('#tankRelaySetup summary').click();
   const choice=page.locator('#tankRelayChoices input');
   assert.equal(await choice.isChecked(),true);
   if(!useRelay)await choice.uncheck();
