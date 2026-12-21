@@ -88,9 +88,9 @@ function nativeWindow(id){
  if(!sensorWindowMonitor)return null;
  return ms=>sensorWindowMonitor.awaitSensorWindow({address:id.toUpperCase(),timeout:ms});
 }
-async function diagSession(id,fn){
+async function diagSession(id,fn,onStatus=()=>{}){
  if(native){await initialize();await stop();try{
- await connectSensorWindow(ms=>BleClient.connect(id,()=>{},{timeout:ms}),async()=>{try{await BleClient.disconnect(id);}catch{}},{awaitWindow:nativeWindow(id)});
+ await connectSensorWindow(ms=>BleClient.connect(id,()=>{},{timeout:ms}),async()=>{try{await BleClient.disconnect(id);}catch{}},{awaitWindow:nativeWindow(id),status:onStatus});
  const io={read:ch=>BleClient.read(id,GATT.diagnostics,ch),write:(ch,d)=>BleClient.write(id,GATT.diagnostics,ch,d)};
  return await fn({...io,requestMeasurement:measurementRequest(io.read,io.write)});
  }finally{try{await BleClient.disconnect(id);}catch{}}}
@@ -99,7 +99,7 @@ async function diagSession(id,fn){
  const device=authorized.get(id);if(!device)throw Error('Pair the sensor in Diagnostics first.');
  if(device.id!==id)throw Error('Selected device does not match this tank. No connection or settings changed. Choose its assigned sensor or use native app.');
  authorized.set(id,device);
- await stop();try{const server=await connectSensorWindow(ms=>firmwareStep(device.gatt.connect(),'Connecting to sensor',ms),async()=>{try{device.gatt.disconnect();}catch{}}),service=await server.getPrimaryService(GATT.diagnostics),chars=new Map();
+ await stop();try{const server=await connectSensorWindow(ms=>firmwareStep(device.gatt.connect(),'Connecting to sensor',ms),async()=>{try{device.gatt.disconnect();}catch{}},{status:onStatus}),service=await server.getPrimaryService(GATT.diagnostics),chars=new Map();
  const characteristic=async ch=>{if(!chars.has(ch))chars.set(ch,await service.getCharacteristic(ch));return chars.get(ch);};
  const io={read:async ch=>(await characteristic(ch)).readValue(),write:async(ch,d)=>{const c=await characteristic(ch);return c.writeValueWithResponse?c.writeValueWithResponse(d):c.writeValue(d);}};
  return await fn({...io,requestMeasurement:measurementRequest(io.read,io.write)});
@@ -110,21 +110,23 @@ async function readCurve(io,snapshot){let points=[],seq,total,flags;for(let page
 export async function capture(id,{count=10,includeCurve=false,onBatch=()=>{},cancelled=()=>false,onStatus=()=>{}}={}){
  return diagSession(id,async io=>{
  const deadline=Date.now()+180000;let last=null,n=0,requestedAt=0,supported,tries=0;
+  onStatus('Connected. Requesting fresh radar measurements…');
  while(n<count&&!cancelled()&&Date.now()<deadline){
  let snapshot;try{snapshot=decodeSnapshot(await io.read(GATT.snapshot));}catch(e){if(!/not ready or inconsistent/i.test(e.message))throw e;}
  // Use the initial sequence only as a baseline when on-demand is available.
  if(supported===undefined){
   supported=await io.requestMeasurement();requestedAt=Date.now();tries=1;
   if(supported){last=snapshot?.seq??null;onStatus('Requesting fresh radar measurements…');await sleep(700);continue;}
-  onStatus('Older sensor firmware: waiting for scheduled measurements. Update sensor firmware for faster diagnostics.');
+  throw Error('This sensor firmware does not support on-demand readings. Update sensor firmware, then retry.');
  }
  if(snapshot&&snapshot.seq!==last){last=snapshot.seq;const batch={...snapshot,...await readCfg(io),ts:Date.now()};if(includeCurve){try{batch.curve=await readCurve(io,snapshot);}catch(e){batch.curveError=e.message;}}
  onBatch(batch,++n);tries=0;requestedAt=0;}
  if(supported&&n<count&&!cancelled()&&(!requestedAt||Date.now()-requestedAt>=15000)&&tries<4){
   await io.requestMeasurement();requestedAt=Date.now();tries++;
  }
- if(n<count&&!cancelled())await sleep(700);
- }return {count:n,stopped:cancelled(),timedOut:n<count&&!cancelled()};});
+ if(supported&&tries>=4&&Date.now()-requestedAt>=15000)break;
+  if(n<count&&!cancelled())await sleep(700);
+ }return {count:n,stopped:cancelled(),timedOut:n<count&&!cancelled()};},onStatus);
 }
 export async function readDetector(id){return diagSession(id,readCfg);}
 export async function applyDetector(id,s,onStatus=()=>{}){const bytes=configBytes(s);return diagSession(id,async io=>{const before=await readCfg(io);if(before.state===1||before.state===2)throw Error('Sensor is already applying settings');for(let part=0;part<2;part++){const a=new Uint8Array(13);a[0]=part;a.set(bytes.slice(part*12,part*12+12),1);await io.write(GATT.config,view(a));}

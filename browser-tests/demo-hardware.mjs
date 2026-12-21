@@ -180,10 +180,20 @@ try{
  assert.equal(await page.locator('#demoRelayWiFi').isEnabled(),true);
  assert.equal(await page.locator('#demoRelayWiFi').innerText(),'Pause Wi-Fi');
  await page.locator('#demoRelayWiFi').click(); // freeze the clock while testing diagnostics
+ // Demo relay diagnostics are directly accessible without an ownership code.
+ await page.locator('#relays article').first().getByRole('button',{name:'Health',exact:true}).click();
+ await page.locator('#relayReadLocalDiagnostics').click();
+ assert.match(await page.locator('#relayLocalDiagnosticResult').innerText(),/Firmware .*Simulated/);
+ await page.locator('#relayHealthAuth > summary').click();
+ await page.locator('#relayHealthCode').fill('DEMO-0010');
+ await page.locator('#relayReadLegacyDiagnostics').click();
+ assert.match(await page.locator('#relayLocalDiagnosticResult').innerText(),/Firmware .*Simulated/);
+ await page.locator('#relayHealthClose').click();
  // A virtual connection uses the existing diagnostics dialog.
- await page.locator('summary').filter({hasText:/^Diagnostics$/}).click();
+ await page.locator('summary').filter({hasText:/^Sensor Diagnostics$/}).click();
  await page.locator('#diagTarget').selectOption('demo-sensor-1');
  await page.locator('#openDiag').click();
+ await page.getByText('10 of 10 readings',{exact:true}).waitFor();
  await page.getByText('Detector Settings',{exact:true}).and(page.locator('summary')).click();
  await page.locator('#cfgRead').click();
  await page.waitForFunction(()=>document.getElementById('cfgStatus').textContent.includes('Ready · revision'));

@@ -35,7 +35,7 @@ export class DemoHardware{
  constructor(now=Date.now(),{relayId=DEMO_RELAY_ID,realClock=false}={}){
   this.relayId=relayId;this.realClock=realClock;
   this.start=now;this.now=now;this.step=0;this.active=false;this.phoneInRange=true;this.phonePaused=false;this.relayOnline=false;
-  this.relay=new VirtualRelay(now);this.events=[];this.queue=new Map();this.delivered=new Map();this.configs=new Map();
+  this.relay=new VirtualRelay(now);this.events=[];this.queue=new Map();this.delivered=new Map();this.configs=new Map();this.diagnosticSequence=0;
  }
  capabilities(){return {native:true,secure:true,bluetooth:true,direct:true,pair:true};}
  isScanning(){return this.active;}
@@ -53,11 +53,12 @@ export class DemoHardware{
   configBytes(config);const prior=await this.readDetector(id);const r={activeConfig:config.toLowerCase(),state:0,revision:prior.revision+1};
   this.configs.set(id,r);onStatus(r);return r;
  }
- async capture(id,{count=10,includeCurve=false,onBatch=()=>{},cancelled=()=>false}={}){
+ async capture(id,{count=10,includeCurve=false,onBatch=()=>{},cancelled=()=>false,onStatus=()=>{}}={}){
   const s=this.sensor(id),cfg=await this.readDetector(id);let n=0;
+  onStatus('Connected. Requesting fresh radar measurements…');
   while(n<count&&!cancelled()){
    await sleep(70);if(cancelled())break;
-   const mm=Math.round(demoAdvertisement(s,this.step,this.now).reading.distanceMm+Math.sin(n)*1.5),seq=this.step*100+n+1;
+   const mm=Math.round(demoAdvertisement(s,this.step,this.now).reading.distanceMm+Math.sin(n)*1.5),seq=++this.diagnosticSequence;
    const batch={seq,filteredMm:mm,config:cfg.activeConfig,...cfg,ts:this.now,
     frames:Array.from({length:6},(_,i)=>({flags:0,peaks:[{mm:mm+(i-3)*.2,db:-14-i*.1,selected:true},{mm:mm+50,db:-26,selected:false}]}))};
    if(includeCurve)batch.curve={seq,flags:0,matchesSnapshot:true,points:Array.from({length:25},(_,i)=>({mm:mm-48+i*4,magnitude:Math.round(200+1500*Math.exp(-((i-12)**2)/6)),subsweep:0,profile:1}))};

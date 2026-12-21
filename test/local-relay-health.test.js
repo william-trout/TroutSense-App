@@ -45,9 +45,9 @@ test('Cloud repair remains inaccessible signed out, and undiscovered unowned rel
  });
  test('relay health has unboxed diagnostics, optional reception, and no duplicate saved relay health action',()=>{
  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
- assert.match(html,/<details id="relayHealthLocal" hidden><summary>Local Diagnostics<\/summary>/);
+ assert.match(html,/<div id="relayHealthLocal"><button id="relayReadLocalDiagnostics"/);
  assert.match(html,/<div id="relayHealthReception" hidden>/);
- assert.match(html,/<summary>Protected Actions<\/summary>/);
+ assert.match(html,/<\/div><details id="relayHealthAuth"><summary>Protected Actions<\/summary>/);
  assert.doesNotMatch(html,/<label>Cloud URL/);
  assert.match(app,/if\(!demoMode&&!r&&!cloudView\?\.relays\.some\(c=>c\.relayId===id\)\)card\.append\(button\('Health'/);
  });

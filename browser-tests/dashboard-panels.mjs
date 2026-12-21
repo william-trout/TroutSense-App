@@ -33,8 +33,8 @@ try{
    await page.locator('#relays article').getByRole('button',{name:'Health',exact:true}).click();
    await page.locator('#relayHealthDialog').waitFor();
    assert.equal(await page.locator('#relayHealthStats').innerText(),'');
-   assert.equal(await page.locator('#relayHealthLocal > summary').innerText(),'Local Diagnostics');
-   await page.locator('#relayHealthLocal > summary').click();
+   assert.equal(await page.locator('#relayReadLocalDiagnostics').isVisible(),true);
+   assert.equal(await page.locator('#relayHealthDialog > #relayHealthAuth > summary').innerText(),'Protected Actions');
    assert.equal(await page.locator('#relayReadLocalDiagnostics').isEnabled(),true);
    assert.equal(await page.locator('#relayHealthCode').isVisible(),false);
    await page.locator('#relayHealthClose').click();
@@ -49,8 +49,8 @@ try{
    return [read('myTanksPanel'),read('cloudAccountSettings')];
   });
   assert.deepEqual(styles[0],styles[1]);
-  const headingSizes=await page.locator('details:not(#relayHealthAuth) > summary').evaluateAll(headers=>[...new Set(headers.map(h=>getComputedStyle(h).fontSize))]);
-  assert.deepEqual(headingSizes,[styles[0][1]],'Primary collapsible headings have the same font size; nested Protected Actions is intentionally smaller');
+  const headingSizes=await page.locator('details > summary').evaluateAll(headers=>[...new Set(headers.map(h=>getComputedStyle(h).fontSize))]);
+  assert.deepEqual(headingSizes,[styles[0][1]],'Primary collapsible headings have the same font size');
   assert.equal(await account.locator('summary').evaluate(e=>e.scrollWidth<=e.clientWidth),true);
   assert.equal(await accountState.evaluate(e=>getComputedStyle(e).whiteSpace), 'normal');
  }
@@ -153,7 +153,7 @@ try{
  await wife.locator('#relays article').getByRole('button',{name:'Health',exact:true}).click();
  await wife.locator('#relayHealthDialog').waitFor();
  assert.equal(await wife.locator('#relayHealthStats').innerText(),'');
- await wife.locator('#relayHealthLocal > summary').click();
+ assert.equal(await wife.locator('#relayReadLocalDiagnostics').isVisible(),true);
  assert.equal(await wife.locator('#relayReadLocalDiagnostics').isEnabled(),true);
  await wife.locator('#relayHealthClose').click();
  await wife.locator('#relays article').getByRole('button',{name:'Setup',exact:true}).click();

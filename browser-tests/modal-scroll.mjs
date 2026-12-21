@@ -64,7 +64,7 @@ try{
  await page.route('**/firmware/manifest.json',route=>route.fulfill({json:catalog}));
  await page.route('**/firmware/*.bin',route=>{downloads++;return route.abort();});
  await page.goto(base);
- await page.getByText('Diagnostics',{exact:true}).and(page.locator('summary')).click();
+ await page.getByText('Sensor Diagnostics',{exact:true}).and(page.locator('summary')).click();
  await page.locator('#firmwareUpdates > summary').click();await page.locator('#openFirmware').click();await waitLock(true);
  await assertModalWheel('#fwDialog');
  await page.locator('#fwSelect').click();
