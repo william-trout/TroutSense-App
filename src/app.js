@@ -499,20 +499,23 @@ function showRegistrationNotice(title,message){
 }
 $('registrationNoticeOK').onclick=()=>$('registrationNotice').close();
 function clearRelaySecrets(){transientRelayCode=null;resetRelayPasswordVisibility();relaySubmitStatus();const f=$('relayForm').elements;f.password.value='';f.code.value='';$('relayWifiPassword').value='';$('relayLocalCode').value='';}
+let relayWifiSearchGeneration=0;
 function resetRelayWifiChoices(){
+ relayWifiSearchGeneration++;
  const choices=$('relayWifiChoices'),notice=$('relayWifiScanStatus');
  choices.replaceChildren();choices.hidden=true;$('relayScanWifi').setAttribute('aria-expanded','false');
  notice.textContent='';notice.hidden=true;
 }
 $('relayScanWifi').onclick=async()=>{
  if(demoMode||relaySetupBusy||!androidMonitor)return;
- resetRelayWifiChoices();
+ resetRelayWifiChoices();const generation=relayWifiSearchGeneration;
  relaySetupBusy=true;const buttons=[...$('relayForm').querySelectorAll('button')],priorDisabled=buttons.map(b=>b.disabled);
  for(const b of buttons)b.disabled=true;
  const notice=$('relayWifiScanStatus'),choices=$('relayWifiChoices');
  notice.hidden=false;notice.textContent='Searching for 2.4 GHz Wi-Fi networks…';
  try{
   const result=await androidMonitor.scanWifi();
+  if(generation!==relayWifiSearchGeneration)return;
   const networks=result.networks??[];
   for(const network of networks){
    const choice=el('button',network.ssid+' · Ch '+network.channel+' · '+network.rssi+' dBm');
@@ -524,15 +527,34 @@ $('relayScanWifi').onclick=async()=>{
    choices.append(choice);
   }
   if(networks.length){
-   choices.hidden=false;$('relayScanWifi').setAttribute('aria-expanded','true');
    notice.hidden=true;
+   const dialogRect=$('relayDialog').getBoundingClientRect(),fieldRect=$('relayLiveSsid').getBoundingClientRect();
+   const below=dialogRect.bottom-fieldRect.bottom-8,above=fieldRect.top-dialogRect.top-8;
+   const opensUp=below<220&&above>below;
+   choices.classList.toggle('opens-up',opensUp);
+   choices.style.maxHeight=Math.max(44,Math.min(220,Math.floor(opensUp?above:below)))+'px';
+   choices.hidden=false;$('relayScanWifi').setAttribute('aria-expanded','true');
   }else notice.textContent='No 2.4 GHz networks found. Enter a network name manually.';
- }catch(error){notice.textContent=error.message??String(error);}
+ }catch(error){if(generation===relayWifiSearchGeneration)notice.textContent=error.message??String(error);}
  finally{
   relaySetupBusy=false;buttons.forEach((b,i)=>b.disabled=priorDisabled[i]);
   autoAttempted=false;autoMonitor();updateScanButton();
  }
 };
+// A Wi-Fi search behaves like a dropdown. Scroll inside its result list is allowed.
+function wifiDropdownActive(){return !$('relayWifiChoices').hidden||!$('relayWifiScanStatus').hidden;}
+document.addEventListener('pointerdown',event=>{
+ if(!$('relayDialog').open||!wifiDropdownActive())return;
+ if(!$('relayWifiChoices').contains(event.target)&&!$('relayScanWifi').contains(event.target))resetRelayWifiChoices();
+});
+$('relayDialog').addEventListener('scroll',event=>{
+ if(event.target===$('relayDialog')&&wifiDropdownActive())resetRelayWifiChoices();
+});
+$('relayDialog').addEventListener('keydown',event=>{
+ if(event.key==='Escape'&&!$('relayWifiChoices').hidden){
+  event.preventDefault();event.stopPropagation();resetRelayWifiChoices();$('relayScanWifi').focus();
+ }
+});
 $('relayReconnectCloud').onclick=()=>{
  if(relaySetupBusy||!realAccountMode||!demoCloud.owned(editingRelay))return;
  const relay=relays.find(x=>x.id===editingRelay);if(!relay)return;
