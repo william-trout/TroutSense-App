@@ -825,7 +825,7 @@ async function recordRadarForMac(mac,minutes){
  }
 }
 function showPower(p){$('powerRadar').value=p.radarMinutes;$('powerWindow').value=p.windowSeconds;$('powerQuiet').value=p.quietSeconds;}
-function powerControls(){$('captureEmptyDistance').disabled=powerBusy;for(const id of ['powerRadar','powerWindow','powerQuiet','powerApply','powerDefaults'])$(id).disabled=powerBusy||!powerLoaded;$('powerRead').disabled=powerBusy||!powerMac;$('powerRestore').disabled=powerBusy||!powerLoaded||!savedPower(powerMac)||(!powerExpanded&&!legacyPower(savedPower(powerMac)));for(const [id,legacy] of [['powerRadar',[5,15,30]],['powerWindow',[5,10]],['powerQuiet',[30,60]]])for(const o of $(id).options)o.disabled=!powerExpanded&&!legacy.includes(Number(o.value));for(const id of ['cancel','removeTank','tankFirmware'])$(id).disabled=powerBusy;$('tankForm').querySelector('button:not([type])').disabled=powerBusy;}
+function powerControls(){$('captureEmptyDistance').disabled=powerBusy;$('restoreRadarRange').hidden=demoMode;$('restoreRadarRange').disabled=powerBusy||!powerMac||!$('tankForm').elements.id.value;for(const id of ['powerRadar','powerWindow','powerQuiet','powerApply','powerDefaults'])$(id).disabled=powerBusy||!powerLoaded;$('powerRead').disabled=powerBusy||!powerMac;$('powerRestore').disabled=powerBusy||!powerLoaded||!savedPower(powerMac)||(!powerExpanded&&!legacyPower(savedPower(powerMac)));for(const [id,legacy] of [['powerRadar',[5,15,30]],['powerWindow',[5,10]],['powerQuiet',[30,60]]])for(const o of $(id).options)o.disabled=!powerExpanded&&!legacy.includes(Number(o.value));for(const id of ['cancel','removeTank','tankFirmware'])$(id).disabled=powerBusy;$('tankForm').querySelector('button:not([type])').disabled=powerBusy;}
 function resetPowerEditor(t){powerLoaded=false;powerExpanded=false;powerCurrentRadar=null;powerMac=t?.sensorMac||tankMacs[t?.id]||knownMac(editingSensor,sensorNames)||'';$('tankPowerSettings').open=false;showPower(DEFAULT_POWER);powerMessage(powerMac?'Read Current Settings to connect to the sensor and unlock its supported power settings.':'Discover this sensor nearby to read or change power settings.');powerControls();}
 async function powerOperation(action){
  requireCaptureTransportIdle();if(powerBusy||fwBusy||!powerMac)return;
@@ -848,13 +848,35 @@ async function powerOperation(action){
 $('powerRead').onclick=()=>powerOperation('read');$('powerApply').onclick=()=>powerOperation('apply');$('powerDefaults').onclick=()=>powerOperation('defaults');$('powerRestore').onclick=()=>powerOperation('restore');
 $('tankPowerSettings').addEventListener('toggle',()=>{if($('tankPowerSettings').open&&ble.native&&!powerLoaded&&!powerBusy&&powerMac)void powerOperation('read');});
 $('editor').addEventListener('cancel',e=>{if(powerBusy)e.preventDefault();});
+// Keep ordinary tank geometry usable even when the phone is away from the sensor.
+// Range is verified in a single BLE session; a failed update never claims success.
+async function configureTankRadar(t,expected,{restore=false}={}){
+ if(demoMode)return '';
+ if(!expected)return 'Radar range not updated: discover the assigned sensor nearby, then use Restore Radar Range in Tank Setup.';
+ if(powerBusy||fwBusy||relaySetupBusy||scanStarting||captureTransportBusy())return 'Radar range not updated: Bluetooth is busy. Use Restore Radar Range in Tank Setup.';
+ powerBusy=true;powerControls();let id=editingSensor;
+ const report=s=>{if(typeof s==='string')status(s);};
+ try{
+  if(!ble.native){const chosen=await ble.pairDiagnostics();if(sensorMac(chosen.name)!==expected)throw Error('Select the assigned sensor. Nothing was changed.');id=chosen.id;onDevice({...chosen,paired:true,reading:null});}
+  else{id=[...devices.keys()].find(key=>knownMac(key,sensorNames)===expected)||id;if(!id||knownMac(id,sensorNames)!==expected)throw Error('Discover the assigned sensor nearby.');}
+  report('Connecting to sensor to '+(restore?'restore':'configure')+' radar range…');
+  const r=await ble.applyTankRange(id,t.emptyMm,report);
+  return 'Radar range verified: '+(decodeDetector(r.activeConfig).end/25.4).toFixed(1)+' inches.';
+ }catch(e){return 'Radar range not verified: '+(e.message??String(e))+' Use Restore Radar Range in Tank Setup to retry.';}
+ finally{powerBusy=false;powerControls();scanActive=ble.isScanning();autoAttempted=false;updateScanButton();void autoMonitor();}
+}
+$('restoreRadarRange').onclick=()=>run(async()=>{
+ const id=$('tankForm').elements.id.value,t=(remoteTankEdit?.tanks??tanks).find(x=>x.id===id);
+ if(!t)return;
+ status(await configureTankRadar(t,t.sensorMac||tankMacs[id]||powerMac,{restore:true}));
+});
 function openEditor(t=null,id=''){remoteTankEdit=t&&cloudView?.tanks.includes(t)?cloudEditSnapshot(t.id):null;if(!t&&!id)throw Error('Scan for a sensor first');editingSensor=remoteTankEdit?cloudSensorHandle(t):t?aliases[t.id]??'':id;const f=$('tankForm');dialogStatus();f.elements.id.value=t?.id??'';f.elements.name.value=t?.name??'';colorEdited=!!t;setColorChoice(tankColorKey(t));f.elements.full.value=t?String(+(t.fullMm/25.4).toFixed(4)):'1.5';f.elements.empty.value=t?String(+(t.emptyMm/25.4).toFixed(4)):demoMode?'10':'';$('emptyCaptureStatus').textContent='';if(!t&&!demoMode)captureEmptyDistance();$('setupSensor').textContent=(remoteTankEdit?'Cloud tank · '+t.sensorMac+' · ':demoMode?'Virtual · ':'')+(editingSensor?displaySensorName(editingSensor)+' · Device ID: '+editingSensor:'Cloud tank · no local sensor assigned');$('removeTank').hidden=!t;$('tankFirmware').hidden=demoMode||!t||!editingSensor;$('tankCloudAccount').open=false;resetPowerEditor(t);renderAccountPanels();renderTankRelayChoices(t?.id??'',true);$('editor').showModal();}
 $('tankForm').onsubmit=async e=>{e.preventDefault();try{const f=e.currentTarget.elements,list=remoteTankEdit?.tanks??tanks,old=list.find(x=>x.id===f.id.value),id=old?.id??crypto.randomUUID();
  const color=$('tankColorValue').value;if(!Object.hasOwn(TANK_COLORS,color)){status('Choose a Tank Color.');return;}
  const t={...old,...(validRadarMinutes(powerCurrentRadar)?{radarMinutes:powerCurrentRadar}:{}),id,name:f.name.value.trim(),color,fullMm:+f.full.value*25.4,emptyMm:+f.empty.value*25.4,alert:old?.alert??{...DEFAULT_ALERT}};
- if(!validTank(t)){status('Invalid calibration: empty distance must exceed full distance.');return;}if(!old&&(!editingSensor||!devices.has(editingSensor)||assignedTanks(editingSensor).some(t=>t.id!==id))){status('Choose an unassigned discovered sensor.');return;}
+ if(!validTank(t)){status('Invalid calibration: empty distance must exceed full distance.');return;}if(powerBusy||fwBusy||captureTransportBusy()){status('Wait for the current Bluetooth operation to finish.');return;}if(!old&&(!editingSensor||!devices.has(editingSensor)||assignedTanks(editingSensor).some(t=>t.id!==id))){status('Choose an unassigned discovered sensor.');return;}
  if(cloudAccountBusy||relaySetupBusy){status('Wait for account setup to finish.');return;}
- if(remoteTankEdit){await saveCloudTankEdit(remoteTankEdit,t);remoteTankEdit=null;$('editor').close();return;}
+ if(remoteTankEdit){const expected=t.sensorMac||powerMac;const nearby=!!editingSensor;await saveCloudTankEdit(remoteTankEdit,t);const result=nearby?await configureTankRadar(t,expected):demoMode?'':'Tank saved. Restore Radar Range in Tank Setup when near the sensor.';remoteTankEdit=null;$('editor').close();if(result)status(result);return;}
  const updatedRelay=saveTankRelayChoices(id);
  if(!old||old.fullMm!==t.fullMm||old.emptyMm!==t.emptyMm)states[id]=resetAlertState(states[id]);if(!old){aliases[id]=editingSensor;const mac=knownMac(editingSensor,sensorNames);if(mac)tankMacs[id]=mac;const r=devices.get(editingSensor)?.reading;if(r)readings[id]={...r,source:demoMode?'Bluetooth (Simulated)':'Bluetooth'};tanks.push(t);}else tanks=tanks.map(x=>x.id===id?t:x);
  persist();queueTankSync(id,definition(t));renderTanks();renderDevices();
@@ -862,7 +884,7 @@ $('tankForm').onsubmit=async e=>{e.preventDefault();try{const f=e.currentTarget.
   if(liveDemo&&liveDelivery)liveDelivery.then(()=>deliverDemoRelay());else deliverDemoRelay();
   drawDemo();
  }
- $('editor').close();
+ const rangeResult=await configureTankRadar(t,tankMacs[id]||powerMac);$('editor').close();if(rangeResult)status(rangeResult);
  if(updatedRelay&&demoMode&&(!demoCloud.online||accountConfigSync?.blocked))status('Relay assignment saved locally. Cloud sync is pending.');}catch(error){status('Could not save tank: '+(error.message??String(error)));}};
 $('cancel').onclick=()=>$('editor').close();
 $('removeTank').onclick=()=>run(async()=>{if(remoteTankEdit){const edit=remoteTankEdit;if(!confirm('Remove this tank from the shared Cloud account and all its relays?'))return;await saveCloudTankEdit(edit,null);remoteTankEdit=null;$('editor').close();return;}const id=$('tankForm').elements.id.value,t=tanks.find(x=>x.id===id);if(!t||!confirm(demoMode?'Remove virtual tank '+t.name+'?':realAccountMode&&demoCloud?.signedIn?'Remove '+t.name+' from this phone and Cloud account?':'Remove '+t.name+' locally?'))return;queueTankSync(id,null);tanks=tanks.filter(x=>x.id!==id);delete aliases[id];delete tankMacs[id];delete readings[id];delete states[id];relays=relays.map(r=>({...r,tankIds:r.tankIds.filter(x=>x!==id)}));save('relays',relays);history.delete(id);persist();$('editor').close();if(demoMode){deliverDemoRelay();drawDemo();}renderTanks();renderDevices();});
@@ -2124,14 +2146,18 @@ function forgetPendingFirmware(){const remaining=pendingFw();for(const k of Obje
 function sensorFirmwareSession(fn){return ble.firmwareSession(fwId,fn,{onStatus:fwStatus});}
 async function finishFirmware(s,read,state,requestMeasurement,powerIO){
  const p=currentPending();if(!p)throw Error('No verified update record for this sensor.');
+ let rangeNotice='';const mac=knownMac(fwId,sensorNames),tank=tanks.find(t=>tankMacs[t.id]===mac)||cloudView?.tanks.find(t=>t.sensorMac===mac);
+ // Restore range before measurement verification: a deep tank might be beyond
+ // the new firmware's factory range until its calibrated depth is restored.
+ if(mac&&tank&&powerIO?.applyTankRange){try{const r=await powerIO.applyTankRange(tank.emptyMm,fwStatus);rangeNotice=' Radar range restored and verified ('+(decodeDetector(r.activeConfig).end/25.4).toFixed(1)+' in).';}catch(e){rangeNotice=' Radar range not restored; use Restore Radar Range in Tank Setup. '+e.message;}}
  const result=await verifyAndConfirmFirmware(s,read,state,p.hash,{status:fwStatus,requestMeasurement});
  describeFirmware(result.state);
- if(!result.confirmed){fwStatus('Firmware '+p.version+' is active, but two valid fresh radar readings were not received. No confirmation sent. Use Retry Verification to retry; no new upload is needed.');return;}
+ if(!result.confirmed){fwStatus('Firmware '+p.version+' is active, but two valid fresh radar readings were not received. No confirmation sent. Use Retry Verification to retry; no new upload is needed.'+rangeNotice);return;}
  let powerNotice='';
  if(validPower(p.power)){try{if(!powerIO)throw Error('Power settings transport unavailable.');const restored=await powerIO.writePower(p.power);if(!savedPower(knownMac(fwId,sensorNames)))rememberPower(knownMac(fwId,sensorNames),restored);powerNotice=' Previous power settings restored and verified.';try{await recordRadarForMac(knownMac(fwId,sensorNames),restored.radarMinutes);}catch(e){powerNotice+=' Cloud synchronization needs attention.';}}catch(e){powerNotice=' Power settings not restored automatically; use Restore Previous Power Settings in Tank Setup.';}}
  if(!validPower(p.power)&&powerIO){try{const actual=await powerIO.readPower();if(actual)await recordRadarForMac(knownMac(fwId,sensorNames),actual.radarMinutes);}catch(e){powerNotice+=' Read Power Settings in Tank Setup to synchronize reporting cadence.';}}
  forgetPendingFirmware();fwProgress(100);
- fwStatus('Firmware '+p.version+' installed and confirmed.'+(result.reading?' Radar readings verified ('+(result.reading.lastMm/25.4).toFixed(2)+' in).':'')+powerNotice+' Update complete. Close to return to MyTanks.');
+ fwStatus('Firmware '+p.version+' installed and confirmed.'+(result.reading?' Radar readings verified ('+(result.reading.lastMm/25.4).toFixed(2)+' in).':'')+powerNotice+rangeNotice+' Update complete. Close to return to MyTanks.');
 }
 async function verifyRestart(resetError=''){
  const result=await reconnectFirmware(fn=>sensorFirmwareSession(fn),async(s,read,requestMeasurement,powerIO)=>{
