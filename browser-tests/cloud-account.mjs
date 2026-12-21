@@ -105,7 +105,11 @@ try{
  await relayPrefs.locator('[name=enableEmail]').check();
  await page.locator('#provisionRelay').click();
  await page.locator('#relayDialog').waitFor({state:'hidden'});
- assert.match(await page.locator('#cloudStatus').textContent(),/shared-demo.*emulated-api/);
+ assert.match(await page.locator('#cloudStatus').textContent(),/shared-demo.*Relay registered/);
+ assert.doesNotMatch(await page.locator('#cloudStatus').textContent(),/https?:\/\/|emulated-api/);
+ assert.equal(await page.locator('#cloudAccountSettings [data-account-url]').getAttribute('type'),'hidden');
+ assert.equal(await page.locator('#tankCloudAccount [data-account-url]').getAttribute('type'),'hidden');
+ assert.equal(await page.locator('#cloud input[name=url]').getAttribute('type'),'hidden');
  assert.equal(await page.locator('#relayCloudPassword').inputValue(),'');
  await page.locator('#cloudDetails > summary').click();
  await page.locator('#refreshCloudSettings').click();
