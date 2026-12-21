@@ -32,7 +32,11 @@ try{
    // Local relay health must remain accessible without any Cloud session.
    await page.locator('#relays article').getByRole('button',{name:'Health',exact:true}).click();
    await page.locator('#relayHealthDialog').waitFor();
-   assert.match(await page.locator('#relayHealthStats').innerText(),/Read Local Diagnostics.*No Cloud sign-in required/);
+   assert.equal(await page.locator('#relayHealthStats').innerText(),'');
+   assert.equal(await page.locator('#relayHealthLocal > summary').innerText(),'Local Diagnostics');
+   await page.locator('#relayHealthLocal > summary').click();
+   assert.equal(await page.locator('#relayReadLocalDiagnostics').isEnabled(),true);
+   assert.equal(await page.locator('#relayHealthCode').isVisible(),false);
    await page.locator('#relayHealthClose').click();
   }
  }
@@ -45,8 +49,8 @@ try{
    return [read('myTanksPanel'),read('cloudAccountSettings')];
   });
   assert.deepEqual(styles[0],styles[1]);
-  const headingSizes=await page.locator('details > summary').evaluateAll(headers=>[...new Set(headers.map(h=>getComputedStyle(h).fontSize))]);
-  assert.deepEqual(headingSizes,[styles[0][1]],'Every collapsible heading has the same font size');
+  const headingSizes=await page.locator('details:not(#relayHealthAuth) > summary').evaluateAll(headers=>[...new Set(headers.map(h=>getComputedStyle(h).fontSize))]);
+  assert.deepEqual(headingSizes,[styles[0][1]],'Primary collapsible headings have the same font size; nested Protected Actions is intentionally smaller');
   assert.equal(await account.locator('summary').evaluate(e=>e.scrollWidth<=e.clientWidth),true);
   assert.equal(await accountState.evaluate(e=>getComputedStyle(e).whiteSpace), 'normal');
  }
@@ -147,7 +151,10 @@ try{
  for(let i=0;i<100&&remoteTank.alert.threshold!==92;i++)await new Promise(r=>setTimeout(r,100));
  assert.equal(remoteTank.alert.threshold,92);assert.equal(remoteTank.alert.enabled,true);
  await wife.locator('#relays article').getByRole('button',{name:'Health',exact:true}).click();
- await wife.locator('#relayHealthDialog').waitFor();assert.match(await wife.locator('#relayHealthStats').innerText(),/Read Local Diagnostics.*No Cloud sign-in required/);
+ await wife.locator('#relayHealthDialog').waitFor();
+ assert.equal(await wife.locator('#relayHealthStats').innerText(),'');
+ await wife.locator('#relayHealthLocal > summary').click();
+ assert.equal(await wife.locator('#relayReadLocalDiagnostics').isEnabled(),true);
  await wife.locator('#relayHealthClose').click();
  await wife.locator('#relays article').getByRole('button',{name:'Setup',exact:true}).click();
  await wife.locator('#relayForm [name=name]').fill('Our RV');
