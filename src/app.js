@@ -309,8 +309,8 @@ function openRelay(id,{sample=false}={}){
  const r=relays.find(x=>x.id===id);if(!r&&!nearbyRelays.has(id)&&!sample)throw Error('Discover a relay first.');
  editingRelay=id;relayWifiEditing=!r?.wifiIp;dialogStatus();clearRelayErrors();resetRelayPasswordVisibility();const f=$('relayForm').elements;$('relayTitle').textContent=r?'Relay Setup':'Add Relay';
  $('relayIdentity').textContent=relayName(id);f.name.value=r?.name??'My Relay';$('removeRelay').hidden=!r;
- $('relayDemoWifi').hidden=!demoMode;$('relayLiveHelp').hidden=demoMode;$('relayLiveWifi').hidden=demoMode;$('relayScanWifi').hidden=!androidMonitor;$('relayScanWifi').open=false;
- $('relayCurrentSsid').value=r?.wifiIp?r?.network??'':'';$('relayDemoCurrentSsid').value=r?.network??'';$('relayLiveSsid').value=r?.network??'';$('relayWifiPassword').value='';$('relayLocalCode').value='';$('relayWifiChoices').replaceChildren(new Option('Select Wi-Fi Network',''));$('relayWifiChoices').hidden=false;$('relayWifiStatus').textContent=r?.wifiIp?'Last verified IP: '+r.wifiIp:'';
+ $('relayDemoWifi').hidden=!demoMode;$('relayLiveHelp').hidden=demoMode;$('relayLiveWifi').hidden=demoMode;$('relayScanWifi').hidden=!androidMonitor;resetRelayWifiChoices();
+ $('relayCurrentSsid').value=r?.wifiIp?r?.network??'':'';$('relayDemoCurrentSsid').value=r?.network??'';$('relayLiveSsid').value=r?.network??'';$('relayWifiPassword').value='';$('relayLocalCode').value='';$('relayWifiStatus').textContent=r?.wifiIp?'Last verified IP: '+r.wifiIp:'';
  const needsCloud=demoMode&&!demoCloud.owned(id);
  if(demoMode){$('relayNetwork').value=r?.network??DEMO_NETWORK;$('relayNetwork').required=needsCloud;}
  updateRelayAccountControls({initial:true});
@@ -499,27 +499,47 @@ function showRegistrationNotice(title,message){
 }
 $('registrationNoticeOK').onclick=()=>$('registrationNotice').close();
 function clearRelaySecrets(){transientRelayCode=null;resetRelayPasswordVisibility();relaySubmitStatus();const f=$('relayForm').elements;f.password.value='';f.code.value='';$('relayWifiPassword').value='';$('relayLocalCode').value='';}
-$('relayScanWifi').ontoggle=async()=>{
- if(!$('relayScanWifi').open||demoMode||relaySetupBusy||!androidMonitor)return;
- relaySetupBusy=true;const buttons=[...$('relayForm').querySelectorAll('button')];for(const b of buttons)b.disabled=true;
- const output=$('relayWifiStatus'),choices=$('relayWifiChoices');choices.replaceChildren(new Option('Scanning…',''));choices.disabled=true;output.textContent='Scanning 2.4 GHz Wi-Fi networks on your phone…';
+function resetRelayWifiChoices(){
+ const choices=$('relayWifiChoices'),notice=$('relayWifiScanStatus');
+ choices.replaceChildren();choices.hidden=true;$('relayScanWifi').setAttribute('aria-expanded','false');
+ notice.textContent='';notice.hidden=true;
+}
+$('relayScanWifi').onclick=async()=>{
+ if(demoMode||relaySetupBusy||!androidMonitor)return;
+ resetRelayWifiChoices();
+ relaySetupBusy=true;const buttons=[...$('relayForm').querySelectorAll('button')],priorDisabled=buttons.map(b=>b.disabled);
+ for(const b of buttons)b.disabled=true;
+ const notice=$('relayWifiScanStatus'),choices=$('relayWifiChoices');
+ notice.hidden=false;notice.textContent='Searching for 2.4 GHz Wi-Fi networks…';
  try{
   const result=await androidMonitor.scanWifi();
-  const root=$('relayWifiChoices');root.replaceChildren();
-  const placeholder=el('option','Select Wi-Fi Network');placeholder.value='';root.append(placeholder);
-  for(const network of result.networks??[]){const option=el('option',network.ssid+' · Ch '+network.channel+' · '+network.rssi+' dBm');option.value=network.ssid;root.append(option);}
-  root.hidden=false;root.value='';
-  output.textContent=result.networks?.length?(result.scanRequested?'Phone Wi-Fi scan results. Select a network.':'Recent phone Wi-Fi scan results. Select a network.'):'No 2.4 GHz networks found. Enter a network name manually.';
- }catch(error){output.textContent=error.message??String(error);}
- finally{choices.disabled=false;relaySetupBusy=false;for(const b of buttons)b.disabled=false;autoAttempted=false;autoMonitor();updateScanButton();}
+  const networks=result.networks??[];
+  for(const network of networks){
+   const choice=el('button',network.ssid+' · Ch '+network.channel+' · '+network.rssi+' dBm');
+   choice.type='button';choice.className='relay-network-choice';
+   choice.onclick=()=>{
+    $('relayLiveSsid').value=network.ssid;
+    resetRelayWifiChoices();$('relayWifiPassword').focus();
+   };
+   choices.append(choice);
+  }
+  if(networks.length){
+   choices.hidden=false;$('relayScanWifi').setAttribute('aria-expanded','true');
+   notice.hidden=true;
+  }else notice.textContent='No 2.4 GHz networks found. Enter a network name manually.';
+ }catch(error){notice.textContent=error.message??String(error);}
+ finally{
+  relaySetupBusy=false;buttons.forEach((b,i)=>b.disabled=priorDisabled[i]);
+  autoAttempted=false;autoMonitor();updateScanButton();
+ }
 };
 $('relayReconnectCloud').onclick=()=>{
  if(relaySetupBusy||!realAccountMode||!demoCloud.owned(editingRelay))return;
  const relay=relays.find(x=>x.id===editingRelay);if(!relay)return;
  relay.cloudCredentialReady=false;save('relays',relays);updateRelayAccountControls();
 };
-$('relayChangeWifi').onclick=()=>{relayWifiEditing=true;$('relayWifiPassword').value='';$('relayWifiStatus').textContent='Select the network and enter its password.';updateRelayAccountControls();};
-$('relayWifiChoices').onchange=e=>{if(e.target.value){$('relayLiveSsid').value=e.target.value;$('relayScanWifi').open=false;$('relayWifiPassword').focus();}};
+$('relayChangeWifi').onclick=()=>{resetRelayWifiChoices();relayWifiEditing=true;$('relayWifiPassword').value='';$('relayWifiStatus').textContent='Select the network and enter its password.';updateRelayAccountControls();};
+$('relayLiveSsid').oninput=()=>resetRelayWifiChoices();
 $('relayForm').onsubmit=async e=>{e.preventDefault();if(relaySetupBusy||cloudAccountBusy)return;
  if(!remoteRelayEdit&&captureTransportBusy()){relaySubmitStatus('Bluetooth is finishing a previous operation. Try again shortly.');return;}
  const buttons=[...$('relayForm').querySelectorAll('button')];
@@ -599,7 +619,7 @@ $('relayForm').onsubmit=async e=>{e.preventDefault();if(relaySetupBusy||cloudAcc
      const result=await realBle.relayWifiConnect(id,nearbyRelays.get(id)?.transportId,code,ssid,wifiPassword,message=>relaySubmitStatus(message));
      wifiIp=result.ip;verifiedNow=true;
      relays=[...relays.filter(x=>x.id!==id),{...prior,id,name,tankIds,network:ssid,wifiIp}];save('relays',relays);
-     relayWifiEditing=false;$('relayCurrentSsid').value=ssid;$('relayWifiPassword').value='';resetRelayPasswordVisibility();
+     relayWifiEditing=false;resetRelayWifiChoices();$('relayCurrentSsid').value=ssid;$('relayWifiPassword').value='';resetRelayPasswordVisibility();
      $('relayWifiStatus').textContent='Wi-Fi Verified · '+wifiIp;
      $('removeRelay').hidden=false;updateRelayAccountControls({preserveAlerts:true});renderRelays();renderTanks();
     }
@@ -1708,7 +1728,7 @@ function openCloudRelay(r){
  for(const id of ['relayDemoWifi','relayCloud','relayNotifications','provisionRelay'])$(id).hidden=true;
  $('removeRelay').hidden=false;
  $('saveRelay').hidden=false;$('saveRelay').textContent='Save';$('saveRelay').disabled=false;$('relayTankChoices').replaceChildren();
- $('relayTankField').hidden=false;$('relayLiveWifi').hidden=true;$('relayLiveSsid').value='';$('relayWifiPassword').value='';$('relayLocalCode').value='';$('relayWifiChoices').replaceChildren();$('relayWifiChoices').hidden=true;$('relayCurrentSsid').value='';$('relayWifiStatus').textContent='';
+ $('relayTankField').hidden=false;$('relayLiveWifi').hidden=true;$('relayLiveSsid').value='';$('relayWifiPassword').value='';$('relayLocalCode').value='';resetRelayWifiChoices();$('relayCurrentSsid').value='';$('relayWifiStatus').textContent='';
  for(const t of cloudView.tanks){const label=el('label'),input=el('input');input.type='checkbox';input.value=t.id;input.checked=r.tankIds.includes(t.id);label.append(input,document.createTextNode(' '+t.name));$('relayTankChoices').append(label);}
  $('relayDialog').showModal();
 }
