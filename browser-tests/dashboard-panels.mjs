@@ -26,8 +26,8 @@ try{
   },{tank,relay,hasTank,hasRelay});
   await page.reload();
   await assertPanels(hasTank,hasRelay,!hasTank||!hasRelay);
-  assert.equal(await accountState.innerText(),(hasRelay?'Required':'Optional')+' · Not Signed In');
-  assert.match(await account.locator('[data-account-help]').textContent(),hasRelay?/^Required for relay Cloud Notifications/:/^Optional/);
+  assert.equal(await accountState.innerText(),'Not Signed In');
+  assert.match(await account.locator('[data-account-help]').textContent(),/^Sign in to your existing Cloud account/);
   if(hasRelay){
    // Local relay health must remain accessible without any Cloud session.
    await page.locator('#relays article').getByRole('button',{name:'Health',exact:true}).click();
@@ -75,8 +75,8 @@ try{
  await assertPanels(true,true,false);
  assert.match(await accountState.innerText(),/demo-account/);
  await account.getByRole('button',{name:'Sign Out',exact:true}).click();
- assert.equal(await accountState.innerText(),'Required · Not Signed In');
- assert.match(await account.locator('[data-account-help]').textContent(),/^Required.*Cloud Notifications/);
+ assert.equal(await accountState.innerText(),'Not Signed In');
+ assert.match(await account.locator('[data-account-help]').textContent(),/^Sign in.*Cloud Notifications/);
  assert.equal(await account.evaluate(e=>e.open),false);
  await toggle('cloudAccountSettings');
  await account.locator('[data-account-name]').fill('demo-account');
@@ -98,7 +98,7 @@ try{
  await page.locator('#relayDialog').waitFor({state:'hidden'});
  await assertPanels(true,false,true);
  await account.getByRole('button',{name:'Sign Out',exact:true}).click();
- assert.equal(await accountState.innerText(),'Optional · Not Signed In');
+ assert.equal(await accountState.innerText(),'Not Signed In');
  // Removing all tank definitions restores the initial panel defaults.
  for(let i=0;i<3;i++){
   await page.locator('#tanks article').first().getByRole('button',{name:'Setup',exact:true}).click();

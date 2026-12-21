@@ -31,6 +31,51 @@ public class TankMonitorPlugin extends Plugin {
     private static final Map<String,TankAlertState> states=new HashMap<>();
     private static final ParcelUuid BTHOME=ParcelUuid.fromString("0000fcd2-0000-1000-8000-00805f9b34fb");
     private static android.content.SharedPreferences prefs(Context c){return c.getSharedPreferences(PREF,Context.MODE_PRIVATE);}
+    // Opaque Cloud session storage, encrypted with a non-exportable Android Keystore key.
+    private static final String SESSION_KEY="troutsense-cloud-session";
+    private static javax.crypto.SecretKey cloudSessionKey() throws Exception {
+        java.security.KeyStore ks=java.security.KeyStore.getInstance("AndroidKeyStore");ks.load(null);
+        java.security.Key key=ks.getKey(SESSION_KEY,null);
+        if(key instanceof javax.crypto.SecretKey)return (javax.crypto.SecretKey)key;
+        javax.crypto.KeyGenerator g=javax.crypto.KeyGenerator.getInstance("AES","AndroidKeyStore");
+        g.init(new android.security.keystore.KeyGenParameterSpec.Builder(SESSION_KEY,
+            android.security.keystore.KeyProperties.PURPOSE_ENCRYPT|android.security.keystore.KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE).build());
+        return g.generateKey();
+    }
+    private static String cloudSessionPref(PluginCall call){
+        String origin=call.getString("origin","");
+        if(!origin.matches("https://[A-Za-z0-9.-]+"))throw new IllegalArgumentException("Invalid Cloud origin");
+        return SESSION_KEY+":"+origin;
+    }
+    @PluginMethod public void saveCloudSession(PluginCall call){
+        try{
+            String token=call.getString("token","");if(!token.matches("[a-f0-9]{64}"))throw new IllegalArgumentException("Invalid session");
+            String pref=cloudSessionPref(call);
+            javax.crypto.Cipher cipher=javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");cipher.init(javax.crypto.Cipher.ENCRYPT_MODE,cloudSessionKey());cipher.updateAAD(pref.getBytes(StandardCharsets.UTF_8));
+            String value=android.util.Base64.encodeToString(cipher.getIV(),android.util.Base64.NO_WRAP)+":"+android.util.Base64.encodeToString(cipher.doFinal(token.getBytes(StandardCharsets.UTF_8)),android.util.Base64.NO_WRAP);
+            if(!prefs(getContext()).edit().putString(pref,value).commit())throw new IOException("Store failed");
+            call.resolve();
+        }catch(Exception e){call.reject("Unable to remember Cloud session.");}
+    }
+    @PluginMethod public void readCloudSession(PluginCall call){
+        try{
+            String pref=cloudSessionPref(call),saved=prefs(getContext()).getString(pref,null);JSObject result=new JSObject();
+            if(saved!=null){try{
+                String[] parts=saved.split(":",2);javax.crypto.Cipher cipher=javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+                cipher.init(javax.crypto.Cipher.DECRYPT_MODE,cloudSessionKey(),new javax.crypto.spec.GCMParameterSpec(128,android.util.Base64.decode(parts[0],android.util.Base64.NO_WRAP)));
+                cipher.updateAAD(pref.getBytes(StandardCharsets.UTF_8));
+                String token=new String(cipher.doFinal(android.util.Base64.decode(parts[1],android.util.Base64.NO_WRAP)),StandardCharsets.UTF_8);
+                if(token.matches("[a-f0-9]{64}"))result.put("token",token);
+            }catch(Exception e){prefs(getContext()).edit().remove(pref).apply();}}
+            call.resolve(result);
+        }catch(Exception e){call.reject("Unable to read Cloud session.");}
+    }
+    @PluginMethod public void clearCloudSession(PluginCall call){
+        try{if(!prefs(getContext()).edit().remove(cloudSessionPref(call)).commit())throw new IOException("Clear failed");call.resolve();}
+        catch(Exception e){call.reject("Unable to clear Cloud session.");}
+    }
     private static boolean permitted(Context c){
         return Build.VERSION.SDK_INT<31 || (c.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN)==PackageManager.PERMISSION_GRANTED &&
             c.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)==PackageManager.PERMISSION_GRANTED);

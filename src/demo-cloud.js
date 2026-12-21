@@ -11,8 +11,15 @@ export function cloudUrl(value){
 const map=(result,fn)=>result instanceof Promise?result.then(fn):fn(result);
 function receive(r){if(r.status>=400)throw Object.assign(Error(r.body?.error?.message??'Cloud request failed.'),{status:r.status,code:r.body?.error?.code,field:r.body?.error?.field});return r.body;}
 export class DemoCloud {
- #api;#session=null;#account=null;#emailVerification=null;#devices=new Map();#registered=new Map();#config=new Map();#events=[];#eventsLoaded=false;#alertStates={};#relayState=new Map();
- constructor(api=new MockCloudApi()){this.#api=api;}
+ #api;#storage;#session=null;#account=null;#emailVerification=null;#devices=new Map();#registered=new Map();#config=new Map();#events=[];#eventsLoaded=false;#alertStates={};#relayState=new Map();
+ constructor(api=new MockCloudApi(),storage=null){this.#api=api;this.#storage=storage;}
+ async #remember(){try{await this.#storage?.save(this.#session);}catch{/* Current session still works if storage is unavailable. */}}
+ async restoreSession(url){
+  if(!this.#storage||this.signedIn)return false;
+  const target=cloudUrl(url),token=await this.#storage.load();if(!token)return false;
+  try{const data=await this.#request('GET','/sessions/current',null,{url:target,bearer:token});if(this.signedIn)return false;if(!data.account||data.account.url!==target)throw Error('Invalid Cloud session response.');this.#adopt({sessionToken:token,account:data.account});return true;}
+  catch(e){if(e.status===401||e.status===403){await this.#storage.clear();return false;}throw e;}
+ }
  get online(){return this.#api.online;}
  set online(value){this.#api.online=!!value;}
  get activity(){return this.#api.activity.slice();}
@@ -33,21 +40,21 @@ export class DemoCloud {
   }
   // Only replace the current session after new credentials have been verified.
   if(this.signedIn)await this.#request('DELETE','/sessions/current');
-  this.#adopt(data);this.#emailVerification=null;return this.account;
+  this.#adopt(data);await this.#remember();this.#emailVerification=null;return this.account;
  }
  async connectRelayAccount(url,name,password,email=''){
   const data=await this.#request('POST','/relay-account',{username:name,password,email},{url:cloudUrl(url),bearer:''});
-  this.#adopt(data);this.#emailVerification=data.emailVerification??null;return this.account;
+  this.#adopt(data);await this.#remember();this.#emailVerification=data.emailVerification??null;return this.account;
  }
  async provision(url,name,password,relayId,ownershipCode,email='',alerts,reuseExisting=false,physical=false){
   const data=await this.#request('POST','/provision',{username:name,password,relayId,ownershipCode,email,...(alerts===undefined?{}:{alerts}),...(reuseExisting?{reuseExisting:true}:{}),...(physical?{physical:true}:{})},{url:cloudUrl(url),bearer:''});
-  this.#adopt(data);this.#adoptClaim(data.claim);this.#emailVerification=data.emailVerification??null;return this.account;
+  this.#adopt(data);await this.#remember();this.#adoptClaim(data.claim);this.#emailVerification=data.emailVerification??null;return this.account;
  }
  get emailVerification(){return this.#emailVerification;}
  get account(){return this.#account;}
  get active(){return this.#account?.id??null;}
  get signedIn(){return !!this.#account;}
- signOut(){try{if(this.signedIn&&this.online){const result=this.#request('DELETE','/sessions/current');if(result instanceof Promise)result.catch(()=>{});}}finally{this.#session=null;this.#account=null;this.#emailVerification=null;this.#events=[];this.#eventsLoaded=false;this.#alertStates={};this.#relayState.clear();this.#config.clear();}}
+ signOut(){try{if(this.signedIn&&this.online){const result=this.#request('DELETE','/sessions/current');if(result instanceof Promise)result.catch(()=>{});}}finally{void this.#storage?.clear().catch(()=>{});this.#session=null;this.#account=null;this.#emailVerification=null;this.#events=[];this.#eventsLoaded=false;this.#alertStates={};this.#relayState.clear();this.#config.clear();}}
  async deleteAccount(password){const owner=this.active,result=await this.#request('POST','/accounts/current/delete',{password,confirm:true});for(const [id,r] of this.#registered)if(r.owner===owner){this.#registered.delete(id);this.#devices.delete(id);}this.#account=null;this.signOut();return result;}
  async sample(){if(this.signedIn)return;try{return await this.authenticate(DEFAULT_CLOUD_URL,SAMPLE_ACCOUNT,SAMPLE_PASSWORD,false);}catch(e){if(e.code!=='INVALID_LOGIN')throw e;return this.authenticate(DEFAULT_CLOUD_URL,SAMPLE_ACCOUNT,SAMPLE_PASSWORD,true,null,SAMPLE_EMAIL);}}
  claim(id,code,alerts,reuseExisting=false,physical=false){return map(this.#request('POST','/relay-claims',{relayId:id,ownershipCode:code,...(alerts===undefined?{}:{alerts}),...(reuseExisting?{reuseExisting:true}:{}),...(physical?{physical:true}:{})}),x=>{this.#account=x.account;this.#emailVerification=null;this.#adoptClaim(x.claim);});}

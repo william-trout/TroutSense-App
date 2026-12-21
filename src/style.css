@@ -107,3 +107,10 @@ dialog h2[autofocus]:focus:not(:focus-visible){outline:none}
 #relayHealthAuth{margin:12px 0 6px}
 #relayHealthAuth>summary{font-size:1rem}
 #relayLocalDiagnosticResult:empty{display:none}
+
+#relayCurrentSsid,#relayDemoCurrentSsid{background:#edf0f1;color:#65727a;cursor:default}
+#relayScanWifi{margin:8px 0}#relayScanWifi select{width:100%;margin-top:8px}
+#monitorSetup>p{margin:6px 0;font-size:.88rem}
+.tank-color-choices{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:3px}
+button.tank-color-choice{min-width:0;min-height:50px;padding:4px 1px;font-size:clamp(.58rem,2.5vw,.72rem);gap:3px}
+.tank-color-swatch{width:22px;height:19px;max-width:100%}

@@ -16,6 +16,9 @@ try{
  await page.locator('#demoSamples').click();
  const demo=page.locator('[data-tank-id="demo-fresh"]');
  await demo.getByRole('button',{name:'Setup',exact:true}).click();
+ assert.equal(await page.locator('#tankColorChoices button').count(),6);
+ assert.equal(await page.locator('#tankColorChoices button[data-color=black]').innerText(),'Black');
+ assert.equal(await page.locator('#tankColorChoices button').evaluateAll(b=>new Set(b.map(x=>Math.round(x.getBoundingClientRect().top))).size),1);
  await page.locator('#tankColorChoices button[data-color="purple"]').tap();
  assert.equal(await page.locator('#tankColorValue').inputValue(),'purple');
  assert.equal(await page.locator('#tankColorChoices button[data-color="purple"]').getAttribute('aria-pressed'),'true');
@@ -67,7 +70,8 @@ try{
  await page.getByText('Searching for Nearby Devices…',{exact:true}).waitFor();
  await page.evaluate(()=>{window.mockScan.stop();window.dispatchEvent(new Event('focus'));});
  await page.waitForFunction(()=>window.mockScan.active);
- await page.locator('#monitorSetup summary').first().click();
+ assert.equal(await page.locator('#monitorSetup > summary').count(),0);
+ assert.equal(await page.locator('#monitorSetup').evaluate(e=>e.tagName),'DIV');
  page.once('dialog',d=>d.accept());
  await page.locator('#stopMonitoring').click();
  await page.getByText('Bluetooth Scan Stopped',{exact:true}).waitFor();

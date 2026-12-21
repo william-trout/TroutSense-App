@@ -123,7 +123,9 @@ try{
  assert.equal(await page.locator('#cloudSetup').isVisible(),true);
  assert.equal(await page.locator('#relayForm #saveRelay').isHidden(),true);
  assert.equal(await page.locator('#relayForm button[type=submit]:visible').count(),1);
- assert.equal(await page.locator('#provisionRelay').innerText(),'Provision');
+ assert.equal(await page.locator('#provisionRelay').innerText(),'Connect to Cloud');
+ assert.equal(await page.locator('#relayTankChoices input:checked').count(),3);
+ assert.equal(await page.locator('#relayDemoCurrentSsid').getAttribute('readonly'),'');
  await page.locator('#relayForm input[name="name"]').fill('Virtual RV');
  const notificationAddress=page.locator('#relayForm input[name=notificationEmail]');
  assert.equal(await notificationAddress.inputValue(),'demo-account@example.invalid');
@@ -144,7 +146,7 @@ try{
  await page.locator('#relayForm input[name="account"]').fill('owner-test');
  await page.locator('#relayForm input[name="password"]').fill('fake-password');
  await page.locator('#relayClaimCode').fill('wrong-code');
- await page.locator('#relayForm').getByRole('button',{name:'Provision'}).click();
+ await page.locator('#provisionRelay').click();
  await page.locator('#relay-error-code').getByText('Invalid Ownership Code',{exact:true}).waitFor();
  assert.equal(await page.locator('#relayClaimCode').getAttribute('aria-invalid'),'true');
  assert.equal(await page.locator('#relayClaimCode').evaluate(e=>getComputedStyle(e).borderTopColor),'rgb(180, 35, 24)');
@@ -157,7 +159,7 @@ try{
  assert.equal(await page.locator('#relay-error-code').count(),0);
  assert.equal(await page.locator('#relaySubmitStatus').isHidden(),true);
  assert.equal(await page.locator('#relayClaimCode').getAttribute('aria-invalid'),null);
- await page.locator('#relayForm').getByRole('button',{name:'Provision'}).click();
+ await page.locator('#provisionRelay').click();
  await page.locator('#relays').getByText('Cloud: Registered',{exact:true}).waitFor();
  assert.equal(await page.locator('#relayDialog').isHidden(),true);
  assert.equal(await page.locator('#relayForm input[name="password"]').inputValue(),'');
@@ -242,7 +244,7 @@ try{
    assert.equal(await page.locator('#relayForm input[name="account"]').inputValue(),'demo-account');
    assert.equal(await page.locator('#relayForm input[name="password"]').inputValue(),'demo-only');
    assert.equal(await page.locator('#relayCloudPassword').getAttribute('type'),'password');
-   await page.locator('#relayForm').getByRole('button',{name:'Provision'}).tap();
+   await page.locator('#provisionRelay').tap();
   }else await page.locator('#relayForm').getByRole('button',{name:'Save',exact:true}).click();
   await page.locator('#relays').getByText('Cloud: Registered',{exact:true}).waitFor();
   await page.locator('#relayDialog').waitFor({state:'hidden'});

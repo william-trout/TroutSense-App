@@ -277,3 +277,16 @@ test('relay registration takes notification choices and uses the authenticated a
  assert.deepEqual(second.account.alerts,custom);
  assert.equal(second.account.email,'customer@example.invalid');
 });
+
+ test('real app session survives a restart, validates with the Cloud, and clears on sign out',async()=>{
+ const token='ab'.repeat(32),account={id:'owner',name:'Owner',url:'https://cloud.example',relayIds:['112233445566'],alerts:{}};
+ let saved=null,expired=false;
+ const storage={load:async()=>saved,save:async v=>{saved=v;},clear:async()=>{saved=null;}};
+ const requests=[],api={online:true,activity:[],request:async r=>{requests.push(r);if(r.method==='POST')return {status:200,body:{sessionToken:token,account}};if(r.method==='DELETE')return {status:200,body:{}};return expired?{status:401,body:{error:{message:'Expired'}}}:{status:200,body:{account}};}};
+ const first=new DemoCloud(api,storage);await first.authenticate(account.url,'Owner','Password123',false);
+ assert.equal(saved,token);
+ const reopened=new DemoCloud(api,storage);assert.equal(await reopened.restoreSession(account.url),true);assert.equal(reopened.owned('112233445566'),true);
+ assert.equal(requests.at(-1).bearer,token);assert.equal(requests.at(-1).method,'GET');
+ reopened.signOut();await Promise.resolve();assert.equal(saved,null);
+ saved=token;expired=true;const rejected=new DemoCloud(api,storage);assert.equal(await rejected.restoreSession(account.url),false);assert.equal(saved,null);assert.equal(rejected.signedIn,false);
+ });
