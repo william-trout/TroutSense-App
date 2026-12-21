@@ -61,6 +61,11 @@ try{
  await page.setViewportSize({width:384,height:832});await page.locator('#demoSettings > summary').click();
  await page.getByText('4 Qualified Devices Found',{exact:true}).waitFor();
  await assertPanels(false,false,true);
+ // Like Live, an unclaimed nearby Demo relay supports public local diagnostics.
+ await page.locator('#nearbyDevicesPanel').getByRole('button',{name:'Health',exact:true}).click();
+ await page.locator('#relayReadLocalDiagnostics').click();
+ assert.match(await page.locator('#relayLocalDiagnosticResult').innerText(),/Firmware .*Simulated/);
+ await page.locator('#relayHealthClose').click();
  await page.locator('#demoSamples').click();
  await assertPanels(true,false,true);
  // Manual collapse must survive readings and discovery redraws.

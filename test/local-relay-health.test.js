@@ -49,5 +49,5 @@ test('Cloud repair remains inaccessible signed out, and undiscovered unowned rel
  assert.match(html,/<div id="relayHealthReception" hidden>/);
  assert.match(html,/<\/div><details id="relayHealthAuth"><summary>Protected Actions<\/summary>/);
  assert.doesNotMatch(html,/<label>Cloud URL/);
- assert.match(app,/if\(!demoMode&&!r&&!cloudView\?\.relays\.some\(c=>c\.relayId===id\)\)card\.append\(button\('Health'/);
+ assert.match(app,/if\(!r&&!cloudView\?\.relays\.some\(c=>c\.relayId===id\)&&canViewRelayHealth\(id\)\)card\.append\(button\('Health'/);
  });
