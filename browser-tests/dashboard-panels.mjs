@@ -65,6 +65,11 @@ try{
  assert.equal(await page.locator('#nearbyDevicesPanel').getByRole('button',{name:'Health',exact:true}).count(),0);
  await page.locator('#demoSamples').click();
  await assertPanels(true,false,true);
+ const firstTank=page.locator('#tanks article').first();
+ await firstTank.getByRole('button',{name:'Read Now',exact:true}).click();
+ await page.locator('#readNowDialog').waitFor({state:'hidden'});
+ assert.match(await firstTank.innerText(),/Bluetooth \(Simulated Read Now\)/);
+ assert.match(await firstTank.innerText(),/Battery: .*last reported/);
  // Native-style simulated sensor reads unlock the real power settings controls.
  await page.locator('#tanks article').first().getByRole('button',{name:'Setup',exact:true}).click();
  await page.locator('#tankPowerSettings > summary').click();

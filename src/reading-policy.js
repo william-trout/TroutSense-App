@@ -1,0 +1,24 @@
+// On-demand measurements are display-only. They carry no BTHome packet ID
+// and must not be counted by the normal alert or relay delivery engines.
+export function newestReading(local,cloud,preferLocal=false){
+ if(!local)return cloud;if(!cloud)return local;
+ return local.observedAt>cloud.observedAt||local.observedAt===cloud.observedAt&&(preferLocal||local.onDemand)?local:cloud;
+}
+export function onDemandReading(batch,prior,now,simulated=false){
+ if(!batch||!Number.isSafeInteger(batch.seq)||batch.seq<=0||!Number.isFinite(batch.filteredMm)||batch.filteredMm<=0||batch.filteredMm>=65535)throw Error('The sensor did not return a valid fresh radar reading. Check its placement and try again.');
+ const at=Number.isFinite(batch.ts)?batch.ts:now;
+ if(at<=0||at>now+5000)throw Error('Invalid measurement time.');
+ if(prior&&prior.observedAt>at)return prior;
+ const telemetry={};
+ for(const key of ['batteryPct','temperatureC','voltageV'])if(Number.isFinite(prior?.[key]))telemetry[key]=prior[key];
+ return {...telemetry,distanceMm:batch.filteredMm,observedAt:at,onDemand:true,source:simulated?'Bluetooth (Simulated Read Now)':'Bluetooth (Read Now)'};
+}
+export function nativeReadingConfig(tanks,macs,aliases,{monitor=true,notifications=false,covered=()=>false}={}){
+ return monitor?tanks.filter(t=>macs[t.id]&&!covered(t)).map(t=>({id:t.id,name:t.name,sensorMac:macs[t.id],radioAddress:aliases[t.id]??'',fullMm:t.fullMm,emptyMm:t.emptyMm,alert:{...t.alert,enabled:notifications&&t.alert.enabled}})):[];
+}
+export function pendingRelayCloudStatus(relay,{available,signedIn,owned=false}){
+ if(!available)return 'Cloud: Unavailable in this deployment';
+ if(!signedIn)return relay.cloudCredentialReady?'Cloud: Sign in to view readings':'Cloud: Sign in to check registration';
+ if(owned)return 'Cloud: Registered · Awaiting Cloud Refresh';
+ return relay.cloudCredentialReady?'Cloud: Check account or refresh Cloud settings':'Cloud: Setup Pending · Finish Provision Relay';
+}

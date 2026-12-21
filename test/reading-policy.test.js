@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {newestReading,onDemandReading,nativeReadingConfig,pendingRelayCloudStatus} from '../src/reading-policy.js';
+
+test('Read Now records the new radar level without inventing fresh battery or radio telemetry',()=>{
+ const prior={distanceMm:150,observedAt:1000,batteryPct:75,temperatureC:24,voltageV:2.91,rssi:-69,packetId:98,fingerprint:'abcd'};
+ const now=2000,r=onDemandReading({seq:2,filteredMm:128,ts:now},prior,now);
+ assert.deepEqual(r,{distanceMm:128,observedAt:2000,batteryPct:75,temperatureC:24,voltageV:2.91,onDemand:true,source:'Bluetooth (Read Now)'});
+ assert.equal(newestReading(r,prior),r);
+ assert.equal(newestReading(r,{...prior,observedAt:3000}).observedAt,3000);
+ assert.equal(onDemandReading({seq:3,filteredMm:128,ts:1500},r,now),r);
+ assert.throws(()=>onDemandReading({seq:2,filteredMm:null,ts:now},prior,now),/valid fresh radar/);
+});
+test('background reading collection continues with alerts disabled and stops for covered tanks or explicit monitoring stop',()=>{
+ const tanks=[{id:'one',name:'Bucket',fullMm:20,emptyMm:300,alert:{enabled:true}},{id:'two',name:'Other',alert:{enabled:true}}];
+ const macs={one:'D4:C2:D1:51:CB:2C',two:'AA:BB:CC:DD:EE:FF'};
+ const fallback=nativeReadingConfig(tanks,macs,{}, {monitor:true,notifications:false,covered:t=>t.id==='two'});
+ assert.equal(fallback.length,1);assert.equal(fallback[0].alert.enabled,false);
+ assert.equal(nativeReadingConfig(tanks,macs,{}, {notifications:true})[0].alert.enabled,true);
+ assert.deepEqual(nativeReadingConfig(tanks,macs,{}, {monitor:false}),[]);
+ assert.deepEqual(nativeReadingConfig(tanks,macs,{}, {covered:()=>true}),[]);
+});
+test('pending relay states distinguish signed-out from unprovisioned and unavailable',()=>{
+ const unconfigured={wifiIp:'192.168.1.51'};
+ assert.match(pendingRelayCloudStatus(unconfigured,{available:true,signedIn:false}),/Sign in to check registration/);
+ assert.match(pendingRelayCloudStatus({...unconfigured,cloudCredentialReady:true},{available:true,signedIn:false}),/Sign in to view readings/);
+ assert.match(pendingRelayCloudStatus(unconfigured,{available:true,signedIn:true}),/Finish Provision Relay/);
+ assert.match(pendingRelayCloudStatus(unconfigured,{available:true,signedIn:true,owned:true}),/Registered/);
+ assert.match(pendingRelayCloudStatus(unconfigured,{available:false,signedIn:false}),/Unavailable/);
+});
