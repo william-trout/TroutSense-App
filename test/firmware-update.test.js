@@ -33,3 +33,19 @@ test('on-demand verification never confirms cached data and bounds requests',asy
  const r=await verifyRadar(async()=>snapshot(9),{...c,requestMeasurement:async()=>{requests++;return true;}});
  assert.equal(r.ok,false);assert.equal(requests,4);assert.equal(c.now(),60000);
 });
+
+test('Android window discovery precedes GATT and retries the next window without replaying an operation',async()=>{
+ const {connectSensorWindow}=await import('../src/firmware-update.js');const c=clock();let scans=0,attempts=0,cleanups=0;const messages=[];
+ const result=await connectSensorWindow(async ms=>{assert(ms<=15000);attempts++;if(attempts===1)throw Error('GATT failed');return 'connected';},async()=>{cleanups++;},{...c,timeout:120000,status:m=>messages.push(m),awaitWindow:async ms=>{assert(ms<=90000);scans++;await c.wait(35000);}});
+ assert.equal(result,'connected');assert.equal(scans,2);assert.equal(attempts,2);assert.equal(cleanups,1);assert.equal(c.now(),70250);assert(messages.some(m=>m.includes('window detected')));
+});
+test('no detected connectable window never starts GATT and stops at the bounded deadline',async()=>{
+ const {connectSensorWindow}=await import('../src/firmware-update.js');const c=clock();let attempts=0;
+ await assert.rejects(connectSensorWindow(async()=>{attempts++;},async()=>{},{...c,timeout:120000,awaitWindow:async ms=>{await c.wait(ms);throw Error('No connectable advertisement');}}),/timed out/);
+ assert.equal(attempts,0);assert(c.now()<=120000);
+});
+test('Android scan registration failure permits a bounded direct connection',async()=>{
+ const {connectSensorWindow}=await import('../src/firmware-update.js');const c=clock();let attempts=0;
+ const result=await connectSensorWindow(async ms=>{assert(ms<=30000);attempts++;return 'connected';},async()=>{},{...c,awaitWindow:async()=>{throw Error('Connectable scan failed (2).');}});
+ assert.equal(result,'connected');assert.equal(attempts,1);
+});

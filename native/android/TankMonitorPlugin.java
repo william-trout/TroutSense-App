@@ -40,6 +40,44 @@ public class TankMonitorPlugin extends Plugin {
         try { c.startForegroundService(new Intent(c,MonitorService.class));return true; }
         catch(RuntimeException e){return false;}
     }
+    // Wait for an actual connectable advertisement from the selected sensor,
+    // rather than a non-connectable BTHome telemetry burst.
+    @PluginMethod public void awaitSensorWindow(PluginCall call){
+        String address=call.getString("address","");
+        int timeout=Math.max(1000,Math.min(120000,call.getInt("timeout",90000)));
+        if(Build.VERSION.SDK_INT<26||!BluetoothAdapter.checkBluetoothAddress(address)||!permitted(getContext())){
+            call.reject("Connectable scan unavailable or Bluetooth permission missing.");return;
+        }
+        BluetoothManager manager=getContext().getSystemService(BluetoothManager.class);
+        BluetoothAdapter adapter=manager==null?null:manager.getAdapter();
+        BluetoothLeScanner scanner=adapter==null?null:adapter.getBluetoothLeScanner();
+        if(scanner==null){call.reject("Bluetooth scanner unavailable.");return;}
+        Handler handler=new Handler(Looper.getMainLooper());
+        handler.post(()->{
+            class WindowScan extends ScanCallback {
+                boolean finished=false;
+                final Runnable expire=()->finish("No connectable sensor advertisement received before timeout.");
+                void finish(String error){
+                    if(finished)return;finished=true;handler.removeCallbacks(expire);
+                    try{scanner.stopScan(this);}catch(RuntimeException ignored){}
+                    if(error==null)call.resolve();else call.reject(error);
+                }
+                @Override public void onScanResult(int type,ScanResult result){
+                    if(result!=null&&result.isConnectable()&&address.equalsIgnoreCase(result.getDevice().getAddress()))
+                        handler.post(()->finish(null));
+                }
+                @Override public void onScanFailed(int error){handler.post(()->finish("Connectable scan failed ("+error+")."));}
+            }
+            WindowScan callback=new WindowScan();
+            try{
+                ScanFilter filter=new ScanFilter.Builder().setDeviceAddress(address).build();
+                ScanSettings settings=new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).setReportDelay(0).build();
+                handler.postDelayed(callback.expire,timeout);
+                scanner.startScan(Collections.singletonList(filter),settings,callback);
+            }catch(RuntimeException e){callback.finish("Connectable scan could not start.");}
+        });
+    }
+
     // Android requires precise location permission for Wi-Fi scan results.
     // Only SSID, channel and RSSI are returned; no location or BSSID is transmitted.
     @PluginMethod public void scanWifi(PluginCall call){

@@ -1,20 +1,35 @@
 import {hex,imageState} from './smp.js';
 export const firmwareWait=ms=>new Promise(r=>setTimeout(r,ms));
-export const SENSOR_CONNECT_WINDOW_MS=95000;
+export const SENSOR_CONNECT_WINDOW_MS=120000;
 export const SENSOR_RADAR_VERIFY_MS=630000;
-// Connect retries cover a full 60s quiet + 10s connectable advertising cycle.
+// Cover legacy 70-second and newer 35-second cycles. On Android, wait for the connectable advertisement before starting GATT.
 // Never retry the operation body (particularly firmware upload) automatically.
-export async function connectSensorWindow(connect,cleanup,{timeout=SENSOR_CONNECT_WINDOW_MS,now=Date.now,wait=firmwareWait,status=()=>{}}={}){
+export async function connectSensorWindow(connect,cleanup,{timeout=SENSOR_CONNECT_WINDOW_MS,now=Date.now,wait=firmwareWait,status=()=>{},awaitWindow=null}={}){
  const deadline=now()+timeout;let lastError='';
  do{
   const remaining=deadline-now();
   status('Waiting for sensor Bluetooth configuration window (up to '+Math.ceil(remaining/1000)+' s)…');
-  try{return await connect(Math.min(30000,remaining));}
+  try{
+   if(awaitWindow){
+    if(remaining<=12000)break;
+    try{await awaitWindow(Math.min(90000,remaining-12000));}
+    catch(e){
+     // Scanner throttling/registration errors permit a bounded direct fallback.
+     // A real scan timeout is not a signal to connect blindly.
+     if(!/scan failed|scan could not start|scanner unavailable|scan unavailable/i.test(e.message??'')||/permission/i.test(e.message??''))throw e;
+     status('Bluetooth window scan unavailable. Trying direct connection…');
+     return await connect(Math.min(30000,Math.max(1000,deadline-now())));
+    }
+    status('Sensor connection window detected. Connecting now…');
+    return await connect(Math.min(15000,Math.max(1000,deadline-now())));
+   }
+   return await connect(Math.min(30000,remaining));
+  }
   catch(e){
    lastError=e.message??String(e);await cleanup();
    if(/permission|not authorized|bluetooth is disabled|bluetooth is off/i.test(lastError))throw e;
    if(now()>=deadline)break;
-   await wait(Math.min(1500,deadline-now()));
+   await wait(Math.min(awaitWindow?250:1500,deadline-now()));
   }
  }while(now()<deadline);
  throw Error('Sensor connection timed out waiting for a configuration window'+(lastError?' ('+lastError+')':'')+'. Keep it powered and nearby.');
