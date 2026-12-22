@@ -12,6 +12,6 @@ test('tank dashboard shows stable sensor name and MAC without exposing browser h
  assert.equal(tankSensorLabel('D4:C2:D1:51:CB:2C','browser-handle',{}),name);
  assert.equal(tankSensorLabel('d4:c2:d1:51:cb:2c',undefined,{}),name);
  assert.equal(tankSensorLabel('', 'next', names),name);
- assert.equal(tankSensorLabel('', 'old-handle', {},'XM126'),'XM126 · MAC Not Available');
+ assert.equal(tankSensorLabel('', 'old-handle', {},'XM126'),'XM126');
  assert.equal(tankSensorLabel('',undefined,{}),'');
 });
