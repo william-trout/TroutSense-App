@@ -1,3 +1,4 @@
+import {AUTH_SERVICE,AUTH_STATUS,AUTH_CONTROL,sensorAuthorization} from './sensor-auth.js';
 import {tankRangeConfig} from './detector.js';
 import {powerTransport} from './power-settings.js';
 import {decodeAdvertisedVersion} from './device-versions.js';
@@ -12,6 +13,35 @@ import { LocalNotifications } from '@capacitor/local-notifications';
 import { BTHOME,GATT,servicePayload,hex,view,decodeSnapshot,decodeCurvePage,configBytes,u32 } from './protocol.js';
 export const native=Capacitor.isNativePlatform();
 let scanning=false,initialized=false;
+let sensorAuth=null,resolveSensorMac=()=>null;
+export function configureSensorAuthorization(url,resolve){sensorAuth=sensorAuthorization({url});resolveSensorMac=resolve;}
+export const sensorOwned=mac=>sensorAuth?.owns(mac)??false;
+const migrationCodes=new Map();
+export const hasSensorMigration=mac=>migrationCodes.has(mac);
+export async function prepareSensorMigration(mac,code){
+ await sensorAuth.check(mac,code);
+ migrationCodes.set(mac,code);
+}
+
+const missingAuth=e=>e?.name==='NotFoundError'||/service.*(not found|does not exist|unavailable|not available|missing|not supported)|characteristic.*(not found|does not exist|unavailable|not available|missing|not supported)/i.test(e?.message??'');
+const targetFor=ch=>({[GATT.config]:0x12,[GATT.measure]:0x14,[GATT.power]:0x15,[GATT.floor]:2,[GATT.diameter]:1})[ch];
+const asView=b=>new DataView(b.buffer,b.byteOffset,b.byteLength);
+function nativeAuthIO(id){return {read:()=>BleClient.read(id,AUTH_SERVICE,AUTH_STATUS),write:b=>BleClient.write(id,AUTH_SERVICE,AUTH_CONTROL,asView(b))};}
+function webAuthIO(server){let service;const ch=async uuid=>{service??=await server.getPrimaryService(AUTH_SERVICE);return service.getCharacteristic(uuid);};return {read:async()=> (await ch(AUTH_STATUS)).readValue(),write:async b=>{const c=await ch(AUTH_CONTROL);return c.writeValueWithResponse?c.writeValueWithResponse(b):c.writeValue(b);}};}
+function protectedIO(id,io,authIO){
+ let auth,legacy=false;
+ async function authorize(target,data){
+  if(!target)return;
+  if(!auth&&!legacy){
+   try{await authIO.read();}catch(e){if(missingAuth(e)){legacy=true;return;}throw e;}
+   if(!sensorAuth)throw Error('Sensor authorization is unavailable.');
+   const mac=resolveSensorMac(id),code=migrationCodes.get(mac);auth=await sensorAuth.connect(authIO,mac,{claim:!!code,code});if(code)migrationCodes.delete(mac);
+  }
+  if(auth)await auth.authorize(target,data);
+ }
+ return {...io,authorize,authIO,write:async(ch,d)=>{await authorize(targetFor(ch),d);return io.write(ch,d);}};
+}
+
 // Browser path mirrors the existing XM126 flasher, independently of the native plugin.
 let webScan=null,webStarting=false,webEpoch=0,webCallback=null,webListener=null,webRawCallback=null;
 const webSeen=new Map(),relaySeen=new Map(),authorized=new Map();
@@ -28,7 +58,7 @@ function ingestAdvertisement(e){
  webCallback({id,...sensor,firmwareVersion:decodeAdvertisedVersion(e.serviceData)});
 }
 function stopDirect(){if(webScan){try{webScan.stop();}catch{}webScan=null;}if(webListener){browser()?.removeEventListener('advertisementreceived',webListener);webListener=null;}}
-export async function pairDiagnostics(){const bt=browser();if(native||!bt?.requestDevice)throw Error('Browser diagnostic pairing is unavailable.');const device=await bt.requestDevice({filters:[{namePrefix:'XM126'}],optionalServices:[BTHOME,GATT.diagnostics,GATT.geometry]});authorized.set(device.id,device);webSeen.set(device.id,device.name||'XM126');return {id:device.id,name:device.name||'XM126'};}
+export async function pairDiagnostics(){const bt=browser();if(native||!bt?.requestDevice)throw Error('Browser diagnostic pairing is unavailable.');const device=await bt.requestDevice({filters:[{namePrefix:'XM126'}],optionalServices:[BTHOME,GATT.diagnostics,GATT.geometry,AUTH_SERVICE]});authorized.set(device.id,device);webSeen.set(device.id,device.name||'XM126');return {id:device.id,name:device.name||'XM126'};}
 async function browserScan(cb,onRaw){
  const bt=browser(),c=capabilities();if(!c.direct)throw Error('Direct advertisement scanning is unavailable. Enable Experimental Web Platform features or use the native app.');
  if(webStarting)throw Error('Bluetooth permission request already open.');
@@ -69,7 +99,7 @@ export async function notify(body,title='Tank Alert'){
  await reg.showNotification(title,{body,icon:new URL('./icon-192.png',reg.scope).href,tag:'mytanks-'+crypto.randomUUID()});return true;
 }
 async function session(id,fn){await initialize();await stop();try{await BleClient.connect(id,()=>{}, {timeout:35000});return await fn();}finally{try{await BleClient.disconnect(id);}catch{}}}
-export async function geometry(id,floor){return session(id,async()=>{if(floor!==undefined){if(!Number.isInteger(floor)||floor<50||floor>15000)throw Error('Floor outside firmware range');await BleClient.write(id,GATT.geometry,GATT.floor,u32(floor));}return {floorMm:view(await BleClient.read(id,GATT.geometry,GATT.floor)).getUint32(0,true),diameterMm:view(await BleClient.read(id,GATT.geometry,GATT.diameter)).getUint32(0,true)};});}
+export async function geometry(id,floor){return session(id,async()=>{if(floor!==undefined){if(!Number.isInteger(floor)||floor<50||floor>15000)throw Error('Floor outside firmware range');const io=protectedIO(id,{write:(ch,d)=>BleClient.write(id,GATT.geometry,ch,d)},nativeAuthIO(id));await io.write(GATT.floor,u32(floor));}return {floorMm:view(await BleClient.read(id,GATT.geometry,GATT.floor)).getUint32(0,true),diameterMm:view(await BleClient.read(id,GATT.geometry,GATT.diameter)).getUint32(0,true)};});}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 // Capability discovery is performed once per BLE session. Older firmware
 // continues to work without issuing unsupported writes.
@@ -94,7 +124,7 @@ async function diagSession(id,fn,onStatus=()=>{},cancelled=()=>false){
  const check=()=>{if(cancelled())throw Object.assign(Error('Bluetooth operation cancelled.'),{name:'AbortError'});};check();
  if(native){await initialize();check();await stop();try{
  await connectSensorWindow(ms=>BleClient.connect(id,()=>{},{timeout:ms}),async()=>{try{await BleClient.disconnect(id);}catch{}},{awaitWindow:nativeWindow(id),status:onStatus,cancelled});check();
- const io={read:ch=>BleClient.read(id,GATT.diagnostics,ch),write:(ch,d)=>BleClient.write(id,GATT.diagnostics,ch,d)};
+ const io=protectedIO(id,{read:ch=>BleClient.read(id,GATT.diagnostics,ch),write:(ch,d)=>BleClient.write(id,GATT.diagnostics,ch,d)},nativeAuthIO(id));
  return await fn({...io,requestMeasurement:measurementRequest(io.read,io.write,cancelled)});
  }finally{try{await BleClient.disconnect(id);}catch{}}}
  const bt=navigator.bluetooth;if(!bt?.requestDevice)throw Error('This browser cannot connect to Bluetooth devices. Use native app.');
@@ -104,9 +134,23 @@ async function diagSession(id,fn,onStatus=()=>{},cancelled=()=>false){
  authorized.set(id,device);
  await stop();try{const server=await connectSensorWindow(ms=>firmwareStep(device.gatt.connect(),'Connecting to sensor',ms),async()=>{try{device.gatt.disconnect();}catch{}},{status:onStatus,cancelled}),service=await server.getPrimaryService(GATT.diagnostics),chars=new Map();check();
  const characteristic=async ch=>{if(!chars.has(ch))chars.set(ch,await service.getCharacteristic(ch));return chars.get(ch);};
- const io={read:async ch=>(await characteristic(ch)).readValue(),write:async(ch,d)=>{const c=await characteristic(ch);return c.writeValueWithResponse?c.writeValueWithResponse(d):c.writeValue(d);}};
+ const io=protectedIO(id,{read:async ch=>(await characteristic(ch)).readValue(),write:async(ch,d)=>{const c=await characteristic(ch);return c.writeValueWithResponse?c.writeValueWithResponse(d):c.writeValue(d);}},webAuthIO(server));
  return await fn({...io,requestMeasurement:measurementRequest(io.read,io.write,cancelled)});
  }finally{if(device.gatt?.connected)device.gatt.disconnect();}
+}
+export async function claimSensor(id,mac,code,onStatus){return diagSession(id,io=>sensorAuth.connect(io.authIO,mac,{code,claim:true}),onStatus);}
+export async function releaseSensor(id,mac,onStatus){
+ if(!sensorAuth?.owns(mac))return;
+ if(!sensorAuth.cleared(mac))await diagSession(id,io=>sensorAuth.clear(mac,io.authIO),onStatus);
+ await sensorAuth.release(mac);
+}
+export async function restoreSensor(id,mac,power,emptyMm,onStatus,detectorConfig){
+ return diagSession(id,async io=>{
+  await sensorAuth.connect(io.authIO,mac);
+  const settings=power?await powerTransport(io.read,io.write,GATT.power,GATT.powerRange).writePower(power):null;
+  const radar=detectorConfig?await applyDetectorIO(io,detectorConfig,await readCfg(io),onStatus):emptyMm?await applyTankRangeIO(io,emptyMm,onStatus):null;
+  return {settings,radar};
+ },onStatus);
 }
 async function readCfg(io){const d=view(await io.read(GATT.config));if(d.byteLength!==28)throw Error('Unsupported detector config');return {activeConfig:hex(new DataView(d.buffer,d.byteOffset,24)),state:d.getUint8(24),revision:d.getUint16(26,true)};}
 async function readCurve(io,snapshot,cancelled=()=>false){let points=[],seq,total,flags;for(let page=0;page<26;page++){if(cancelled())throw Error('Capture cancelled.');const d=new DataView(new ArrayBuffer(2));d.setUint16(0,page,true);await io.write(GATT.curve,d);if(cancelled())throw Error('Capture cancelled.');const p=decodeCurvePage(await io.read(GATT.curve));if(page===0){seq=p.seq;total=p.total;flags=p.flags;}if(p.seq!==seq||p.total!==total||p.first!==points.length)throw Error('Curve changed');points.push(...p.points);if(points.length===total)break;}if(points.length!==total)throw Error('Incomplete curve');return {seq,flags,points,matchesSnapshot:seq===snapshot.seq};}
@@ -147,20 +191,20 @@ async function applyTankRangeIO(io,emptyMm,onStatus){
  return applyDetectorIO(io,s,before,()=>onStatus('Applying radar range and waiting for calibration…'));
 }
 export async function applyTankRange(id,emptyMm,onStatus=()=>{}){return diagSession(id,io=>applyTankRangeIO(io,emptyMm,onStatus),onStatus);}
-function firmwareDiagnostics(read,write,char){return {...powerTransport(read,write,char),applyTankRange:(emptyMm,onStatus)=>applyTankRangeIO({read,write,requestMeasurement:measurementRequest(read,write)},emptyMm,onStatus)};}
+function firmwareDiagnostics(read,write,char){return {...powerTransport(read,write,char),applyDetector:async(config,onStatus)=>applyDetectorIO({read,write,requestMeasurement:measurementRequest(read,write)},config,await readCfg({read}),onStatus),applyTankRange:(emptyMm,onStatus)=>applyTankRangeIO({read,write,requestMeasurement:measurementRequest(read,write)},emptyMm,onStatus)};}
 
 export async function readPowerSettings(id,onStatus){return diagSession(id,io=>powerTransport(io.read,io.write,GATT.power,GATT.powerRange).readPower(),onStatus);}
 export async function writePowerSettings(id,p,onStatus){return diagSession(id,io=>powerTransport(io.read,io.write,GATT.power).writePower(p),onStatus);}
 
-export async function pairFirmware(){const bt=browser();if(native||!bt?.requestDevice)throw Error('Bluetooth chooser unavailable');const device=await bt.requestDevice({filters:[{namePrefix:'XM126'}],optionalServices:[SMP_SERVICE,OTA_SERVICE,GATT.diagnostics]});authorized.set(device.id,device);return {id:device.id,name:device.name||'XM126'};}
+export async function pairFirmware(){const bt=browser();if(native||!bt?.requestDevice)throw Error('Bluetooth chooser unavailable');const device=await bt.requestDevice({filters:[{namePrefix:'XM126'}],optionalServices:[SMP_SERVICE,OTA_SERVICE,GATT.diagnostics,AUTH_SERVICE]});authorized.set(device.id,device);return {id:device.id,name:device.name||'XM126'};}
 // Bound individual connection/discovery/cleanup calls, not the whole upload.
 function firmwareStep(p,label,ms=35000){let timer;return Promise.race([p,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(label+' timed out.')),ms);})]).finally(()=>clearTimeout(timer));}
 export async function firmwareSession(id,fn,{connectTimeout=SENSOR_CONNECT_WINDOW_MS,onStatus=()=>{}}={}){
  await firmwareStep(stop(),'Stopping Bluetooth monitoring');
- if(native){await firmwareStep(initialize(),'Initializing Bluetooth');let smp,subscribed=false;try{await connectSensorWindow(ms=>firmwareStep(BleClient.connect(id,()=>smp?.close(),{timeout:ms}),'Connecting to sensor',ms+2000),async()=>{try{await firmwareStep(BleClient.disconnect(id),'Disconnecting sensor',5000);}catch{}},{timeout:connectTimeout,status:onStatus,awaitWindow:nativeWindow(id)});const model=new TextDecoder().decode(bytes(await firmwareStep(BleClient.read(id,OTA_SERVICE,OTA_MODEL),'Reading sensor identity')));if(model!==MODEL)throw Error('This sensor needs the factory-layout firmware baseline (0.1.6 or later) installed by USB before Bluetooth firmware updates.');smp=new Smp(b=>BleClient.writeWithoutResponse(id,SMP_SERVICE,SMP_CHAR,new DataView(b.buffer,b.byteOffset,b.byteLength)));await firmwareStep(BleClient.startNotifications(id,SMP_SERVICE,SMP_CHAR,v=>smp.receive(v)),'Starting firmware notifications');subscribed=true;return await fn(smp,async()=>decodeSnapshot(await firmwareStep(BleClient.read(id,GATT.diagnostics,GATT.snapshot),'Reading radar snapshot',8000)),measurementRequest(ch=>firmwareStep(BleClient.read(id,GATT.diagnostics,ch),'Checking measurement capability',8000),(ch,d)=>firmwareStep(BleClient.write(id,GATT.diagnostics,ch,d),'Requesting radar measurement',8000)),firmwareDiagnostics(ch=>firmwareStep(BleClient.read(id,GATT.diagnostics,ch),'Reading sensor settings',8000),(ch,d)=>firmwareStep(BleClient.write(id,GATT.diagnostics,ch,d),'Restoring power settings',8000),GATT.power));}finally{smp?.close();if(subscribed)try{await firmwareStep(BleClient.stopNotifications(id,SMP_SERVICE,SMP_CHAR),'Stopping firmware notifications',5000);}catch{}try{await firmwareStep(BleClient.disconnect(id),'Disconnecting sensor',5000);}catch{}}}
+ if(native){await firmwareStep(initialize(),'Initializing Bluetooth');let smp,subscribed=false;try{await connectSensorWindow(ms=>firmwareStep(BleClient.connect(id,()=>smp?.close(),{timeout:ms}),'Connecting to sensor',ms+2000),async()=>{try{await firmwareStep(BleClient.disconnect(id),'Disconnecting sensor',5000);}catch{}},{timeout:connectTimeout,status:onStatus,awaitWindow:nativeWindow(id)});const model=new TextDecoder().decode(bytes(await firmwareStep(BleClient.read(id,OTA_SERVICE,OTA_MODEL),'Reading sensor identity')));if(model!==MODEL)throw Error('This sensor needs the factory-layout firmware baseline (0.1.6 or later) installed by USB before Bluetooth firmware updates.');const authIO=protectedIO(id,{read:ch=>BleClient.read(id,GATT.diagnostics,ch),write:(ch,d)=>BleClient.write(id,GATT.diagnostics,ch,d)},nativeAuthIO(id));smp=new Smp(b=>BleClient.writeWithoutResponse(id,SMP_SERVICE,SMP_CHAR,asView(b)),p=>authIO.authorize(0x20,p));await firmwareStep(BleClient.startNotifications(id,SMP_SERVICE,SMP_CHAR,v=>smp.receive(v)),'Starting firmware notifications');subscribed=true;return await fn(smp,async()=>decodeSnapshot(await firmwareStep(BleClient.read(id,GATT.diagnostics,GATT.snapshot),'Reading radar snapshot',8000)),measurementRequest(ch=>firmwareStep(BleClient.read(id,GATT.diagnostics,ch),'Checking measurement capability',8000),(ch,d)=>firmwareStep(authIO.write(ch,d),'Requesting radar measurement',8000)),firmwareDiagnostics(ch=>firmwareStep(BleClient.read(id,GATT.diagnostics,ch),'Reading sensor settings',8000),(ch,d)=>firmwareStep(authIO.write(ch,d),'Restoring power settings',8000),GATT.power));}finally{smp?.close();if(subscribed)try{await firmwareStep(BleClient.stopNotifications(id,SMP_SERVICE,SMP_CHAR),'Stopping firmware notifications',5000);}catch{}try{await firmwareStep(BleClient.disconnect(id),'Disconnecting sensor',5000);}catch{}}}
  const device=authorized.get(id);if(!device||device.id!==id)throw Error('Select the same sensor again.');let smp,ch,listen;const gone=()=>smp?.close();device.addEventListener('gattserverdisconnected',gone);
- try{const server=await connectSensorWindow(ms=>firmwareStep(device.gatt.connect(),'Connecting to sensor',ms),async()=>{try{device.gatt?.disconnect();}catch{}},{timeout:connectTimeout,status:onStatus}),identity=await firmwareStep(server.getPrimaryService(OTA_SERVICE),'Finding sensor identity'),model=await firmwareStep(identity.getCharacteristic(OTA_MODEL),'Finding model characteristic');if(new TextDecoder().decode(bytes(await firmwareStep(model.readValue(),'Reading sensor identity')))!==MODEL)throw Error('This sensor needs the factory-layout firmware baseline (0.1.6 or later) installed by USB before Bluetooth firmware updates.');const service=await firmwareStep(server.getPrimaryService(SMP_SERVICE),'Finding firmware service');ch=await firmwareStep(service.getCharacteristic(SMP_CHAR),'Finding firmware characteristic');smp=new Smp(b=>ch.writeValueWithoutResponse(b));listen=e=>smp.receive(e.target.value);ch.addEventListener('characteristicvaluechanged',listen);await firmwareStep(ch.startNotifications(),'Starting firmware notifications');let diag;const chars=new Map();const characteristic=async uuid=>{if(!diag)diag=await firmwareStep(server.getPrimaryService(GATT.diagnostics),'Finding radar diagnostics',8000);if(!chars.has(uuid))chars.set(uuid,await firmwareStep(diag.getCharacteristic(uuid),'Finding radar characteristic',8000));return chars.get(uuid);};const read=async uuid=>firmwareStep((await characteristic(uuid)).readValue(),'Reading radar data',8000);
- return await fn(smp,async()=>decodeSnapshot(await read(GATT.snapshot)),measurementRequest(read,async(uuid,d)=>{const c=await characteristic(uuid);return firmwareStep(c.writeValueWithResponse?c.writeValueWithResponse(d):c.writeValue(d),'Requesting radar measurement',8000);}),firmwareDiagnostics(read,async(uuid,d)=>{const c=await characteristic(uuid);return firmwareStep(c.writeValueWithResponse?c.writeValueWithResponse(d):c.writeValue(d),'Restoring power settings',8000);},GATT.power));}finally{smp?.close();if(ch&&listen)ch.removeEventListener('characteristicvaluechanged',listen);device.removeEventListener('gattserverdisconnected',gone);try{device.gatt?.disconnect();}catch{}}
+ try{const server=await connectSensorWindow(ms=>firmwareStep(device.gatt.connect(),'Connecting to sensor',ms),async()=>{try{device.gatt?.disconnect();}catch{}},{timeout:connectTimeout,status:onStatus}),identity=await firmwareStep(server.getPrimaryService(OTA_SERVICE),'Finding sensor identity'),model=await firmwareStep(identity.getCharacteristic(OTA_MODEL),'Finding model characteristic');if(new TextDecoder().decode(bytes(await firmwareStep(model.readValue(),'Reading sensor identity')))!==MODEL)throw Error('This sensor needs the factory-layout firmware baseline (0.1.6 or later) installed by USB before Bluetooth firmware updates.');const service=await firmwareStep(server.getPrimaryService(SMP_SERVICE),'Finding firmware service');ch=await firmwareStep(service.getCharacteristic(SMP_CHAR),'Finding firmware characteristic');const authIO=protectedIO(id,{write:async(uuid,d)=>{const c=await characteristic(uuid);return c.writeValueWithResponse?c.writeValueWithResponse(d):c.writeValue(d);}},webAuthIO(server));smp=new Smp(b=>ch.writeValueWithoutResponse(b),p=>authIO.authorize(0x20,p));listen=e=>smp.receive(e.target.value);ch.addEventListener('characteristicvaluechanged',listen);await firmwareStep(ch.startNotifications(),'Starting firmware notifications');let diag;const chars=new Map();const characteristic=async uuid=>{if(!diag)diag=await firmwareStep(server.getPrimaryService(GATT.diagnostics),'Finding radar diagnostics',8000);if(!chars.has(uuid))chars.set(uuid,await firmwareStep(diag.getCharacteristic(uuid),'Finding radar characteristic',8000));return chars.get(uuid);};const read=async uuid=>firmwareStep((await characteristic(uuid)).readValue(),'Reading radar data',8000);
+ return await fn(smp,async()=>decodeSnapshot(await read(GATT.snapshot)),measurementRequest(read,(uuid,d)=>firmwareStep(authIO.write(uuid,d),'Requesting radar measurement',8000)),firmwareDiagnostics(read,(uuid,d)=>firmwareStep(authIO.write(uuid,d),'Restoring power settings',8000),GATT.power));}finally{smp?.close();if(ch&&listen)ch.removeEventListener('characteristicvaluechanged',listen);device.removeEventListener('gattserverdisconnected',gone);try{device.gatt?.disconnect();}catch{}}
 }
 
 
