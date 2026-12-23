@@ -280,15 +280,20 @@ configureBluetoothSessions((scope,cancel)=>{
 },()=>{renderTanks();autoAttempted=false;void autoMonitor();});
 const status=s=>{ $('status').textContent=s;$('status').hidden=!s; const d=document.querySelector('#cloudAccountDialog[open] .dialog-status')??document.querySelector('dialog[open] .dialog-status');if(d)d.textContent=s; };
 const androidMonitor=Capacitor.getPlatform()==='android'&&!demoMode?registerPlugin('TankMonitor'):null;
-let nativeMonitorSignature=null,nativeMonitorBusy=false;
+let nativeMonitorSignature=null,nativeMonitorPending=null;
 async function syncNativeMonitor(){
- if(!androidMonitor||nativeMonitorBusy)return;
+ if(!androidMonitor)return;
+ // A user changing monitoring while a configure call is in flight must
+ // still send the new preference to the Android background service.
+ while(nativeMonitorPending)await nativeMonitorPending;
  const config=nativeReadingConfig(tanks,tankMacs,aliases,{monitor:monitoringWanted!==false,notifications:localNotificationEnabled,covered:relayOwnsAlert});
  const signature=JSON.stringify(config);if(signature===nativeMonitorSignature)return;
- nativeMonitorBusy=true;
- try{await androidMonitor.configure({config:signature});nativeMonitorSignature=signature;}
- catch(error){phoneNotificationResult('Background monitoring needs attention: '+error.message);}
- finally{nativeMonitorBusy=false;}
+ const pending=(async()=>{
+  try{await androidMonitor.configure({config:signature});nativeMonitorSignature=signature;}
+  catch(error){phoneNotificationResult('Background monitoring needs attention: '+error.message);}
+ })();
+ nativeMonitorPending=pending;
+ try{await pending;}finally{if(nativeMonitorPending===pending)nativeMonitorPending=null;}
 }
 let nativeReadingBusy=false,lastNativeReadingRefresh=0;
 async function refreshNativeReadings(force=false){
@@ -1131,7 +1136,7 @@ function renderScanStatus(){
  $('resumeScan').textContent=active?'Restart Bluetooth Readings':'Start Bluetooth Readings';
  $('resumeScan').disabled=!ble.native&&!ble.capabilities().direct;
 }
-function updateScanButton(){scanActive=ble.isScanning();$('scan').hidden=scanActive;$('scanState').hidden=!scanActive;$('scan').disabled=scanStarting||!ble.native&&!ble.capabilities().direct;$('stopMonitoring').disabled=!scanActive;renderScanStatus();}
+function updateScanButton(){scanActive=ble.isScanning();$('scan').hidden=scanActive;$('scanState').hidden=!scanActive;$('scan').disabled=scanStarting||!ble.native&&!ble.capabilities().direct;$('stopMonitoring').disabled=scanStarting||(!scanActive&&(demoMode||monitoringWanted===false));renderScanStatus();}
 async function startMonitoring({manual=false,restart=false}={}){
  if(scanStarting||!canMonitor()||(!restart&&ble.isScanning())||(demoMode&&demoBrowserInterrupted&&!manual))return;
  if(demoMode&&manual)demoBrowserInterrupted=false;
@@ -1150,7 +1155,7 @@ function autoMonitor(){if(demoMode&&demoBrowserInterrupted)return;if(!wantsMonit
 function foregroundMonitoring(){if(document.hidden)return;if(realCloud&&remoteViewer){void refreshRemoteCloud();if(!demoCloud?.signedIn)void restoreCloudAccount();}syncFirmwareChecks(true);void notifyRelayUpdates();void refreshNativeReadings(true);if(scanStarting)return;void syncNativeMonitor();foregroundAt=Date.now();foregroundRetry=false;autoAttempted=false;autoMonitor();updateScanButton();}
 $('scan').onclick=()=>startMonitoring({manual:true});
 $('resumeScan').onclick=()=>startMonitoring({manual:true,restart:ble.isScanning()});
-$('stopMonitoring').onclick=()=>run(async()=>{if(!ble.isScanning())return;if(!confirm('Stop receiving Bluetooth readings and local tank alerts on this device?'))return;monitoringWanted=false;save('monitoringWanted',false);await syncNativeMonitor();await ble.stop();scanError='';updateScanButton();status('Bluetooth monitoring stopped. Last readings retained.');});
+$('stopMonitoring').onclick=()=>run(async()=>{if(scanStarting||(!ble.isScanning()&&(demoMode||monitoringWanted===false)))return;if(!confirm('Disable Bluetooth monitoring and local tank alerts on this installation? Cloud readings and alerts will continue if configured.'))return;monitoringWanted=false;save('monitoringWanted',false);await syncNativeMonitor();await ble.stop();scanError='';updateScanButton();status('Bluetooth monitoring stopped. Last readings retained.');});
 document.addEventListener('visibilitychange',()=>{if(demoMode){if(document.hidden)backgroundDemo();else resumeDemo();}if(!document.hidden)foregroundMonitoring();else updateScanButton();});
 window.addEventListener('focus',foregroundMonitoring);
 window.addEventListener('pageshow',()=>{if(!document.hidden){if(demoMode)resumeDemo();foregroundMonitoring();}});

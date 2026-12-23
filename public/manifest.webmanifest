@@ -1,6 +1,6 @@
 {
-  "name": "Tank Monitor",
-  "short_name": "Tank Monitor",
+  "name": "Tank Monitor PWA",
+  "short_name": "Tank Monitor PWA",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

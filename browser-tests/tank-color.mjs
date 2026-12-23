@@ -9,6 +9,8 @@ try{
  const page=await browser.newPage({viewport:{width:384,height:832},isMobile:true,hasTouch:true});
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('http://127.0.0.1:4173/');
+ const manifest=await (await page.request.get('http://127.0.0.1:4173/manifest.webmanifest')).json();
+ assert.equal(manifest.name,'Tank Monitor PWA');assert.equal(manifest.short_name,'Tank Monitor PWA');
  await page.getByText('Demo',{exact:true}).and(page.locator('summary')).click();
  await page.locator('#demoToggle').click();
  await page.waitForURL(u=>u.searchParams.get('demo')==='1'&&u.searchParams.get('demoApi')==='mock');assert.equal(await page.locator('#demoSettings').getAttribute('open'),null);await page.locator('#demoSettings > summary').click();
@@ -115,6 +117,16 @@ try{
  assert.equal(await page.evaluate(()=>!!window.mockScan?.active),false);
  await page.locator('#resumeScan').click();
  await page.getByText('Searching for Nearby Devices…',{exact:true}).waitFor();
+ // A scan can already be inactive (e.g. browser stopped scanning) while
+ // monitoring is still wanted. Disabling must persist in that case too.
+ await page.evaluate(()=>window.mockScan.stop());
+ page.once('dialog',d=>d.accept());
+ await page.locator('#stopMonitoring').click();
+ assert.equal(await page.evaluate(()=>localStorage.getItem('monitoringWanted')),'false');
+ await page.reload();
+ await page.locator('#scan').waitFor({state:'visible'});
+ assert.equal(await page.evaluate(()=>!!window.mockScan?.active),false);
+ assert.equal(await page.locator('#stopMonitoring').isDisabled(),true);
  assert.deepEqual(errors,[]);
  console.log('Tank Color browser regression passed: touch selection, save, reopen, next reading and persistent live color.');
 }finally{await browser?.close();server.kill();}
