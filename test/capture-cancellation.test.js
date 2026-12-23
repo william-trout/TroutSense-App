@@ -31,7 +31,7 @@ test('diagnostic Close cancels immediately; late readings and errors cannot over
  const snippet=source.slice(source.indexOf('function stopDiagnosticCapture('),source.indexOf("$('cfg_start').oninput="));
  const dlg={open:true,close(){this.open=false;},addEventListener(){}},nodes={diagDialog:dlg,diagStop:{},closeDiag:{},diag:{},includeCurve:{checked:false}};
  let opts,finish;const messages=[],history=new Map();
- const ctx=vm.createContext({diagBusy:false,manualReadBusy:false,diagSim:false,diagSensor:'sensor',diagTank:{id:'tank',name:'Tank'},captureRunning:false,captureStop:false,history,ble:{capture:(_,o)=>{opts=o;return new Promise(r=>{finish=r;});},isScanning:()=>false},scanActive:false,autoAttempted:false,$:id=>nodes[id],status:s=>messages.push(s),renderCapture(){},controls(){},renderTanks(){},updateScanButton(){},autoMonitor(){},run:fn=>fn()});
+ const ctx=vm.createContext({bluetoothScope:()=>null,diagBusy:false,manualReadBusy:false,diagSim:false,diagSensor:'sensor',diagTank:{id:'tank',name:'Tank'},captureRunning:false,captureStop:false,history,ble:{capture:(_,o)=>{opts=o;return new Promise(r=>{finish=r;});},isScanning:()=>false},scanActive:false,autoAttempted:false,$:id=>nodes[id],status:s=>messages.push(s),renderCapture(){},controls(){},renderTanks(){},updateScanButton(){},autoMonitor(){},run:fn=>fn()});
  vm.runInContext(snippet,ctx);
  const p=ctx.capture();opts.onBatch({seq:1},1);nodes.closeDiag.onclick();
  assert.equal(dlg.open,false);assert.equal(ctx.diagBusy,true);assert.equal(opts.cancelled(),true);
