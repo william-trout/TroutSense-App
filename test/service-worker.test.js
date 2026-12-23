@@ -18,6 +18,13 @@ test('service worker navigation bypasses stale HTTP cache and refreshes offline 
  const offline=worker({offline:true});offline.handlers.fetch({request,respondWith:p=>result=p});
  assert.equal(await result,offline.fallback);
 });
+test('launcher manifest uses fresh online metadata and retains an offline copy',async()=>{
+ const w=worker(),request={method:'GET',url:'https://app.example/tank/manifest.webmanifest',mode:'cors'};
+ let result;w.handlers.fetch({request,respondWith:p=>result=p});
+ assert.equal(await result,w.shell);assert.equal(w.fetches[0].options.cache,'no-store');assert.equal(w.writes[0][0],request);
+ const offline=worker({offline:true});offline.handlers.fetch({request,respondWith:p=>result=p});
+ assert.equal(await result,offline.fallback);
+});
 test('precache fetches fresh resources and never intercepts cloud API traffic',async()=>{
  const w=worker();let p;w.handlers.install({waitUntil:result=>p=result});await p;
  assert.equal(w.precache.length,2);assert.ok(w.precache.every(r=>r.cache==='reload'));

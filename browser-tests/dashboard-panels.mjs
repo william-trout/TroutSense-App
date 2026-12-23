@@ -156,6 +156,12 @@ try{
   else {await route.fulfill({status:403,headers,json:{error:{message:'Unexpected operation'}}});return;}
   await route.fulfill({status:200,headers,json:data});
  });
+ await wife.addInitScript(()=>{
+  const bt=new EventTarget();bt.requestLEScan=async()=>({active:true,stop(){this.active=false;}});
+  bt.requestDevice=async()=>{throw Error('No sensor nearby');};
+  Object.defineProperty(navigator,'bluetooth',{value:bt,configurable:true});
+  window.mockRelay=(id)=>{const name='TankRelay-'+id,e=new Event('advertisementreceived');Object.assign(e,{device:{id,name},name,rssi:-55,serviceData:new Map()});bt.dispatchEvent(e);};
+ });
  await wife.goto(base);
  await wife.locator('#cloudAccountSettings > summary').click();
  const shared=wife.locator('#cloudAccountSettings');
@@ -165,6 +171,16 @@ try{
  await wife.locator('#tanks article').getByText('Shared Black Tank',{exact:true}).waitFor();
  assert.equal(await wife.locator('#tanks article').count(),1);
  assert.equal(await wife.locator('#relays article').count(),1);
+ // Discovery uses the same advertised MAC as the account-owned Cloud relay.
+ await wife.locator('#nearbyDevicesPanel').evaluate(e=>e.open=true);
+ if(await wife.locator('#scan').isVisible())await wife.locator('#scan').click();
+ await wife.waitForFunction(()=>document.querySelector('#scanState').hidden===false);
+ await wife.evaluate(id=>{window.mockRelay(id);window.mockRelay('112233445566');},remoteRelay.relayId);
+ const ownedNearby=wife.locator('#relayDevices article').filter({hasText:'Tank Relay - 02:01:02:03:04:05'});
+ await ownedNearby.getByText('Already Defined As My Relay',{exact:true}).waitFor();
+ assert.equal(await ownedNearby.getByRole('button',{name:'Add Relay'}).count(),0);
+ await wife.locator('#relayDevices article').filter({hasText:'Tank Relay - 11:22:33:44:55:66'}).getByRole('button',{name:'Add Relay'}).waitFor();
+ assert.equal(await wife.evaluate(()=>JSON.parse(localStorage.getItem('relays')??'[]').length),0);
  assert.equal(await wife.locator('#tanks article').getByRole('button',{name:'Setup',exact:true}).count(),1);
  await wife.locator('#tanks article').getByRole('button',{name:'Alerts',exact:true}).click();
  await wife.locator('#alertForm [name=enabled]').check();

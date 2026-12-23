@@ -16,7 +16,15 @@ self.addEventListener('fetch',e=>{
   }).catch(()=>caches.match('./')));
   return;
  }
- if(!/\.(js|css|svg|png|webmanifest)$/.test(u.pathname))return;
+ // Launcher metadata must be refreshed online rather than pinned to an old label.
+ if(u.pathname.endsWith('.webmanifest')){
+  e.respondWith(fetch(e.request,{cache:'no-store'}).then(async r=>{
+   if(r.ok)try{const c=await caches.open(CACHE);await c.put(e.request,r.clone());}catch{}
+   return r;
+  }).catch(()=>caches.match(e.request)));
+  return;
+ }
+ if(!/\.(js|css|svg|png)$/.test(u.pathname))return;
  e.respondWith(caches.match(e.request).then(r=>r||fetch(e.request).then(res=>{if(res.ok)caches.open(CACHE).then(c=>c.put(e.request,res.clone()));return res;})));
 });
 
