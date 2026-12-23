@@ -22,15 +22,17 @@ export function bluetoothPermissions(manifest){
 export function installAndroidMonitor(){
  const root='android/app/src/main',java=root+'/java/com/xm126/tankmonitor/';
  copyFileSync('native/android/TankMonitorPlugin.java',java+'TankMonitorPlugin.java');
+ copyFileSync('native/android/AppUpdatePlugin.java',java+'AppUpdatePlugin.java');
  copyFileSync('native/android/TankAlertState.java',java+'TankAlertState.java');
  copyFileSync('native/android/TankScanIdentity.java',java+'TankScanIdentity.java');
  const activity=java+'MainActivity.java';
  let source=readFileSync(activity,'utf8');
  if(!source.includes('registerPlugin(TankMonitorPlugin.class)')){
-  source=source.replace(/extends BridgeActivity\s*\{/,'extends BridgeActivity {\n  @Override public void onCreate(android.os.Bundle state) {\n    registerPlugin(TankMonitorPlugin.class);\n    super.onCreate(state);\n  }');
+  source=source.replace(/extends BridgeActivity\s*\{/,'extends BridgeActivity {\n  @Override public void onCreate(android.os.Bundle state) {\n    registerPlugin(TankMonitorPlugin.class);\n    registerPlugin(AppUpdatePlugin.class);\n    super.onCreate(state);\n  }');
   if(!source.includes('registerPlugin(TankMonitorPlugin.class)'))throw Error('Cannot register Android monitor plugin');
   writeFileSync(activity,source);
  }
+ if(!source.includes('registerPlugin(AppUpdatePlugin.class)')){source=source.replace('registerPlugin(TankMonitorPlugin.class);','registerPlugin(TankMonitorPlugin.class);\n    registerPlugin(AppUpdatePlugin.class);');writeFileSync(activity,source);}
  const path=root+'/AndroidManifest.xml';
  let manifest=readFileSync(path,'utf8');
  if(!manifest.includes('TankMonitorPlugin$MonitorService')){
@@ -43,5 +45,6 @@ export function installAndroidMonitor(){
  if(!manifest.includes('TankMonitorPlugin$FirmwareCheckJob')){
   manifest=manifest.replace('</application>', '<service android:name=".TankMonitorPlugin$FirmwareCheckJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />\n</application>');
  }
+ if(!manifest.includes('android.permission.REQUEST_INSTALL_PACKAGES'))manifest=manifest.replace('</manifest>','<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n</manifest>');
  writeFileSync(path,bluetoothPermissions(manifest));
 }

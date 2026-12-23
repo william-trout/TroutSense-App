@@ -1,4 +1,5 @@
 import {CloudMonitor} from './cloud-monitor.js';
+import {setupAppUpdates} from './app-updates.js';
 import {refreshAfterPending} from './foreground-refresh.js';
 import {newestReading,onDemandReading,nativeReadingConfig,pendingRelayCloudStatus,readNowCountdown} from './reading-policy.js';
 import {DEFAULT_POWER,validPower,samePower,legacyPower,validRadarMinutes,freshnessMinutes} from './power-settings.js';
@@ -2345,6 +2346,9 @@ supportForm.addEventListener('submit',async e=>{
   }catch(e){supportStatus.textContent=e.message||'Unable to send your message.';}
   finally{supportSending=false;$('sendSupport').disabled=false;$('cancelSupport').disabled=false;}
 });
+
+// Direct-distribution Android builds check at launch and daily while active.
+setupAppUpdates({native:Capacitor.getPlatform()==='android'&&!demoMode,plugin:Capacitor.getPlatform()==='android'&&!demoMode?registerPlugin('AppUpdater'):null});
 
 // Cold launches, visibility changes, and restored app focus share the same refresh path.
 foregroundMonitoring();
