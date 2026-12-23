@@ -110,6 +110,7 @@ const rememberedSession=realAccountMode?createCloudSessionStore({native:Capacito
 const demoCloud=cloudAccountAvailable?new DemoCloud(realCloud?new LiveDemoApi(deployment):undefined,rememberedSession):null;
 const cloudMonitor=realAccountMode?new CloudMonitor(new LiveDemoApi(deployment),deployment.cloudUrl,createCloudSessionStore({native:Capacitor.getPlatform()==='android'?registerPlugin('TankMonitor'):null,origin:deployment.cloudUrl,purpose:'monitor'})):null;
 
+let initialCoveragePending=realAccountMode,initialCoverageCheck=null;
 let remoteViewer=realAccountMode,cloudView=null,remoteRefresh=null,remoteTankEdit=null,remoteAlertEdit=null,remoteRelayEdit=null,remoteWriteBusy=false;
 let liveAssignmentBaseline=new Map();
 const installerKey='tankMonitor.virtualInstaller';
@@ -269,6 +270,7 @@ const assignedTank=id=>{const hits=assignedTanks(id),remote=cloudView?.tanks.fil
 let relayWifiEditing=false,relayWifiRequest=false;
 let relays=load('relays',[]),nearbyRelays=new Map(),editingRelay='',healthRelayId='',relayManifest=null,demoPhoneLAN=true;
 let localRelayDiagnostic=null,transientRelayCode=null,relayCatalogChecking=false;
+let scanPurpose='monitoring',coverageStopPending=false;
 let scanStarting=false,scanStartedAt=0,scanError='',lastTelemetryAt=0,foregroundAt=0,foregroundRetry=false,autoAttempted=false;const rawSeen=new Set(),qualifiedSeen=new Set();
 let monitoringWanted=demoMode?true:load('monitoringWanted',null);
 // Installation-specific opt-out, independent of account-wide Cloud preferences.
@@ -333,10 +335,11 @@ const androidMonitor=Capacitor.getPlatform()==='android'&&!demoMode?registerPlug
 let nativeMonitorSignature=null,nativeMonitorPending=null;
 async function syncNativeMonitor(){
  if(!androidMonitor)return true;
+ if(initialCoveragePending&&installationEnabled)return true;
  // A user changing monitoring while a configure call is in flight must
  // still send the new preference to the Android background service.
  while(nativeMonitorPending)await nativeMonitorPending;
- const config=nativeReadingConfig(tanks,tankMacs,aliases,{monitor:installationEnabled&&monitoringWanted!==false,notifications:installationEnabled&&localNotificationEnabled,covered:relayOwnsAlert,cloud:t=>{const owner=phoneReadingOwner(t);return owner&&cloudMonitor?.owner===owner?{cloudOrigin:deployment.cloudUrl,cloudAccountId:owner}:null;}});
+ const config=nativeReadingConfig(tanks,tankMacs,aliases,{monitor:installationEnabled&&monitoringWanted!==false&&!relayCoversAllTanks(),notifications:installationEnabled&&localNotificationEnabled,covered:relayOwnsAlert,cloud:t=>{const owner=phoneReadingOwner(t);return owner&&cloudMonitor?.owner===owner?{cloudOrigin:deployment.cloudUrl,cloudAccountId:owner}:null;}});
  const signature=JSON.stringify(config);if(signature===nativeMonitorSignature)return true;
  const pending=(async()=>{
   try{await androidMonitor.configure({config:signature});nativeMonitorSignature=signature;return true;}
@@ -842,7 +845,8 @@ function tankGraphic(t,p){const ns='http://www.w3.org/2000/svg',svg=document.cre
  shape('rect',{x:5,y:7,width:100,height:70,rx:7,fill:'none',stroke:color,'stroke-width':2});
  for(const y of [24.5,42,59.5])shape('path',{d:'M 7 '+y+' H 18',stroke:'#16343a',opacity:.45});
  if(t.alert.enabled){const y=77-70*t.alert.threshold/100;shape('path',{d:'M 5 '+y+' H 105',stroke:'#b85a15','stroke-width':1.8,'stroke-dasharray':'4 3'});}return svg;}
-function renderTanks(){updateDashboardPanels();const root=$('tanks'),list=realAccountMode&&demoCloud?.signedIn?tanks:[...(cloudView?.tanks??[]),...tanks.filter(t=>(!realAccountMode||aliases[t.id]||!tankCloudOwners[t.id])&&!cloudView?.tanks.some(c=>c.id===t.id||c.sensorMac===tankMacs[t.id]))],values=Object.fromEntries([...new Set([...Object.keys(readings),...Object.keys(cloudView?.readings??{})])].map(id=>[id,(realAccountMode||readings[id]?.onDemand?newestReading(readings[id],cloudView?.readings[id],realAccountMode):cloudView?.readings[id]??readings[id])])),alertStates=realAccountMode?{...cloudView?.states,...states}:{...states,...cloudView?.states};root.replaceChildren();if(!list.length)root.append(el('p','No tanks configured. Start Bluetooth scan below to discover and set up a sensor.'));
+function dashboardTanks(){return realAccountMode&&demoCloud?.signedIn?tanks:[...(cloudView?.tanks??[]),...tanks.filter(t=>(!realAccountMode||aliases[t.id]||!tankCloudOwners[t.id])&&!cloudView?.tanks.some(c=>c.id===t.id||c.sensorMac===tankMacs[t.id]))];}
+function renderTanks(){updateDashboardPanels();const root=$('tanks'),list=dashboardTanks(),values=Object.fromEntries([...new Set([...Object.keys(readings),...Object.keys(cloudView?.readings??{})])].map(id=>[id,(realAccountMode||readings[id]?.onDemand?newestReading(readings[id],cloudView?.readings[id],realAccountMode):cloudView?.readings[id]??readings[id])])),alertStates=realAccountMode?{...cloudView?.states,...states}:{...states,...cloudView?.states};root.replaceChildren();if(!list.length)root.append(el('p','No tanks configured. Start Bluetooth scan below to discover and set up a sensor.'));
  for(const t of list){const remote=cloudView?.tanks.includes(t),r=values[t.id],p=level(t,r),isFresh=fresh(r,demoMode?demo.now:Date.now(),freshnessMinutes(t.radarMinutes)),active=(realAccountMode&&relayOwnsAlert(t)?cloudView?.states[t.id]:alertStates[t.id])?.active,card=el('article',null,'tank');card.dataset.tankId=t.id;if(active)card.classList.add('alert-active');
  const head=el('div',null,'tank-head');head.append(el('strong',t.name));card.append(head);
  const layout=el('div',null,'tank-layout'),info=el('div',null,'tank-info');layout.append(tankGraphic(t,p),info);
@@ -1161,15 +1165,16 @@ async function copyFlag(){ $('browserHelp').open=true;try{await navigator.clipbo
 $('addBluetooth').onclick=()=>run(copyFlag);$('copyFlags').onclick=()=>run(copyFlag);
 // Full authenticated relay coverage removes the need for automatic Bluetooth monitoring.
 // A temporary relay/cloud outage does not require the phone to restart Bluetooth.
-function relayCoversAllTanks(){return demoMode&&tanks.length>0&&tanks.every(t=>relays.some(r=>r.provisioned&&demoNetworkValid(r.network)&&demoCloud.owned(r.id)&&r.tankIds.includes(t.id)&&DEMO_SENSORS.some(s=>s.mac===tankMacs[t.id])));}
-function wantsMonitoring(){return installationEnabled&&!relayCoversAllTanks()&&(monitoringWanted??(tanks.length>0||relays.length>0));}
+function relayCoversAllTanks(){if(realAccountMode){const list=dashboardTanks();return list.length>0&&list.every(relayOwnsAlert);}return demoMode&&tanks.length>0&&tanks.every(t=>relays.some(r=>r.provisioned&&demoNetworkValid(r.network)&&demoCloud.owned(r.id)&&r.tankIds.includes(t.id)&&DEMO_SENSORS.some(s=>s.mac===tankMacs[t.id])));}
+function wantsMonitoring(){return installationEnabled&&!initialCoveragePending&&!relayCoversAllTanks()&&(monitoringWanted??(tanks.length>0||relays.length>0));}
 function canMonitor(){return !document.hidden&&!bluetoothBusy()&&!relaySetupBusy&&!diagBusy&&!powerBusy&&!manualReadBusy&&!fwBusy&&!$('diagDialog').open&&!$('fwDialog').open&&(ble.native||ble.capabilities().direct);}
 function renderScanStatus(){
- const relayCovered=relayCoversAllTanks();
- $('dashboardScanState').hidden=relayCovered;$('directMonitoringNotice').hidden=relayCovered;
+ const relayCovered=relayCoversAllTanks(),hideDirect=relayCovered||initialCoveragePending;
+ $('dashboardBluetoothControls').hidden=!demoMode&&hideDirect;
+ $('dashboardScanState').hidden=hideDirect;$('directMonitoringNotice').hidden=hideDirect;
  const active=ble.isScanning(),s=scanStatus({active,starting:scanStarting,startedAt:scanStartedAt,rawCount:rawSeen.size,qualifiedCount:qualifiedSeen.size});
- if(!active&&!scanStarting&&relayCovered){s.title='Bluetooth Discovery Not Active';s.detail='Optional for nearby device setup, diagnostics, or local readings.';}
- else if(scanError&&!active&&!scanStarting){s.title='Enable Bluetooth Monitoring';s.detail=scanError;}
+ if(!active&&!scanStarting&&relayCovered&&!scanError){s.title='Bluetooth Discovery Not Active';s.detail='Optional for adding nearby sensors and relays.';}
+ else if(scanError&&!active&&!scanStarting){s.title=relayCovered?'Bluetooth Discovery Needs Attention':'Enable Bluetooth Monitoring';s.detail=scanError;}
  $('permissions').hidden=demoMode||!ble.native||!scanError||active||scanStarting||!/permission|denied|not allowed/i.test(scanError);
  if($('scanResultTitle').textContent!==s.title)$('scanResultTitle').textContent=s.title;
  if($('scanResultDetail').textContent!==s.detail)$('scanResultDetail').textContent=s.detail;
@@ -1191,20 +1196,30 @@ function renderScanStatus(){
  const monitoring=liveMonitoringStatus({active,starting:scanStarting,age,error:scanError,wanted:wantsMonitoring()});
  $('dashboardScanState').textContent=monitoring.label;
  $('dashboardScanState').classList.toggle('warn',monitoring.warn);
- $('browserReadingHelp').hidden=ble.native||!ble.capabilities().direct||active||scanStarting||monitoringWanted===false;
- $('resumeScan').hidden=!installationEnabled||scanStarting||(active&&age!==null&&age<=20);
+ $('browserReadingHelp').hidden=hideDirect||ble.native||!ble.capabilities().direct||active||scanStarting||monitoringWanted===false;
+ $('resumeScan').hidden=hideDirect||!installationEnabled||scanStarting||(active&&age!==null&&age<=20);
  $('resumeScan').textContent=active?'Restart Bluetooth Readings':'Start Bluetooth Readings';
  $('resumeScan').disabled=!ble.native&&!ble.capabilities().direct;
 }
-function updateScanButton(){scanActive=ble.isScanning();$('scan').hidden=!installationEnabled||scanActive;$('scanState').hidden=!installationEnabled||!scanActive;$('scan').disabled=scanStarting||!ble.native&&!ble.capabilities().direct;
+function updateScanButton(){scanActive=ble.isScanning();
+ const relayCovered=relayCoversAllTanks();
+ if(!demoMode&&relayCovered&&scanPurpose==='monitoring'&&!scanStarting)scanError='';
+ if(!demoMode&&relayCovered&&scanActive&&scanPurpose==='monitoring'&&!coverageStopPending&&!scanStarting&&canMonitor()){
+  coverageStopPending=true;void ble.stop().catch(error=>console.debug('Stop automatic Bluetooth scan',error.message)).finally(()=>{coverageStopPending=false;scanError='';renderScanStatus();});
+ }
+ $('scan').textContent=relayCovered?'Discover Nearby Devices':'Start Bluetooth Scan';
+ $('scanState').textContent=relayCovered?'● Bluetooth Discovery Active':'● Bluetooth Monitoring Active';
+ $('monitorSetupHelp').textContent=relayCovered?'Bluetooth discovery is optional for adding nearby hardware.':'Use Start Bluetooth Scan for discovery and local readings.';
+ $('scan').hidden=!installationEnabled||scanActive;$('scanState').hidden=!installationEnabled||!scanActive;$('scan').disabled=scanStarting||!ble.native&&!ble.capabilities().direct;
  if(demoMode){$('stopMonitoring').disabled=!scanActive||scanStarting;}
- else{const checkbox=$('enableAppCommunications');checkbox.checked=installationEnabled;checkbox.disabled=installationToggleBusy||scanStarting||cloudSaveBusy||cloudAccountBusy||relaySetupBusy||bluetoothBusy();}
+ else{$('stopMonitoring').hidden=!relayCovered||!scanActive;$('stopMonitoring').disabled=scanStarting||coverageStopPending;$('stopMonitoring').textContent='Stop Bluetooth Discovery';const checkbox=$('enableAppCommunications');checkbox.checked=installationEnabled;checkbox.disabled=installationToggleBusy||scanStarting||cloudSaveBusy||cloudAccountBusy||relaySetupBusy||bluetoothBusy();}
  renderScanStatus();}
  if(!demoMode){$('installationMonitoring').hidden=false;$('stopMonitoring').hidden=true;$('appUpdatesSection').hidden=false;$('checkAppUpdate').hidden=Capacitor.getPlatform()!=='android';}
 
-async function startMonitoring({manual=false,restart=false}={}){
+async function startMonitoring({manual=false,restart=false,discovery=false}={}){
  if(!installationEnabled||scanStarting||!canMonitor()||(!restart&&ble.isScanning())||(demoMode&&demoBrowserInterrupted&&!manual))return;
  if(demoMode&&manual)demoBrowserInterrupted=false;
+ scanPurpose=discovery?'discovery':'monitoring';
  if(manual){monitoringWanted=true;save('monitoringWanted',true);}
  scanStarting=true;scanError='';scanStartedAt=0;lastTelemetryAt=0;rawSeen.clear();qualifiedSeen.clear();devices.clear();nearbyRelays.clear();renderDevices();updateScanButton();
  try{
@@ -1212,16 +1227,20 @@ async function startMonitoring({manual=false,restart=false}={}){
   if(restart){const stopping=ble.stop();if(ble.native)await stopping;else void stopping.catch(()=>{});}
   await ble.scan(onDevice,id=>{if(id&&!rawSeen.has(id)){rawSeen.add(id);renderScanStatus();}});
   if(ble.isScanning()){scanStartedAt=Date.now();autoAttempted=false;status('');void syncNativeMonitor();}
-  else scanError='Scanning did not stay active. Tap Start Bluetooth Scan to resume.';
- }catch(e){scanError='Tap Start Bluetooth Readings or Start Bluetooth Scan, then Allow if prompted.';if(['NotAllowedError','SecurityError'].includes(e.name))scanError+=' Check app permissions if access was denied.';else scanError+=' '+(e.message??String(e));}
+  else scanError=discovery?'Discovery did not stay active. Tap Discover Nearby Devices to retry.':'Scanning did not stay active. Tap Start Bluetooth Scan to resume.';
+ }catch(e){scanError=discovery?'Tap Discover Nearby Devices, then Allow if prompted.':'Tap Start Bluetooth Readings or Start Bluetooth Scan, then Allow if prompted.';if(['NotAllowedError','SecurityError'].includes(e.name))scanError+=' Check app permissions if access was denied.';else scanError+=' '+(e.message??String(e));}
  finally{scanStarting=false;updateScanButton();}
 }
 function autoMonitor(){if(demoMode&&demoBrowserInterrupted)return;if(!wantsMonitoring()||!canMonitor()||scanStarting||autoAttempted||ble.isScanning())return;autoAttempted=true;void startMonitoring();}
-function foregroundMonitoring(){if(document.hidden)return;if(realCloud&&remoteViewer){void refreshRemoteCloud();if(!demoCloud?.signedIn)void restoreCloudAccount();}syncFirmwareChecks(true);void notifyRelayUpdates();void refreshNativeReadings(true);if(scanStarting)return;void syncNativeMonitor();foregroundAt=Date.now();foregroundRetry=false;autoAttempted=false;autoMonitor();updateScanButton();}
-$('scan').onclick=()=>startMonitoring({manual:true});
+function foregroundMonitoring(){if(document.hidden)return;if(realCloud&&remoteViewer){
+ if(initialCoveragePending){if(!initialCoverageCheck)initialCoverageCheck=Promise.allSettled([refreshRemoteCloud(),restoreCloudAccount()]).finally(()=>{initialCoveragePending=false;initialCoverageCheck=null;void syncNativeMonitor();autoAttempted=false;autoMonitor();updateScanButton();});}
+ else {void refreshRemoteCloud();if(!demoCloud?.signedIn)void restoreCloudAccount();}
+ }syncFirmwareChecks(true);void notifyRelayUpdates();void refreshNativeReadings(true);if(scanStarting)return;void syncNativeMonitor();foregroundAt=Date.now();foregroundRetry=false;autoAttempted=false;autoMonitor();updateScanButton();}
+$('scan').onclick=()=>startMonitoring({manual:true,discovery:!demoMode&&relayCoversAllTanks()});
 $('resumeScan').onclick=()=>startMonitoring({manual:true,restart:ble.isScanning()});
 $('stopMonitoring').onclick=()=>run(async()=>{
- if(!demoMode||scanStarting||!ble.isScanning())return;
+ if(scanStarting||!ble.isScanning())return;
+ if(!demoMode){if(!relayCoversAllTanks()||bluetoothBusy())return;await ble.stop();scanError='';updateScanButton();return;}
  if(!confirm('Stop receiving simulated Bluetooth readings?'))return;
  monitoringWanted=false;await ble.stop();scanError='';updateScanButton();
 });
@@ -1240,7 +1259,7 @@ $('enableAppCommunications').onchange=()=>run(async()=>{
    status('Monitoring disabled on this installation. Cloud readings remain available.');
   }else{
    const push=realCloud&&demoCloud?.signedIn&&demoCloud.account.alerts.enablePush?enableCloudPush(demoCloud):Promise.resolve();
-   const scan=startMonitoring({manual:true});const results=await Promise.allSettled([scan,syncNativeMonitor(),push,setInstallationPushPaused(false)]);
+   const scan=wantsMonitoring()?startMonitoring({manual:true}):Promise.resolve();const results=await Promise.allSettled([scan,syncNativeMonitor(),push,setInstallationPushPaused(false)]);
    const failure=results.find(r=>r.status==='rejected');if(failure)throw failure.reason;if(results[1].value===false)throw Error('Android background Bluetooth service did not confirm the change.');
    status('Monitoring enabled on this installation.'+(realCloud&&!demoCloud?.signedIn?' Sign in to Cloud to enable Cloud Push.':''));
   }
@@ -1255,7 +1274,7 @@ setInterval(()=>{
  if(!wantsMonitoring()||!canMonitor()||scanStarting)return;
  if(!ble.isScanning()){autoMonitor();return;}
  // One recovery attempt only after two discovery windows without fresh telemetry.
- if(!demoMode&&foregroundAt&&!foregroundRetry&&tanks.length&&Date.now()-Math.max(foregroundAt,scanStartedAt)>=2*DISCOVERY_WAIT_MS&&lastTelemetryAt<foregroundAt){foregroundRetry=true;autoAttempted=true;void startMonitoring({restart:true});}
+ if(!demoMode&&scanPurpose!=='discovery'&&foregroundAt&&!foregroundRetry&&tanks.length&&Date.now()-Math.max(foregroundAt,scanStartedAt)>=2*DISCOVERY_WAIT_MS&&lastTelemetryAt<foregroundAt){foregroundRetry=true;autoAttempted=true;void startMonitoring({restart:true});}
 },2000);
 updateScanButton();
 window.addEventListener('pagehide',()=>{if(demoMode)backgroundDemo();else void ble.stop().catch(()=>{});});
