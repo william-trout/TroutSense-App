@@ -50,6 +50,7 @@ export class DemoCloud {
   const data=await this.#request('POST','/provision',{username:name,password,relayId,ownershipCode,email,...(alerts===undefined?{}:{alerts}),...(reuseExisting?{reuseExisting:true}:{}),...(physical?{physical:true}:{})},{url:cloudUrl(url),bearer:''});
   this.#adopt(data);await this.#remember();this.#adoptClaim(data.claim);this.#emailVerification=data.emailVerification??null;return this.account;
  }
+ sensorOwnership(action,body){return this.#request('POST','/sensor-ownership/'+action,body);}
  get emailVerification(){return this.#emailVerification;}
  get account(){return this.#account;}
  get active(){return this.#account?.id??null;}

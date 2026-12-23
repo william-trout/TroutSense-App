@@ -1,4 +1,4 @@
-// Device authorization is independent of a customer Cloud account.
+// Accountless ownership remains supported; signed-in owners may link the original credential.
 // The Cloud signs a fresh challenge, the phone and sensor derive a volatile
 // ECDH key, and every protected write uses a one-use SHA-256 HMAC.
 const bytes=x=>x instanceof Uint8Array?x:new Uint8Array(x.buffer??x,x.byteOffset??0,x.byteLength??undefined);
@@ -35,29 +35,49 @@ export async function commandProof(key,nonce,counter,target,payload){
  const tag=await crypto.subtle.sign('HMAC',k,join(domain,fromHex(nonce),header,b));
  return join(header,new Uint8Array(tag));
 }
-export function sensorAuthorization({url,storage=localStorage,fetcher=fetch}){
- function owns(mac){return !!load(storage,normalized(mac))?.claimed;}
+export function sensorAuthorization({url,storage=localStorage,fetcher=fetch,account=()=>null,accountRequest}){
+ const linked=new Map(),syncTimes=new Map(),pending=new Map();
+ const currentAccount=()=>account()??null;
+ const request=(action,body)=>currentAccount()&&accountRequest?accountRequest(action,body):cloud(url,action,body,fetcher);
+ const local=mac=>load(storage,normalized(mac));
+ function owns(mac){mac=normalized(mac);const rec=local(mac);return !!(rec?.claimed&&validCredential(rec.credential)||currentAccount()&&linked.get(mac)===currentAccount());}
+ async function syncAccount(macs){
+  const owner=currentAccount();if(!owner||!accountRequest)return;
+  await Promise.all([...new Set(macs.map(normalized))].filter(validMac).map(async mac=>{
+   const key=owner+':'+mac;if(pending.has(key)||Date.now()-(syncTimes.get(key)??0)<60000)return;
+   const rec=local(mac),body={sensorMac:mac,...(rec?.claimed&&validCredential(rec.credential)?{credential:rec.credential}:{})};
+   const task=Promise.resolve().then(()=>accountRequest('link',body)).then(result=>{
+    if(currentAccount()!==owner)return;
+    if(result.owned===true)linked.set(mac,owner);else if(linked.get(mac)===owner)linked.delete(mac);
+   }).finally(()=>{pending.delete(key);syncTimes.set(key,Date.now());});
+   pending.set(key,task);await task;
+  }));
+ }
  async function connect(io,mac,{code,claim=false}={}){
   mac=normalized(mac);if(!validMac(mac))throw Error('Confirm the sensor MAC before changing settings.');
-  const status=parseStatus(await io.read());let rec=load(storage,mac);
+  const status=parseStatus(await io.read());let rec=load(storage,mac);const owner=currentAccount();
   if(claim&&!rec?.claimed){
    if(!code)throw Error('Enter the sensor Ownership Code.');
    if(!validCredential(rec?.credential))rec={credential:hex(crypto.getRandomValues(new Uint8Array(32))),claimed:false};
    save(storage,mac,rec);
   }
-  if(!validCredential(rec?.credential)||(!rec.claimed&&!claim))throw Error('Register the sensor with its Ownership Code in Tank Setup first.');
-  if(!claim&&rec.key&&rec.nonce===status.activeNonce&&status.activeNonce!=='0'.repeat(32))return session(io,rec,status.counter);
+  const hasCredential=validCredential(rec?.credential)&&(rec.claimed||claim);
+  if(!hasCredential&&!owner)throw Error('Sign in to the owning Cloud account or register the sensor with its Ownership Code in Tank Setup.');
+  if(!claim&&rec?.key&&rec.nonce===status.activeNonce&&status.activeNonce!=='0'.repeat(32)&&(hasCredential||rec.accountId===owner&&linked.get(mac)===owner))return session(io,rec,status.counter);
   const pair=await crypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},true,['deriveBits']);
   const sensorKey=await crypto.subtle.importKey('raw',fromHex(status.sensorPublic),{name:'ECDH',namedCurve:'P-256'},false,[]);
   const secret=new Uint8Array(await crypto.subtle.deriveBits({name:'ECDH',public:sensorKey},pair.privateKey,256));
   const clientPublic=hex(await crypto.subtle.exportKey('raw',pair.publicKey));
   const key=hex(await crypto.subtle.digest('SHA-256',join(new TextEncoder().encode('TS-SESSION-1'),secret,fromHex(status.challenge),fromHex(status.sensorPublic),fromHex(clientPublic))));secret.fill(0);
-  const action=rec.claimed?'authorize':'claim';
-  const data=await cloud(url,action,{sensorMac:mac,credential:rec.credential,challenge:status.challenge,sensorPublic:status.sensorPublic,clientPublic,...(action==='claim'?{ownershipCode:code}:{})},fetcher);
+  const action=claim&&!rec?.claimed?'claim':'authorize';
+  let data;
+  try{data=await request(action,{sensorMac:mac,...(hasCredential?{credential:rec.credential}:{}),challenge:status.challenge,sensorPublic:status.sensorPublic,clientPublic,...(action==='claim'?{ownershipCode:code}:{})});}
+  catch(error){if(owner&&!hasCredential&&error.code==='INVALID_SENSOR_OWNERSHIP')throw Error('Sensor authorization is not linked to this Cloud account. Open the app that originally registered the sensor while signed in to this account, then retry.');throw error;}
+  if(owner!==currentAccount())throw Error('Cloud account changed. Reconnect to the sensor.');
   if(!/^[0-9a-f]{128}$/i.test(data.signature??''))throw Error('Invalid Cloud authorization response.');
   // Persist the successful Cloud claim before BLE transfer: a failed write can
   // be safely retried using the same high-entropy credential.
-  rec={credential:rec.credential,claimed:true,key,nonce:status.challenge};save(storage,mac,rec);
+  rec={...(hasCredential?{credential:rec.credential,claimed:true}:{accountId:owner}),key,nonce:status.challenge};save(storage,mac,rec);if(owner&&!hasCredential)linked.set(mac,owner);
   await send(io,1,join(fromHex(clientPublic),fromHex(data.signature)));
   const verified=parseStatus(await io.read());
   if(verified.activeNonce!==rec.nonce)throw Error('Sensor did not accept authorization.');
@@ -76,19 +96,19 @@ export function sensorAuthorization({url,storage=localStorage,fetcher=fetch}){
   if(rec?.claimed)return;
   if(!validCredential(rec?.credential))rec={credential:hex(crypto.getRandomValues(new Uint8Array(32))),claimed:false};
   save(storage,mac,rec);
-  await cloud(url,'check',{sensorMac:mac,ownershipCode:code,credential:rec.credential},fetcher);
+  await request('check',{sensorMac:mac,ownershipCode:code,credential:rec.credential});
  }
  async function clear(mac,io){
-  mac=normalized(mac);const rec=load(storage,mac);if(!rec?.claimed||rec.cleared)return;
+  mac=normalized(mac);if(!owns(mac)||local(mac)?.cleared)return;
   const auth=await connect(io,mac);await auth.authorize(0x30,new Uint8Array());
-  save(storage,mac,{credential:rec.credential,claimed:true,cleared:true});
+  const rec=local(mac);save(storage,mac,{...rec,key:undefined,nonce:undefined,cleared:true});
  }
  async function release(mac){
   mac=normalized(mac);const rec=load(storage,mac);
-  if(!rec?.claimed)return;
-  if(!rec.cleared)throw Error('Connect to the sensor to clear its authorization before removing it.');
-  await cloud(url,'release',{sensorMac:mac,credential:rec.credential},fetcher);
-  storage.removeItem(keyName(mac));
+  if(!owns(mac))return;
+  if(!rec?.cleared)throw Error('Connect to the sensor to clear its authorization before removing it.');
+  await request('release',{sensorMac:mac,...(validCredential(rec.credential)?{credential:rec.credential}:{})});
+  linked.delete(mac);storage.removeItem(keyName(mac));
  }
- return {owns,connect,check,clear,release,cleared:mac=>!!load(storage,normalized(mac))?.cleared};
+ return {owns,connect,check,clear,release,syncAccount,cleared:mac=>!!load(storage,normalized(mac))?.cleared};
 }

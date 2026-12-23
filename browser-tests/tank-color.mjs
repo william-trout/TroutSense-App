@@ -84,7 +84,7 @@ try{
  await page.reload();
  assert.ok(await live.locator('svg.tank-graphic rect[stroke="#23865d"]').count());
  // Battery color boundaries (including zero) are identical for all readings.
- for(const [pct,color] of [[16,'rgb(23, 108, 70)'],[15,'rgb(180, 83, 9)'],[11,'rgb(180, 83, 9)'],[10,'rgb(185, 28, 28)'],[0,'rgb(185, 28, 28)']]){
+ for(const [pct,color] of [[21,'rgb(23, 108, 70)'],[20,'rgb(180, 83, 9)'],[11,'rgb(180, 83, 9)'],[10,'rgb(185, 28, 28)'],[0,'rgb(185, 28, 28)']]){
   await page.evaluate(pct=>localStorage.setItem('readings',JSON.stringify({'live-test':{batteryPct:pct,observedAt:Date.now(),distanceMm:120}})),pct);
   await page.reload();
   await live.locator('.battery').waitFor();

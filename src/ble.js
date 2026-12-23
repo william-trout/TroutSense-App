@@ -28,8 +28,9 @@ function connectCleanup(scope,disconnect){let cancellation;const off=scope?.onCa
 export const native=Capacitor.isNativePlatform();
 let scanning=false,initialized=false;
 let sensorAuth=null,resolveSensorMac=()=>null;
-export function configureSensorAuthorization(url,resolve){sensorAuth=sensorAuthorization({url});resolveSensorMac=resolve;}
+export function configureSensorAuthorization(url,resolve,options={}){sensorAuth=sensorAuthorization({url,...options});resolveSensorMac=resolve;}
 export const sensorOwned=mac=>sensorAuth?.owns(mac)??false;
+export const syncSensorOwnership=macs=>sensorAuth?.syncAccount(macs);
 const migrationCodes=new Map();
 export const hasSensorMigration=mac=>migrationCodes.has(mac);
 export async function prepareSensorMigration(mac,code){
