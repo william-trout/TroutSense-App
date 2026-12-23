@@ -2,10 +2,10 @@
   "schema": 1,
   "model": "xm126-rv-factory-layout-v1",
   "channel": "pilot",
-  "version": "0.1.18",
-  "size": 331882,
-  "sha256": "5479ad77c4451d6b7a123cb0e520dc45a5f98c1117860f5d6eda3825d942022e",
-  "imageHash": "44bd9ee2ed758b47bc97dcbc51fae2433d7927e8a57a49d4b66423872982667d",
+  "version": "0.1.19",
+  "size": 332195,
+  "sha256": "4665601ff719b155f24a9169b97e7d3fee88054a996c2d3ff69aa7cb9e1d36ea",
+  "imageHash": "e9ff7ee005cadd66982a11e19a0fb18e73dc8bc2cfcaf5b0347bd9fea7cb41c0",
   "url": "xm126_bthome_tank.signed.bin",
   "available": true
 }

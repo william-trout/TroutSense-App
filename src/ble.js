@@ -6,6 +6,7 @@ import {connectSensorWindow,SENSOR_CONNECT_WINDOW_MS} from './firmware-update.js
 import {relayId} from './relay.js';
 import {RELAY_GATT,readNetworkScan,connectRelayWifi,verifyRelayWifi,installRelayCredential,readRelayDiagnostics,readPublicRelayDiagnostics,restartPhysicalRelay} from './relay-wifi.js';
 import {sensorAdvertisement} from './sensor-advertisement.js';
+import {sensorMac} from './sensor-identity.js';
 import {Smp,SMP_SERVICE,SMP_CHAR,OTA_SERVICE,OTA_MODEL,MODEL,bytes} from './smp.js';
 import { Capacitor,registerPlugin } from '@capacitor/core';
 import {bluetoothScope} from './bluetooth-session.js';
@@ -223,7 +224,27 @@ function firmwareDiagnostics(read,write,char){return {...powerTransport(read,wri
 export async function readPowerSettings(id,onStatus){return diagSession(id,io=>powerTransport(io.read,io.write,GATT.power,GATT.powerRange).readPower(),onStatus);}
 export async function writePowerSettings(id,p,onStatus){return diagSession(id,io=>powerTransport(io.read,io.write,GATT.power).writePower(p),onStatus);}
 
-export async function pairFirmware(){const bt=browser();if(native||!bt?.requestDevice)throw Error('Bluetooth chooser unavailable');const device=await bt.requestDevice({filters:[{namePrefix:'XM126'}],optionalServices:[SMP_SERVICE,OTA_SERVICE,GATT.diagnostics,AUTH_SERVICE]});authorized.set(device.id,device);return {id:device.id,name:device.name||'XM126'};}
+// Only restore devices that were explicitly granted firmware-service access,
+// not devices previously granted diagnostic-only permissions.
+const firmwarePermissionKey='troutsense.firmware-device-permissions';
+const firmwarePermissions=new Set();
+try{for(const id of JSON.parse(localStorage.getItem(firmwarePermissionKey)??'[]'))if(typeof id==='string')firmwarePermissions.add(id);}catch{}
+export async function rememberedFirmwareDevices(){
+ const bt=browser();if(native||!bt)return [];
+ let devices;
+ try{devices=typeof bt.getDevices==='function'?await bt.getDevices():[...authorized.values()];}
+ catch{return [];}
+ return devices.filter(d=>firmwarePermissions.has(d.id)&&sensorMac(d.name)).map(device=>{
+  authorized.set(device.id,device);return {id:device.id,name:device.name};
+ });
+}
+export async function pairFirmware(){
+ const bt=browser();if(native||!bt?.requestDevice)throw Error('Bluetooth chooser unavailable');
+ const device=await bt.requestDevice({filters:[{namePrefix:'XM126'}],optionalServices:[SMP_SERVICE,OTA_SERVICE,GATT.diagnostics,AUTH_SERVICE]});
+ authorized.set(device.id,device);firmwarePermissions.add(device.id);
+ try{localStorage.setItem(firmwarePermissionKey,JSON.stringify([...firmwarePermissions]));}catch{}
+ return {id:device.id,name:device.name||'XM126'};
+}
 // Bound individual connection/discovery/cleanup calls, not the whole upload.
 function browserConnect(device,ms,scope){
  let expired=false;

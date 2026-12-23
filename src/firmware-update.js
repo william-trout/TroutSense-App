@@ -103,3 +103,19 @@ export async function verifyAndConfirmFirmware(s,read,state,expectedHash,options
  if(hex(after.active.hash)!==expectedHash||!after.active.confirmed)throw Error('Firmware confirmation could not be verified.');
  return {confirmed:true,state:after,reading};
 }
+
+// Keep the live GATT lease only while the user actively decides. A lost link
+// cannot silently trigger a second connection or start writing firmware.
+export function firmwareDecision({signal,connected=()=>true,onReady,timeout=90000,poll=250}={}){
+ return new Promise((resolve,reject)=>{
+  let timer,watch,done=false;
+  const finish=(error,value)=>{if(done)return;done=true;clearTimeout(timer);clearInterval(watch);signal?.removeEventListener('abort',abort);error?reject(error):resolve(value);};
+  const abort=()=>finish(Object.assign(Error('Bluetooth operation cancelled.'),{name:'AbortError'}));
+  const check=()=>{if(signal?.aborted){abort();return false;}if(!connected()){finish(Error('Bluetooth disconnected while waiting for your choice.'));return false;}return !done;};
+  if(!check())return;
+  signal?.addEventListener('abort',abort,{once:true});
+  timer=setTimeout(()=>finish(Error('Update decision timed out. Sensor disconnected to conserve battery.')),timeout);
+  watch=setInterval(check,poll);
+  try{onReady?.(install=>{if(check())finish(null,install===true);});}catch(error){finish(error);}
+ });
+}
