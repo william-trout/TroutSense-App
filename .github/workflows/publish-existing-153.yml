@@ -1,0 +1,45 @@
+name: Publish existing signed Tank Monitor 0.1.153 APK
+on:
+  push:
+    branches: [release-recovery-0.1.153]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: public-android-release
+      cancel-in-progress: false
+    steps:
+      - name: Verify source build and main revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "a880c294973382a21480e030a0d220b1af2e6905"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/51402074637" --jq .head_sha)" = "a880c294973382a21480e030a0d220b1af2e6905"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/jobs/158823746496" --jq .conclusion)" = "success"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17691063059" --jq .digest)" = "sha256:549e16179398fb640081bd0be22d75f6157b1799911dd1c52f2eba8a35bda325"
+      - uses: actions/download-artifact@v4
+        with:
+          name: tank-monitor-release-apk
+          path: release-apk
+          run-id: 51402074637
+          github-token: ${{ github.token }}
+      - name: Publish exact signed artifact and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "a880c294973382a21480e030a0d220b1af2e6905"
+          test "$(sha256sum release-apk/app-release.apk | cut -d' ' -f1)" = "8f557cc5c89e2dfe19748e6fa8d19e3424b71ad0100322e49d63cf4fa611c917"
+          tag=tank-monitor-v0.1.153
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; not overwriting it."
+            exit 0
+          fi
+          mv release-apk/app-release.apk release-apk/TroutSense-Tank-Monitor.apk
+          (cd release-apk && sha256sum TroutSense-Tank-Monitor.apk > TroutSense-Tank-Monitor.apk.sha256)
+          gh release create "$tag" release-apk/TroutSense-Tank-Monitor.apk release-apk/TroutSense-Tank-Monitor.apk.sha256 --repo "$GITHUB_REPOSITORY" --target "a880c294973382a21480e030a0d220b1af2e6905" --latest --title "Tank Monitor 0.1.153" --notes "Signed Android APK from commit a880c294973382a21480e030a0d220b1af2e6905. Android release signature verification and application unit tests passed. Browser tests were cancelled while installing Chromium; browser test rerun is pending. Published at owner request for product testing with staging Cloud."
