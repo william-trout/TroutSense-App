@@ -25,10 +25,14 @@ self.addEventListener('fetch',e=>{
 self.addEventListener('push',e=>{
  let data;try{data=e.data?.json();}catch{return;}
  if(!data||typeof data.title!=='string'||typeof data.body!=='string')return;
- e.waitUntil(self.registration.showNotification(data.title.slice(0,100),{
-  body:data.body.slice(0,500),tag:typeof data.tag==='string'?data.tag.slice(0,80):'troutsense-alert',
-  icon:new URL('./icon-192.png',self.registration.scope).href
- }));
+ e.waitUntil((async()=>{
+  const settings=await caches.open('troutsense-installation-settings');
+  if(await settings.match(new URL('./installation-monitoring',self.registration.scope).href))return;
+  await self.registration.showNotification(data.title.slice(0,100),{
+   body:data.body.slice(0,500),tag:typeof data.tag==='string'?data.tag.slice(0,80):'troutsense-alert',
+   icon:new URL('./icon-192.png',self.registration.scope).href
+  });
+ })());
 });
 self.addEventListener('notificationclick',e=>{
  e.notification.close();

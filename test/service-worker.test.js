@@ -26,11 +26,13 @@ test('precache fetches fresh resources and never intercepts cloud API traffic',a
 });
 
 test('service worker displays a real cloud push without an open app',async()=>{
- const handlers={},notifications=[];
+ const handlers={},notifications=[];let paused=false;
  const self={registration:{scope:'https://app.example/tank/',showNotification:async(...args)=>notifications.push(args)},location:{origin:'https://app.example'},addEventListener:(name,fn)=>handlers[name]=fn};
- runInNewContext(source,{self,URL,Request});
+ runInNewContext(source,{self,URL,Request,caches:{open:async name=>{assert.equal(name,'troutsense-installation-settings');return {match:async key=>{assert.equal(key,'https://app.example/tank/installation-monitoring');return paused?new Response('paused'):undefined;}}}}});
  let pending;
  handlers.push({data:{json:()=>({title:'TroutSense · Staging Test',body:'Cloud push notification test.',tag:'test'})},waitUntil:p=>pending=p});
  await pending;
  assert.equal(notifications.length,1);assert.equal(notifications[0][0],'TroutSense · Staging Test');assert.equal(notifications[0][1].body,'Cloud push notification test.');assert.equal(notifications[0][1].tag,'test');
+ paused=true;handlers.push({data:{json:()=>({title:'TroutSense',body:'Queued push'})},waitUntil:p=>pending=p});await pending;assert.equal(notifications.length,1);
+ paused=false;handlers.push({data:{json:()=>({title:'TroutSense',body:'Re-enabled push'})},waitUntil:p=>pending=p});await pending;assert.equal(notifications.length,2);
 });

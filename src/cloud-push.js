@@ -5,6 +5,15 @@ function installation(){
  let id=localStorage.getItem(keyStore);if(!id){id=crypto.randomUUID();localStorage.setItem(keyStore,id);}return id;
 }
 function keyBytes(key){return Uint8Array.from(atob(key.replace(/-/g,'+').replace(/_/g,'/').padEnd(Math.ceil(key.length/4)*4,'=')),c=>c.charCodeAt(0));}
+// The service worker can receive an already queued push after local
+// unsubscribe. Keep the installation's pause marker in its own durable cache.
+export async function setInstallationPushPaused(paused){
+ if(isNativePush()||!globalThis.caches||!globalThis.location)return;
+ const cache=await caches.open('troutsense-installation-settings');
+ const key=new URL('./installation-monitoring',location.href).href;
+ if(paused)await cache.put(key,new Response('paused'));
+ else await cache.delete(key);
+}
 async function registration(){
  if(!('serviceWorker'in navigator)||!('PushManager'in window)||!('Notification'in window))throw Error('Cloud push needs a supported browser or installed web app.');
  const reg=await navigator.serviceWorker.getRegistration('./');

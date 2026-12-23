@@ -109,24 +109,22 @@ try{
  await page.waitForFunction(()=>window.mockScan.active);
  assert.equal(await page.locator('#monitorSetup > summary').count(),0);
  assert.equal(await page.locator('#monitorSetup').evaluate(e=>e.tagName),'DIV');
- page.once('dialog',d=>d.accept());
  await page.locator('#stopMonitoring').click();
  await page.getByText('Bluetooth Scan Stopped',{exact:true}).waitFor();
  await page.reload();
- await page.locator('#scan').waitFor({state:'visible'});
+ await page.getByRole('button',{name:'Enable Monitoring',exact:true}).waitFor();
  assert.equal(await page.evaluate(()=>!!window.mockScan?.active),false);
- await page.locator('#resumeScan').click();
+ assert.equal(await page.locator('#scan').isHidden(),true);
+ await page.locator('#stopMonitoring').click();
  await page.getByText('Searching for Nearby Devices…',{exact:true}).waitFor();
- // A scan can already be inactive (e.g. browser stopped scanning) while
- // monitoring is still wanted. Disabling must persist in that case too.
  await page.evaluate(()=>window.mockScan.stop());
- page.once('dialog',d=>d.accept());
  await page.locator('#stopMonitoring').click();
  assert.equal(await page.evaluate(()=>localStorage.getItem('monitoringWanted')),'false');
+ assert.equal(await page.evaluate(()=>localStorage.getItem('installationMonitoringEnabled')),'false');
  await page.reload();
- await page.locator('#scan').waitFor({state:'visible'});
+ await page.getByRole('button',{name:'Enable Monitoring',exact:true}).waitFor();
  assert.equal(await page.evaluate(()=>!!window.mockScan?.active),false);
- assert.equal(await page.locator('#stopMonitoring').isDisabled(),true);
+ assert.equal(await page.locator('#scan').isHidden(),true);
  assert.deepEqual(errors,[]);
  console.log('Tank Color browser regression passed: touch selection, save, reopen, next reading and persistent live color.');
 }finally{await browser?.close();server.kill();}

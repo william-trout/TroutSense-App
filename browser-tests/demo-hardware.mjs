@@ -450,13 +450,15 @@ try{
  await page.evaluate(()=>{Object.defineProperty(navigator,'bluetooth',{configurable:true,value:{requestDevice:async()=>{throw Error('Unable to connect to device');}}});});
  await page.locator('#myRelaysPanel').evaluate(e=>e.open=true);
  await page.locator('#relays').getByRole('button',{name:'Setup',exact:true}).click();
- const cors={'access-control-allow-origin':new URL(base).origin,'access-control-allow-headers':'content-type,authorization','access-control-allow-methods':'GET,POST,PUT,OPTIONS'};
- const cloudPaths=[];
+ const cors={'access-control-allow-origin':new URL(base).origin,'access-control-allow-headers':'content-type,authorization','access-control-allow-methods':'GET,POST,PUT,DELETE,OPTIONS'};
+ const cloudPaths=[],pushRequests=[];
  await page.route(deployment.cloudUrl+'/**',async route=>{
   const req=route.request(),path=new URL(req.url()).pathname;cloudPaths.push(path);
   if(req.method()==='OPTIONS')return route.fulfill({status:204,headers:cors});
   const account={id:'account-first',name:'test-user',url:deployment.cloudUrl,relayIds:['AABBCCDDEEFF'],alerts:{enablePush:true,enableEmail:false,email:''},email:'test@example.invalid'};
   if(path.endsWith('/relay-account')||path.endsWith('/sessions/current'))return route.fulfill({status:200,headers:cors,contentType:'application/json',body:JSON.stringify({sessionToken:'a'.repeat(64),account})});
+  if(path.endsWith('/notifications/push/key'))return route.fulfill({status:200,headers:cors,contentType:'application/json',body:JSON.stringify({ready:true,publicKey:Buffer.alloc(65,4).toString('base64url')})});
+  if(path.endsWith('/notifications/push/subscription')){pushRequests.push({method:req.method(),body:req.postDataJSON()});return route.fulfill({status:200,headers:cors,contentType:'application/json',body:'{}'});}
   if(path.endsWith('/relays/AABBCCDDEEFF/ownership-code'))return route.fulfill({status:200,headers:cors,contentType:'application/json',body:JSON.stringify({ownershipCode:'2345-6789'})});
   return route.fulfill({status:503,headers:cors,contentType:'application/json',body:JSON.stringify({error:{message:'Test API unavailable'}})});
  });
@@ -513,6 +515,30 @@ try{
  assert.equal(await page.locator('#relayLiveWifi').evaluate(e=>e.open),false);
  assert.equal(await page.locator('#relayLiveSsid').inputValue(),'Existing Wi-Fi');
  await page.locator('#cancelRelay').click();
+ // A single installation switch removes and restores only this push subscription.
+ await page.evaluate(()=>{
+  let sub;
+  const makeSub=()=>({options:{applicationServerKey:new Uint8Array(65).fill(4).buffer},toJSON:()=>({endpoint:'https://example.invalid/push',keys:{}}),unsubscribe:async()=>{sub=null;return true;}});
+  sub=makeSub();
+  navigator.serviceWorker.getRegistration=async()=>({active:true,pushManager:{getSubscription:async()=>sub,subscribe:async()=>{sub=makeSub();return sub;}}});
+  Notification.requestPermission=async()=> 'granted';
+  localStorage.setItem('troutsense.webpush.owner','account-first');
+  window.hasMockPush=()=>!!sub;
+ });
+ await page.locator('#stopMonitoring').click();
+ await page.waitForFunction(()=>!window.hasMockPush()&&!document.getElementById('stopMonitoring').disabled);
+ assert.equal(await page.locator('#stopMonitoring').innerText(),'Enable Monitoring');
+ assert.equal(await page.locator('#scan').isHidden(),true);
+ assert.equal(await page.evaluate(()=>localStorage.getItem('installationMonitoringEnabled')),'false');
+ assert.equal(pushRequests.at(-1)?.method,'DELETE');
+ assert.equal(await page.evaluate(async()=>!!(await (await caches.open('troutsense-installation-settings')).match(new URL('./installation-monitoring',location.href).href))),true);
+ await page.locator('#stopMonitoring').click();
+ await page.waitForFunction(()=>window.hasMockPush()&&!document.getElementById('stopMonitoring').disabled);
+ assert.equal(await page.locator('#stopMonitoring').innerText(),'Disable Monitoring');
+ assert.equal(pushRequests.at(-1)?.method,'PUT');
+ assert.equal(await page.evaluate(async()=>!!(await (await caches.open('troutsense-installation-settings')).match(new URL('./installation-monitoring',location.href).href))),false);
+ assert.equal(pushRequests[0].body.installationId,pushRequests.at(-1).body.installationId);
+ assert.equal(await page.locator('#cloudAlerts input[name=enablePush]').isChecked(),true);
  assert.deepEqual(errors,[]);
  console.log('Virtual hardware browser test passed: discovery, setup, relay assignment, diagnostics, range, Wi-Fi recovery, alert, live isolation.');
 }finally{await browser?.close();server?.kill();}

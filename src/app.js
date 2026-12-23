@@ -7,7 +7,7 @@ import {validFirmwareVersion,fetchSensorCatalog,fetchRelayCatalog} from './devic
 import {mergeBackgroundReadings} from './background-readings.js';
 import {mergeTankOperation,enqueueTankOperation} from './account-sync.js';
 import {Capacitor,registerPlugin} from '@capacitor/core';
-import {enableCloudPush,disableCloudPush,testCloudPush,cloudPushPermissionGranted,reconcileCloudPushOwner} from './cloud-push.js';
+import {enableCloudPush as registerCloudPush,disableCloudPush,testCloudPush,cloudPushPermissionGranted,reconcileCloudPushOwner,setInstallationPushPaused} from './cloud-push.js';
 import {validEmail,EMAIL_RULE,validUsername,validNewPassword,validLoginPassword,USERNAME_RULE,PASSWORD_RULE} from './account-policy.js';
 import {DISCOVERY_WAIT_MS,scanStatus,liveMonitoringStatus} from './scan-status.js';
 import {sensorMac,knownMac,sameSensor,matchingTanks,reconcile,pendingKey,pendingRecord,tankSensorLabel} from './sensor-identity.js';
@@ -144,7 +144,7 @@ function inventoryVersions(){
 }
 function syncFirmwareChecks(force=false){
  if(!androidMonitor)return;
- const inventory=inventoryVersions(),enabled=localNotificationEnabled,signature=JSON.stringify({inventory,enabled});
+ const inventory=inventoryVersions(),enabled=installationEnabled&&localNotificationEnabled,signature=JSON.stringify({inventory,enabled});
  if(!force&&signature===firmwareCheckSignature)return;
  firmwareCheckSignature=signature;
  void androidMonitor.configureFirmwareChecks({inventory:JSON.stringify(inventory),enabled}).catch(e=>{firmwareCheckSignature='';console.debug('Firmware check unavailable',e.message);});
@@ -171,7 +171,7 @@ async function reportDeviceVersions(registered){
 }
 let relayFirmwareCheckedAt=0,relayFirmwareChecking=false;
 async function notifyRelayUpdates(){
- if(!realAccountMode||!demoCloud?.signedIn||!localNotificationEnabled||!cloudView?.relays.length||relayFirmwareChecking||Date.now()-relayFirmwareCheckedAt<3600000)return;
+ if(!realAccountMode||!demoCloud?.signedIn||!installationEnabled||!localNotificationEnabled||!cloudView?.relays.length||relayFirmwareChecking||Date.now()-relayFirmwareCheckedAt<3600000)return;
  relayFirmwareChecking=true;relayFirmwareCheckedAt=Date.now();
  try{
   const catalog=await demoCloud.checkRelayFirmware();
@@ -267,6 +267,9 @@ let relays=load('relays',[]),nearbyRelays=new Map(),editingRelay='',healthRelayI
 let localRelayDiagnostic=null,transientRelayCode=null,relayCatalogChecking=false;
 let scanStarting=false,scanStartedAt=0,scanError='',lastTelemetryAt=0,foregroundAt=0,foregroundRetry=false,autoAttempted=false;const rawSeen=new Set(),qualifiedSeen=new Set();
 let monitoringWanted=demoMode?true:load('monitoringWanted',null);
+// Installation-specific opt-out, independent of account-wide Cloud preferences.
+let installationEnabled=demoMode||load('installationMonitoringEnabled',true)!==false,installationToggleBusy=false;
+async function enableCloudPush(cloud){if(installationEnabled)return registerCloudPush(cloud);}
 configureBluetoothSessions((scope,cancel)=>{
  const dialog=$('bluetoothSessionDialog'),message=$('bluetoothSessionStatus'),count=$('bluetoothSessionCountdown'),button=$('cancelBluetoothSession');
  $('bluetoothSessionTitle').textContent=scope.title;$('bluetoothSessionProgress').hidden=true;
@@ -282,22 +285,22 @@ const status=s=>{ $('status').textContent=s;$('status').hidden=!s; const d=docum
 const androidMonitor=Capacitor.getPlatform()==='android'&&!demoMode?registerPlugin('TankMonitor'):null;
 let nativeMonitorSignature=null,nativeMonitorPending=null;
 async function syncNativeMonitor(){
- if(!androidMonitor)return;
+ if(!androidMonitor)return true;
  // A user changing monitoring while a configure call is in flight must
  // still send the new preference to the Android background service.
  while(nativeMonitorPending)await nativeMonitorPending;
- const config=nativeReadingConfig(tanks,tankMacs,aliases,{monitor:monitoringWanted!==false,notifications:localNotificationEnabled,covered:relayOwnsAlert});
- const signature=JSON.stringify(config);if(signature===nativeMonitorSignature)return;
+ const config=nativeReadingConfig(tanks,tankMacs,aliases,{monitor:installationEnabled&&monitoringWanted!==false,notifications:installationEnabled&&localNotificationEnabled,covered:relayOwnsAlert});
+ const signature=JSON.stringify(config);if(signature===nativeMonitorSignature)return true;
  const pending=(async()=>{
-  try{await androidMonitor.configure({config:signature});nativeMonitorSignature=signature;}
-  catch(error){phoneNotificationResult('Background monitoring needs attention: '+error.message);}
+  try{await androidMonitor.configure({config:signature});nativeMonitorSignature=signature;return true;}
+  catch(error){phoneNotificationResult('Background monitoring needs attention: '+error.message);return false;}
  })();
  nativeMonitorPending=pending;
- try{await pending;}finally{if(nativeMonitorPending===pending)nativeMonitorPending=null;}
+ try{return await pending;}finally{if(nativeMonitorPending===pending)nativeMonitorPending=null;}
 }
 let nativeReadingBusy=false,lastNativeReadingRefresh=0;
 async function refreshNativeReadings(force=false){
- if(!androidMonitor||document.hidden||nativeReadingBusy||(!force&&Date.now()-lastNativeReadingRefresh<5000))return;
+ if(!installationEnabled||!androidMonitor||document.hidden||nativeReadingBusy||(!force&&Date.now()-lastNativeReadingRefresh<5000))return;
  nativeReadingBusy=true;lastNativeReadingRefresh=Date.now();
  try{
   const result=await androidMonitor.latestReadings();
@@ -727,7 +730,7 @@ $('relayForm').onsubmit=async e=>{e.preventDefault();if(relaySetupBusy||cloudAcc
      let notificationNotice='';
      renderCloud();loadAlertFields(demoCloud.account.alerts,false);
      try{
-      if(demoCloud.account.alerts.enablePush){
+      if(installationEnabled&&demoCloud.account.alerts.enablePush){
        const phoneIssue=localNotificationEnabled?'':await enablePhoneNotifications();
        if(phoneIssue)notificationNotice=' '+phoneIssue;
        else await enableCloudPush(demoCloud);
@@ -820,6 +823,7 @@ async function refreshReadNowCloud(){
 // Connect directly to the assigned sensor and request a single fresh radar
 // snapshot. Firmware diagnostic samples are not advertised through the relay.
 async function readTankNow(t){
+ if(!installationEnabled){status(await refreshReadNowCloud().catch(()=>false)?'Cloud readings refreshed. Bluetooth monitoring is disabled on this installation.':'Bluetooth monitoring is disabled. No Cloud reading available.');return;}
  if(bluetoothBusy()||manualReadBusy||diagBusy||powerBusy||fwBusy||relaySetupBusy||scanStarting)throw Error('Wait for the current Bluetooth operation to finish, then retry.');
  const mac=tankMacs[t.id]||t.sensorMac;
  if(!mac)throw Error('Discover and assign this sensor first.');
@@ -1069,6 +1073,7 @@ function onDevice(d){
 // when the phone signs out. Local Bluetooth can still update the display.
 function relayOwnsAlert(t){return realAccountMode?!!cloudView?.relays.some(r=>r.tankIds.includes(t.id)&&(/^02[A-F0-9]{10}$/.test(r.relayId)||fresh(cloudView.readings[t.id],Date.now(),freshnessMinutes(t.radarMinutes)))):demoMode&&relays.some(r=>r.provisioned&&demoNetworkValid(r.network)&&demoCloud.registered(r.id)&&r.tankIds.includes(t.id)&&DEMO_SENSORS.some(s=>s.mac===tankMacs[t.id]));}
 function acceptReading(t,r,source){
+ if(!installationEnabled)return;
  const old=readings[t.id];if(sameBurst(old,r)||(old&&r.observedAt<old.observedAt))return;
  readings[t.id]={...r,source};if(relayOwnsAlert(t)){persist();if(!demoCatchingUp)renderTanks();return;}const prior=states[t.id],x=evaluate(t,r,prior,demoMode?demo.now:Date.now(),true),nativeDelivery=!!(androidMonitor&&localNotificationEnabled&&monitoringWanted!==false&&t.alert.enabled);states[t.id]=nativeDelivery?{...x.state,lastSent:prior?.lastSent??null}:x.state;persist();if(!demoCatchingUp)renderTanks();
  if(demoMode){
@@ -1102,7 +1107,7 @@ $('addBluetooth').onclick=()=>run(copyFlag);$('copyFlags').onclick=()=>run(copyF
 // Full authenticated relay coverage removes the need for automatic Bluetooth monitoring.
 // A temporary relay/cloud outage does not require the phone to restart Bluetooth.
 function relayCoversAllTanks(){return demoMode&&tanks.length>0&&tanks.every(t=>relays.some(r=>r.provisioned&&demoNetworkValid(r.network)&&demoCloud.owned(r.id)&&r.tankIds.includes(t.id)&&DEMO_SENSORS.some(s=>s.mac===tankMacs[t.id])));}
-function wantsMonitoring(){return !relayCoversAllTanks()&&(monitoringWanted??(tanks.length>0||relays.length>0));}
+function wantsMonitoring(){return installationEnabled&&!relayCoversAllTanks()&&(monitoringWanted??(tanks.length>0||relays.length>0));}
 function canMonitor(){return !document.hidden&&!bluetoothBusy()&&!relaySetupBusy&&!diagBusy&&!powerBusy&&!manualReadBusy&&!fwBusy&&!$('diagDialog').open&&!$('fwDialog').open&&(ble.native||ble.capabilities().direct);}
 function renderScanStatus(){
  const relayCovered=relayCoversAllTanks();
@@ -1132,13 +1137,19 @@ function renderScanStatus(){
  $('dashboardScanState').textContent=monitoring.label;
  $('dashboardScanState').classList.toggle('warn',monitoring.warn);
  $('browserReadingHelp').hidden=ble.native||!ble.capabilities().direct||active||scanStarting||monitoringWanted===false;
- $('resumeScan').hidden=scanStarting||(active&&age!==null&&age<=20);
+ $('resumeScan').hidden=!installationEnabled||scanStarting||(active&&age!==null&&age<=20);
  $('resumeScan').textContent=active?'Restart Bluetooth Readings':'Start Bluetooth Readings';
  $('resumeScan').disabled=!ble.native&&!ble.capabilities().direct;
 }
-function updateScanButton(){scanActive=ble.isScanning();$('scan').hidden=scanActive;$('scanState').hidden=!scanActive;$('scan').disabled=scanStarting||!ble.native&&!ble.capabilities().direct;$('stopMonitoring').disabled=scanStarting||(!scanActive&&(demoMode||monitoringWanted===false));renderScanStatus();}
+function updateScanButton(){scanActive=ble.isScanning();$('scan').hidden=!installationEnabled||scanActive;$('scanState').hidden=!installationEnabled||!scanActive;$('scan').disabled=scanStarting||!ble.native&&!ble.capabilities().direct;
+ const toggle=$('stopMonitoring');
+ if(demoMode){toggle.disabled=!scanActive||scanStarting;}
+ else{toggle.textContent=installationEnabled?'Disable Monitoring':'Enable Monitoring';toggle.disabled=installationToggleBusy||scanStarting||cloudSaveBusy||cloudAccountBusy||relaySetupBusy||bluetoothBusy();toggle.setAttribute('aria-pressed',String(installationEnabled));}
+ renderScanStatus();}
+ if(!demoMode){$('installationMonitoring').append($('stopMonitoring'));$('installationMonitoring').hidden=false;$('stopMonitoring').classList.remove('text-action');}
+
 async function startMonitoring({manual=false,restart=false}={}){
- if(scanStarting||!canMonitor()||(!restart&&ble.isScanning())||(demoMode&&demoBrowserInterrupted&&!manual))return;
+ if(!installationEnabled||scanStarting||!canMonitor()||(!restart&&ble.isScanning())||(demoMode&&demoBrowserInterrupted&&!manual))return;
  if(demoMode&&manual)demoBrowserInterrupted=false;
  if(manual){monitoringWanted=true;save('monitoringWanted',true);}
  scanStarting=true;scanError='';scanStartedAt=0;lastTelemetryAt=0;rawSeen.clear();qualifiedSeen.clear();devices.clear();nearbyRelays.clear();renderDevices();updateScanButton();
@@ -1155,7 +1166,27 @@ function autoMonitor(){if(demoMode&&demoBrowserInterrupted)return;if(!wantsMonit
 function foregroundMonitoring(){if(document.hidden)return;if(realCloud&&remoteViewer){void refreshRemoteCloud();if(!demoCloud?.signedIn)void restoreCloudAccount();}syncFirmwareChecks(true);void notifyRelayUpdates();void refreshNativeReadings(true);if(scanStarting)return;void syncNativeMonitor();foregroundAt=Date.now();foregroundRetry=false;autoAttempted=false;autoMonitor();updateScanButton();}
 $('scan').onclick=()=>startMonitoring({manual:true});
 $('resumeScan').onclick=()=>startMonitoring({manual:true,restart:ble.isScanning()});
-$('stopMonitoring').onclick=()=>run(async()=>{if(scanStarting||(!ble.isScanning()&&(demoMode||monitoringWanted===false)))return;if(!confirm('Disable Bluetooth monitoring and local tank alerts on this installation? Cloud readings and alerts will continue if configured.'))return;monitoringWanted=false;save('monitoringWanted',false);await syncNativeMonitor();await ble.stop();scanError='';updateScanButton();status('Bluetooth monitoring stopped. Last readings retained.');});
+$('stopMonitoring').onclick=()=>run(async()=>{
+ if(demoMode){if(scanStarting||!ble.isScanning())return;if(!confirm('Stop receiving simulated Bluetooth readings?'))return;monitoringWanted=false;await ble.stop();scanError='';updateScanButton();return;}
+ if(installationToggleBusy||cloudSaveBusy||cloudAccountBusy||relaySetupBusy||scanStarting||bluetoothBusy())return;
+ installationToggleBusy=true;installationEnabled=!installationEnabled;save('installationMonitoringEnabled',installationEnabled);
+ monitoringWanted=installationEnabled;save('monitoringWanted',monitoringWanted);scanError='';updateScanButton();renderPhoneNotification();renderCloud();syncFirmwareChecks(true);
+ try{
+  if(!installationEnabled){
+   // Stop the local receiver and only this installation's push subscription.
+   // Account-wide preferences, email alerts and relay credentials are not changed.
+   const results=await Promise.allSettled([ble.stop(),syncNativeMonitor(),realCloud?disableCloudPush(demoCloud):Promise.resolve(),setInstallationPushPaused(true)]);
+   const failure=results.find(r=>r.status==='rejected');if(failure)throw failure.reason;if(results[1].value===false)throw Error('Android background Bluetooth service did not confirm the change.');
+   status('Monitoring disabled on this installation. Cloud readings remain available.');
+  }else{
+   const push=realCloud&&demoCloud?.signedIn&&demoCloud.account.alerts.enablePush?enableCloudPush(demoCloud):Promise.resolve();
+   const scan=startMonitoring({manual:true});const results=await Promise.allSettled([scan,syncNativeMonitor(),push,setInstallationPushPaused(false)]);
+   const failure=results.find(r=>r.status==='rejected');if(failure)throw failure.reason;if(results[1].value===false)throw Error('Android background Bluetooth service did not confirm the change.');
+   status('Monitoring enabled on this installation.'+(realCloud&&!demoCloud?.signedIn?' Sign in to Cloud to enable Cloud Push.':''));
+  }
+ }catch(error){status((installationEnabled?'Monitoring enabled, but needs attention: ':'Bluetooth monitoring disabled; notification opt-out needs attention: ')+(error.message??String(error)));}
+ finally{installationToggleBusy=false;updateScanButton();renderCloud();}
+});
 document.addEventListener('visibilitychange',()=>{if(demoMode){if(document.hidden)backgroundDemo();else resumeDemo();}if(!document.hidden)foregroundMonitoring();else updateScanButton();});
 window.addEventListener('focus',foregroundMonitoring);
 window.addEventListener('pageshow',()=>{if(!document.hidden){if(demoMode)resumeDemo();foregroundMonitoring();}});
@@ -1175,6 +1206,7 @@ function savePhoneNotificationPref(){if(demoMode){try{localStorage.setItem(DEMO_
 localNotificationEnabled=demoMode?readDemoNotificationPref():load('localNotifications',false);
 function phoneNotificationResult(message){$('phoneNotificationResult').textContent=message;}
 function sendLocalAlert(message,kind,cloudPush=false){
+ if(!installationEnabled)return;
  if(!localNotificationEnabled){showAlertNotice(message,demoMode,kind);return;}
  const title=(demoMode?'DEMO · ':'')+(cloudPush?'Cloud ':'')+(kind==='repeat'?'Repeat Tank Alert':'Tank Alert');
  // A device notification is the only popup when enabled. The tank card and
@@ -1188,14 +1220,15 @@ function renderPhoneNotification(){
  syncFirmwareChecks(true);
  if(androidMonitor)$('directMonitoringNotice').textContent='Direct Bluetooth Monitoring: This app monitors nearby sensors in the background while Bluetooth monitoring is enabled. Phone notifications are optional. A provisioned Cloud relay provides remote monitoring when the phone is out of range or unavailable.';
  void syncNativeMonitor();
- if(localNotificationEnabled){clearNotices();if(demoMode)$('demoAlertHistory').open=false;}
+ if(localNotificationEnabled||!installationEnabled){clearNotices();if(demoMode)$('demoAlertHistory').open=false;}
  $('demoEvents').setAttribute('aria-live',localNotificationEnabled?'off':'polite');
- $('notification').textContent=localNotificationEnabled?'Disable Phone Notifications':'Enable Phone Notifications';
- $('phoneNotificationStatus').textContent=localNotificationEnabled?(demoMode?'Enabled on this phone · Real phone notifications for directly monitored tanks. Relay-assigned tanks use Cloud Notifications.':'Enabled for all tanks on this phone; device permission is also required.'):'Not enabled.';
+ $('notification').hidden=!installationEnabled;$('notification').textContent=localNotificationEnabled?'Disable Phone Notifications':'Enable Phone Notifications';
+ $('phoneNotificationStatus').textContent=!installationEnabled?'Monitoring disabled on this installation.':localNotificationEnabled?(demoMode?'Enabled on this phone · Real phone notifications for directly monitored tanks. Relay-assigned tanks use Cloud Notifications.':'Enabled for all tanks on this phone; device permission is also required.'):'Not enabled.';
 }
 // Both the tank notification control and Cloud Notifications use the same
 // phone-level permission and readiness check. This must start on the user tap.
 async function enablePhoneNotifications(){
+ if(!installationEnabled)return 'Monitoring is disabled on this installation.';
  let issue='';
  try{
   localNotificationEnabled=await realBle.notificationsPermission();
@@ -1210,7 +1243,7 @@ function disablePhoneNotifications(){
  localNotificationEnabled=false;savePhoneNotificationPref();renderPhoneNotification();phoneNotificationResult('');
 }
 $('notification').onclick=()=>run(async()=>{
- const b=$('notification');if(b.disabled||cloudSaveBusy||cloudAccountBusy||relaySetupBusy)return;
+ const b=$('notification');if(!installationEnabled||b.disabled||cloudSaveBusy||cloudAccountBusy||relaySetupBusy)return;
  const enabled=!localNotificationEnabled,account=demoCloud?.active;
  b.disabled=true;cloudSaveBusy=true;
  try{
@@ -1310,7 +1343,7 @@ async function authenticateCloud(fields){
   clearCloudCredentials();
   if(remoteViewer)await refreshRemoteCloud();
   else {deliverDemoRelay();drawDemo();}
-  if(realCloud)try{await reconcileCloudPushOwner(demoCloud);if(demoCloud.account.alerts.enablePush&&await cloudPushPermissionGranted())await enableCloudPush(demoCloud);}catch(error){cloudSaveResult(error.message,true);}
+  if(realCloud)try{if(!installationEnabled)await disableCloudPush(demoCloud);else {await reconcileCloudPushOwner(demoCloud);if(demoCloud.account.alerts.enablePush&&await cloudPushPermissionGranted())await enableCloudPush(demoCloud);}}catch(error){cloudSaveResult(error.message,true);}
 
   $('cloudAccountSettings').open=false;$('tankCloudAccount').open=false;
   if($('relayDialog').open)updateRelayAccountControls();
@@ -1367,7 +1400,7 @@ function renderCloud(){
  const account=demoCloud?.account,covered=(demoCloud?.covered(relays)??false)||!!cloudView?.relays.length;
  $('cloudSetup').hidden=!cloudAccountAvailable;$('cloudSignIn').hidden=!!account;
  $('cloudStatus').textContent=!account?(realAccountMode&&cloudMonitor.available?'Cloud monitoring connected. Sign in only to manage notification settings.':'Connect to Cloud to authorize this phone and manage notification settings.'):account.name+(covered?' · Relay registered':' · No registered relay with assigned tanks')+(demoCloud?.online?'':' · Cloud API unavailable');
- $('cloudAlerts').hidden=!account;$('realCloudPush').hidden=!realCloud||!account;$('liveDemoNotice').hidden=!liveDemo;$('enableThisPhonePush').hidden=!remoteViewer||!account?.alerts.enablePush;$('emulatedCloudNotice').hidden=!demoMode||liveDemo||!account;
+ $('cloudAlerts').hidden=!account;$('realCloudPush').hidden=!realCloud||!account;$('liveDemoNotice').hidden=!liveDemo;$('enableThisPhonePush').hidden=!demoMode||!remoteViewer||!account?.alerts.enablePush;$('testCloudPush').disabled=!installationEnabled;$('emulatedCloudNotice').hidden=!demoMode||liveDemo||!account;
  if(cloudFormAccount!==demoCloud?.active){
   cloudSaveResult('');cloudFormAccount=demoCloud?.active;
   loadAlertFields(account?.alerts);
@@ -1452,23 +1485,23 @@ $('cloudAlerts').onsubmit=async e=>{
  try{
   // Start the permission request immediately from Save, before any cloud I/O.
   // A saved push opt-out also disables app-level phone alerts on this device.
-  if(settings.enablePush)phoneIssue=await enablePhoneNotifications();
+  if(settings.enablePush&&installationEnabled)phoneIssue=await enablePhoneNotifications();
   if(demoCloud.active!==account)throw Error('Cloud account changed. Review alert settings and try again.');
   // Register before enabling cloud push so an alert cannot be queued in the gap before the device exists.
-  if(realCloud&&settings.enablePush&&!phoneIssue){try{await enableCloudPush(demoCloud);}catch(error){phoneIssue=error.message;}}
+  if(realCloud&&installationEnabled&&settings.enablePush&&!phoneIssue){try{await enableCloudPush(demoCloud);}catch(error){phoneIssue=error.message;}}
   if(demoCloud.active!==account)throw Error('Cloud account changed. Review alert settings and try again.');
   await demoCloud.saveAlerts(settings);
   if(realCloud&&!settings.enablePush){try{await disableCloudPush(demoCloud);}catch(error){phoneIssue=error.message;}}
   if(!settings.enablePush)disablePhoneNotifications();
   loadAlertFields(demoCloud.account.alerts,false);
   const channels='Cloud Push: '+(settings.enablePush?'On':'Off')+' · Email: '+(settings.enableEmail?'On':'Off');
-  const phone=settings.enablePush?(phoneIssue?' '+phoneIssue:' Phone notifications enabled on this device.'):' Phone notifications disabled on this device.';
+  const phone=settings.enablePush?(!installationEnabled?' Monitoring disabled on this installation.':phoneIssue?' '+phoneIssue:' Phone notifications enabled on this device.'):' Phone notifications disabled on this device.';
   // Cloud preference is account-wide; a denied device permission must not
   // switch off the saved push setting for another phone on the same account.
   let emailNotice='';
   if(realCloud&&settings.enableEmail)emailNotice=await initiateAlertEmail();
   $('cloudDetails').open=!!emailNotice;
-  cloudSaveResult('Alert settings saved. '+channels+'.'+phone+(realCloud?' '+(phoneIssue?'Cloud push registration needs attention.':settings.enablePush?'Cloud push enabled on this device.':'Cloud push disabled.'):' Cloud delivery is simulated in Demo Mode.')+emailNotice,!!phoneIssue||!!emailNotice);
+  cloudSaveResult('Alert settings saved. '+channels+'.'+phone+(realCloud?' '+(phoneIssue?'Cloud push registration needs attention.':settings.enablePush?(installationEnabled?'Cloud push enabled on this device.':'Cloud push enabled for the account, not this installation.'):'Cloud push disabled.'):' Cloud delivery is simulated in Demo Mode.')+emailNotice,!!phoneIssue||!!emailNotice);
  }catch(error){
   $('cloudDetails').open=true;
   cloudSaveResult('Alert settings not saved: '+(error.message??String(error))+(settings.enablePush&&!phoneIssue?' Phone notifications are enabled on this device.':''),true);
@@ -1479,14 +1512,14 @@ $('cloudAlerts').onsubmit=async e=>{
  }
 };
 $('enableThisPhonePush').onclick=async()=>{
- if(!realCloud||!demoCloud?.signedIn||cloudSaveBusy||!demoCloud.account.alerts.enablePush)return;
+ if(!installationEnabled||!realCloud||!demoCloud?.signedIn||cloudSaveBusy||!demoCloud.account.alerts.enablePush)return;
  cloudSaveBusy=true;const button=$('enableThisPhonePush');button.disabled=true;
  try{await enableCloudPush(demoCloud);cloudSaveResult('Cloud Push enabled on this phone. Other phones are unchanged.');}
  catch(error){cloudSaveResult(error.message,true);}
  finally{button.disabled=false;cloudSaveBusy=false;}
 };
 $('testCloudPush').onclick=async()=>{
- if(!realCloud||!demoCloud?.signedIn||cloudSaveBusy||cloudAccountBusy||relaySetupBusy)return;
+ if(!installationEnabled||!realCloud||!demoCloud?.signedIn||cloudSaveBusy||cloudAccountBusy||relaySetupBusy)return;
  const button=$('testCloudPush');button.disabled=true;cloudSaveBusy=true;
  try{
   if(!demoCloud.account.alerts.enablePush)throw Error('Enable Phone Push Notifications and save first.');
@@ -2331,9 +2364,9 @@ renderAccountPanels();
 async function restoreCloudAccount(){
  if(!rememberedSession||demoCloud.signedIn||cloudAccountBusy)return;
  cloudAccountBusy=true;renderAccountPanels();
- try{if(await demoCloud.restoreSession(deployment.cloudUrl)){remoteViewer=true;clearCloudCredentials();renderCloud();await refreshAfterPending(()=>remoteRefresh,refreshRemoteCloud);try{await reconcileCloudPushOwner(demoCloud);}catch{}}}
+ try{if(await demoCloud.restoreSession(deployment.cloudUrl)){remoteViewer=true;clearCloudCredentials();renderCloud();await refreshAfterPending(()=>remoteRefresh,refreshRemoteCloud);try{if(installationEnabled)await reconcileCloudPushOwner(demoCloud);}catch{}}}
  catch(error){status('Cloud session could not be restored. '+error.message);}
- finally{cloudAccountBusy=false;renderAccountPanels();}
+ finally{if(!installationEnabled)try{await Promise.all([disableCloudPush(demoCloud),setInstallationPushPaused(true)]);}catch(error){status('Cloud Push opt-out needs attention: '+error.message);}cloudAccountBusy=false;renderAccountPanels();updateScanButton();}
 }
 window.addEventListener('online',foregroundMonitoring);
 for(const id of ['diagDialog','fwDialog'])$(id).addEventListener('close',foregroundMonitoring);
@@ -2373,4 +2406,5 @@ supportForm.addEventListener('submit',async e=>{
 setupAppUpdates({native:Capacitor.getPlatform()==='android'&&!demoMode,plugin:Capacitor.getPlatform()==='android'&&!demoMode?registerPlugin('AppUpdater'):null});
 
 // Cold launches, visibility changes, and restored app focus share the same refresh path.
+if(!demoMode)void setInstallationPushPaused(!installationEnabled).catch(error=>status('Monitoring preference needs attention: '+error.message));
 foregroundMonitoring();
