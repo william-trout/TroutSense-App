@@ -10,7 +10,10 @@ export function onDemandReading(batch,prior,now,simulated=false){
  if(at<=0||at>now+5000)throw Error('Invalid measurement time.');
  if(prior&&prior.observedAt>at)return prior;
  const telemetry={};
- for(const key of ['batteryPct','temperatureC','voltageV'])if(Number.isFinite(prior?.[key]))telemetry[key]=prior[key];
+ const fresh=batch.telemetryFresh===true&&['batteryPct','temperatureC','voltageV'].every(key=>Number.isFinite(batch[key]));
+ const sample=fresh?batch:prior;
+ for(const key of ['batteryPct','temperatureC','voltageV'])if(Number.isFinite(sample?.[key]))telemetry[key]=sample[key];
+ if(fresh)telemetry.telemetryFresh=true;
  return {...telemetry,distanceMm:batch.filteredMm,observedAt:at,onDemand:true,source:simulated?'Bluetooth (Simulated Read Now)':'Bluetooth (Read Now)'};
 }
 export function nativeReadingConfig(tanks,macs,aliases,{monitor=true,notifications=false,covered=()=>false,cloud=()=>null}={}){

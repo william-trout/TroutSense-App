@@ -41,3 +41,10 @@ test('relay-assigned tanks still collect background Bluetooth for Cloud, without
  const config=nativeReadingConfig([t],{one:'D4:C2:D1:51:CB:2C'},{},{notifications:true,covered:()=>true,cloud:()=>({cloudOrigin:'https://cloud.example',cloudAccountId:'owner'})});
  assert.equal(config.length,1);assert.equal(config[0].alert.enabled,false);assert.equal(config[0].cloudAccountId,'owner');assert.equal(config[0].radarMinutes,5);
 });
+
+test('Read Now uses fresh battery, voltage and temperature from the same burst, including zero percent',()=>{
+ const prior={batteryPct:75,temperatureC:24,voltageV:2.91,observedAt:1000};
+ const r=onDemandReading({seq:2,filteredMm:128,ts:2000,batteryPct:0,temperatureC:26.5,voltageV:1.8,telemetryFresh:true},prior,2000);
+ assert.equal(r.batteryPct,0);assert.equal(r.voltageV,1.8);assert.equal(r.temperatureC,26.5);assert.equal(r.telemetryFresh,true);
+ assert.equal(onDemandReading({...r,seq:3,filteredMm:129,ts:3000,telemetryFresh:false},r,3000).telemetryFresh,undefined);
+});

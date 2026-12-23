@@ -63,7 +63,7 @@ export class DemoHardware{
   const radar=config?await this.applyDetector(id,config):null;
   return {settings,radar,authorized:false};
  }
- async capture(id,{count=10,includeCurve=false,onBatch=()=>{},cancelled=()=>false,onStatus=()=>{}}={}){
+ async capture(id,{count=10,includeCurve=false,includeTelemetry=false,onBatch=()=>{},cancelled=()=>false,onStatus=()=>{}}={}){
   const s=this.sensor(id),cfg=await this.readDetector(id);let n=0;
   onStatus('Connected. Requesting fresh radar measurements…',{phase:'measurement',deadline:Date.now()+60000});
   while(n<count&&!cancelled()){
@@ -71,6 +71,7 @@ export class DemoHardware{
    const mm=Math.round(demoAdvertisement(s,this.step,this.now).reading.distanceMm+Math.sin(n)*1.5),seq=++this.diagnosticSequence;
    const batch={seq,filteredMm:mm,config:cfg.activeConfig,...cfg,ts:this.now,
     frames:Array.from({length:6},(_,i)=>({flags:0,peaks:[{mm:mm+(i-3)*.2,db:-14-i*.1,selected:true},{mm:mm+50,db:-26,selected:false}]}))};
+   if(includeTelemetry){const {batteryPct,voltageV,temperatureC}=demoAdvertisement(s,this.step,this.now).reading;Object.assign(batch,{batteryPct,voltageV,temperatureC,telemetryFresh:true});}
    if(includeCurve)batch.curve={seq,flags:0,matchesSnapshot:true,points:Array.from({length:25},(_,i)=>({mm:mm-48+i*4,magnitude:Math.round(200+1500*Math.exp(-((i-12)**2)/6)),subsweep:0,profile:1}))};
    onBatch(batch,++n);
   }

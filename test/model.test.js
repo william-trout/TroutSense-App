@@ -40,3 +40,10 @@ test('a cleared tank does not send a reminder even when its cooldown ends',()=>{
  const clear=evaluate(t,{distanceMm:240,observedAt:start+60000},first.state,start+60000);
  assert.equal(evaluate(t,{distanceMm:240,observedAt:start+3600000},clear.state,start+3600000).event,null);
 });
+
+test('read now telemetry is valid only for matching radar sequence and complete measurements',async()=>{
+ const {decodeReadNowTelemetry}=await import('../src/protocol.js');
+ const d=new DataView(new ArrayBuffer(10));d.setUint32(0,7,true);d.setUint8(4,3);d.setUint8(5,0);d.setUint16(6,1800,true);d.setInt16(8,-525,true);
+ assert.deepEqual(decodeReadNowTelemetry(d,7),{batteryPct:0,voltageV:1.8,temperatureC:-5.25,telemetryFresh:true});
+ assert.throws(()=>decodeReadNowTelemetry(d,8));d.setUint8(4,1);assert.throws(()=>decodeReadNowTelemetry(d,7));
+});

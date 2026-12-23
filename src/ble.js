@@ -11,7 +11,7 @@ import { Capacitor,registerPlugin } from '@capacitor/core';
 import {bluetoothScope} from './bluetooth-session.js';
 import { BleClient as RawBleClient, BluetoothLe } from '@capacitor-community/bluetooth-le';
 import { LocalNotifications } from '@capacitor/local-notifications';
-import { BTHOME,GATT,servicePayload,hex,view,decodeSnapshot,decodeCurvePage,configBytes,u32 } from './protocol.js';
+import { BTHOME,GATT,servicePayload,hex,view,decodeSnapshot,decodeReadNowTelemetry,decodeCurvePage,configBytes,u32 } from './protocol.js';
 const BleClient=new Proxy(RawBleClient,{get(target,key){
  const fn=target[key];if(typeof fn!=='function')return fn;
  const bound=fn.bind(target);
@@ -181,7 +181,7 @@ export async function restoreSensor(id,mac,power,emptyMm,onStatus=()=>{},detecto
 }
 async function readCfg(io){const d=view(await io.read(GATT.config));if(d.byteLength!==28)throw Error('Unsupported detector config');return {activeConfig:hex(new DataView(d.buffer,d.byteOffset,24)),state:d.getUint8(24),revision:d.getUint16(26,true)};}
 async function readCurve(io,snapshot,cancelled=()=>false){let points=[],seq,total,flags;for(let page=0;page<26;page++){if(cancelled())throw Error('Capture cancelled.');const d=new DataView(new ArrayBuffer(2));d.setUint16(0,page,true);await io.write(GATT.curve,d);if(cancelled())throw Error('Capture cancelled.');const p=decodeCurvePage(await io.read(GATT.curve));if(page===0){seq=p.seq;total=p.total;flags=p.flags;}if(p.seq!==seq||p.total!==total||p.first!==points.length)throw Error('Curve changed');points.push(...p.points);if(points.length===total)break;}if(points.length!==total)throw Error('Incomplete curve');return {seq,flags,points,matchesSnapshot:seq===snapshot.seq};}
-export async function capture(id,{count=10,includeCurve=false,onBatch=()=>{},cancelled=()=>false,onStatus=()=>{}}={}){
+export async function capture(id,{count=10,includeCurve=false,includeTelemetry=false,onBatch=()=>{},cancelled=()=>false,onStatus=()=>{}}={}){
  return diagSession(id,async io=>{
  const deadline=Date.now()+180000;let last=null,n=0,requestedAt=0,supported,tries=0;
   onStatus('Connected. Requesting fresh radar measurement…',{phase:'measurement',deadline});
@@ -194,7 +194,7 @@ export async function capture(id,{count=10,includeCurve=false,onBatch=()=>{},can
   if(supported){last=snapshot?.seq??null;onStatus('Requesting fresh radar measurements…',{phase:'measurement',deadline:Math.min(deadline,requestedAt+60000)});await sleep(700);continue;}
   throw Error('This sensor firmware does not support on-demand readings. Update sensor firmware, then retry.');
  }
- if(snapshot&&snapshot.seq!==last){last=snapshot.seq;const batch={...snapshot,...await readCfg(io),ts:Date.now()};if(cancelled())break;if(includeCurve){try{batch.curve=await readCurve(io,snapshot,cancelled);}catch(e){batch.curveError=e.message;}}
+ if(snapshot&&snapshot.seq!==last){last=snapshot.seq;const batch={...snapshot,...await readCfg(io),ts:Date.now()};if(cancelled())break;if(includeTelemetry){try{Object.assign(batch,decodeReadNowTelemetry(await io.read(GATT.telemetry),snapshot.seq));}catch(e){if(cancelled()||e.name==='AbortError')throw e;}}if(includeCurve){try{batch.curve=await readCurve(io,snapshot,cancelled);}catch(e){batch.curveError=e.message;}}
  if(cancelled())break;onBatch(batch,++n);tries=0;requestedAt=0;}
  if(supported&&n<count&&!cancelled()&&(!requestedAt||Date.now()-requestedAt>=15000)&&tries<4){
   await io.requestMeasurement();requestedAt=Date.now();tries++;
