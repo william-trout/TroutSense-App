@@ -70,6 +70,9 @@ for(const links of document.querySelectorAll('[data-recovery-links]')){
 }
 const cloudEnvironment=deployment.environment==='staging'?'Staging':'Production';
 installModalScrollLock();
+const appTitle=Capacitor.isNativePlatform()?'Tank Monitor':'Tank Monitor PWA';
+document.querySelector('header h1').textContent=appTitle;
+document.title=appTitle;
 setupPwaInstall({native:Capacitor.isNativePlatform(),demo:demoMode});
 if(Capacitor.isNativePlatform())document.title='Tank Monitor';
 function persistentVirtualRelayMac(){
@@ -2364,7 +2367,7 @@ if(demoMode){
  $('demoPanel').hidden=false;$('demoReadingControls').hidden=false;$('demoRelayControls').hidden=false;$('demoLogPanel').hidden=false;$('demoControlsSection').hidden=true;
  $('firmwareUpdates').hidden=true;$('directMonitoringNotice').hidden=true;
  $('diagChooserHelp').hidden=false;$('diagChooserHelp').textContent='Select a virtual sensor to connect and test diagnostics.';
- document.title='Tank Monitor · Demo';document.body.classList.add('demo-mode');document.querySelector('meta[name=theme-color]').content='#624026';drawDemo();
+ document.title=appTitle+' · Demo';document.body.classList.add('demo-mode');document.querySelector('meta[name=theme-color]').content='#624026';drawDemo();
 }
 renderAccountPanels();
 async function restoreCloudAccount(){

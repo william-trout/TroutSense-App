@@ -17,6 +17,8 @@ try{
  const tank={id:'test-tank',name:'Test Tank',fullMm:30,emptyMm:330,alert:{enabled:false,direction:'over',threshold:80,confirm:3,repeatMinutes:60,hysteresis:2}};
  const relay={id:'112233445566',name:'Test Relay',tankIds:[tank.id]};
  await page.goto(base);
+ assert.equal(await page.locator('header h1').innerText(),'Tank Monitor PWA');
+ assert.equal(await page.title(),'Tank Monitor PWA');
  // All four persisted configuration states on real app startup.
  for(const [hasTank,hasRelay] of [[false,false],[true,false],[false,true],[true,true]]){
   await page.evaluate(({tank,relay,hasTank,hasRelay})=>{
@@ -56,7 +58,7 @@ try{
  }
  await page.setViewportSize({width:384,height:832});
  // Demo has separate state. Discovery alone must not count as a defined device.
- await page.goto(base+'?demo=1');assert.equal(await page.locator('#demoSettings').getAttribute('open'),null);
+ await page.goto(base+'?demo=1');assert.equal(await page.locator('header h1').innerText(),'Tank Monitor PWA');assert.equal(await page.title(),'Tank Monitor PWA · Demo');assert.equal(await page.locator('#demoSettings').getAttribute('open'),null);
  for(const width of [320,384,768]){await page.setViewportSize({width,height:832});assert.equal(await page.locator('#demoExit').isVisible(),true);assert.equal(await page.locator('#demoSettings > summary').evaluate(e=>e.scrollWidth<=e.clientWidth),true);}
  await page.setViewportSize({width:384,height:832});await page.locator('#demoSettings > summary').click();
  await page.getByText('4 Qualified Devices Found',{exact:true}).waitFor();
