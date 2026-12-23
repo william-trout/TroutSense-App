@@ -71,7 +71,11 @@ try{
  await firstTank.getByRole('button',{name:'Read Now',exact:true}).click();
  await page.locator('#bluetoothSessionDialog').waitFor({state:'hidden'});
  assert.match(await firstTank.innerText(),/Bluetooth \(Simulated Read Now\)/);
- assert.match(await firstTank.innerText(),/Battery: .*last reported/);
+ // Read Now now returns fresh battery, temperature and voltage from the same burst.
+ assert.match(await firstTank.innerText(),/Battery: \d+%/);
+ assert.match(await firstTank.innerText(),/Sensor Temperature: [\d.]+ °F/);
+ assert.match(await firstTank.innerText(),/[\d.]+ V/);
+ assert.doesNotMatch(await firstTank.innerText(),/last reported/);
  // Native-style simulated sensor reads unlock the real power settings controls.
  await page.locator('#tanks article').first().getByRole('button',{name:'Setup',exact:true}).click();
  await page.locator('#tankPowerSettings > summary').click();
@@ -173,6 +177,9 @@ try{
  await wife.locator('#tanks article').getByText('Shared Black Tank',{exact:true}).waitFor();
  assert.equal(await wife.locator('#tanks article').count(),1);
  assert.equal(await wife.locator('#relays article').count(),1);
+ // Fully relay-monitored live accounts must not prompt for continuous Bluetooth.
+ await wife.locator('#dashboardBluetoothControls').waitFor({state:'hidden'});
+ assert.equal(await wife.locator('#directMonitoringNotice').isHidden(),true);
  // Discovery uses the same advertised MAC as the account-owned Cloud relay.
  await wife.locator('#nearbyDevicesPanel').evaluate(e=>e.open=true);
  if(await wife.locator('#scan').isVisible())await wife.locator('#scan').click();
@@ -236,5 +243,6 @@ try{
  assert.deepEqual(errors,[]);
  console.log('Dashboard disclosure regression passed: startup matrix, consistent account heading, required relay account, sign-out/in, independent manual panels, discovery/reading redraws, add and remove transitions.');
 }finally{await browser?.close();server.kill();}
+
 
 
