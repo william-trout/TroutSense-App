@@ -1,6 +1,6 @@
 import {AUTH_SERVICE,AUTH_STATUS,AUTH_CONTROL,sensorAuthorization} from './sensor-auth.js';
 import {tankRangeConfig} from './detector.js';
-import {powerTransport} from './power-settings.js';
+import {powerTransport,legacyPower} from './power-settings.js';
 import {decodeAdvertisedVersion} from './device-versions.js';
 import {connectSensorWindow,SENSOR_CONNECT_WINDOW_MS} from './firmware-update.js';
 import {relayId} from './relay.js';
@@ -159,12 +159,23 @@ export async function releaseSensor(id,mac,onStatus){
  if(!sensorAuth.cleared(mac))await diagSession(id,io=>sensorAuth.clear(mac,io.authIO),onStatus);
  bluetoothScope()?.check();await sensorAuth.release(mac);
 }
-export async function restoreSensor(id,mac,power,emptyMm,onStatus,detectorConfig){
+export async function restoreSensor(id,mac,power,emptyMm,onStatus=()=>{},detectorConfig){
  return diagSession(id,async io=>{
-  await sensorAuth.connect(io.authIO,mac);
-  const settings=power?await powerTransport(io.read,io.write,GATT.power,GATT.powerRange).writePower(power):null;
-  const radar=detectorConfig?await applyDetectorIO(io,detectorConfig,await readCfg(io),onStatus):emptyMm?await applyTankRangeIO(io,emptyMm,onStatus):null;
-  return {settings,radar};
+  const authorized=!!sensorAuth?.owns(mac);
+  if(authorized)await sensorAuth.connect(io.authIO,mac);
+  const transport=powerTransport(io.read,io.write,GATT.power,GATT.powerRange),current=await transport.readPower();
+  let settings=null;
+  if(power&&current){
+   if(!current.expanded&&!legacyPower(power))throw Error('Saved power settings require newer sensor firmware.');
+   settings={...await transport.writePower(power),expanded:current.expanded};
+  }
+  let radar=null;
+  if(detectorConfig||emptyMm){
+   const before=await readCfg(io),config=emptyMm?tankRangeConfig(detectorConfig??before.activeConfig,emptyMm):detectorConfig;
+   onStatus('Restoring radar range…');
+   radar=await applyDetectorIO(io,config,before,()=>onStatus('Restoring radar range and waiting for calibration…'));
+  }
+  return {settings,radar,authorized};
  },onStatus);
 }
 async function readCfg(io){const d=view(await io.read(GATT.config));if(d.byteLength!==28)throw Error('Unsupported detector config');return {activeConfig:hex(new DataView(d.buffer,d.byteOffset,24)),state:d.getUint8(24),revision:d.getUint16(26,true)};}

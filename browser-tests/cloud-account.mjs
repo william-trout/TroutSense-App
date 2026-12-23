@@ -93,7 +93,7 @@ try{
  assert.equal(await settings.getByRole('button',{name:'Sign Out',exact:true}).isVisible(),true);
  assert.equal(await page.locator('#cloudSetup').isVisible(),true);
  await page.locator('#cloudDetails > summary').click();
- assert.equal(await page.locator('#pull').isHidden(),true);
+ assert.equal(await page.locator('#pull,#refreshCloudSettings,#disconnectMonitoring,#revokeMonitoring').count(),0);
  assert.equal(await page.locator('#cloudAlerts input[name=enablePush]').isChecked(),true);
  assert.equal(await page.locator('#cloudAlerts input[name=enableEmail]').isChecked(),false);
  assert.equal(await page.locator('#cloudAlerts input[name=email]').isVisible(),true);
@@ -137,7 +137,6 @@ try{
  assert.equal(await page.locator('#cloud input[name=url]').getAttribute('type'),'hidden');
  assert.equal(await page.locator('#relayCloudPassword').inputValue(),'');
  await page.locator('#cloudDetails > summary').click();
- await page.locator('#refreshCloudSettings').click();
  await page.getByText('Cloud settings refreshed.',{exact:true}).waitFor();
  assert.equal(await page.locator('#cloudAlerts input[name=enablePush]').isChecked(),false);
  assert.equal(await page.locator('#cloudAlerts input[name=enableEmail]').isChecked(),true);

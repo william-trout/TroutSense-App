@@ -7,10 +7,10 @@ export const bluetoothBusy=()=>!!active;
 export const bluetoothScope=()=>active;
 export function configureBluetoothSessions(show,idle){present=show;onIdle=idle;}
 export function abortError(){return Object.assign(Error('Bluetooth operation cancelled.'),{name:'AbortError'});}
-export async function bluetoothAction(title,device,task){
+export async function bluetoothAction(title,device,task,{expectedSeconds=null}={}){
  if(active)throw Error('Bluetooth is finishing a previous operation. Try again shortly.');
  const controller=new AbortController(),signal=controller.signal;
- const scope={signal,title,device,connected:false,check(){if(signal.aborted)throw abortError();},
+ const scope={signal,title,device,expectedSeconds,startedAt:Date.now(),connected:false,check(){if(signal.aborted)throw abortError();},
   report(message,timing){if(!signal.aborted)scope.update?.(scope.connected&&!message.startsWith('Connected')?'Connected. '+message:message,timing);},
   waiting(ms){scope.connected=false;scope.report('Waiting for '+device+' to connect…',{phase:'connection',deadline:Date.now()+ms});},
   ready(){scope.check();scope.connected=true;scope.report('Connected. Performing '+title.toLowerCase()+'…',{phase:'action',startedAt:Date.now()});},

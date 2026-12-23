@@ -205,9 +205,15 @@ try{
  assert(requests.includes('GET /monitoring'));
  await wife.locator('#relays article').getByRole('button',{name:'Health',exact:true}).click();
  await wife.locator('#relayHealthDialog').waitFor();await wife.locator('#relayHealthClose').click();
- await wife.locator('#cloudDetails > summary').click();wife.once('dialog',d=>d.accept());await wife.locator('#disconnectMonitoring').click();
- await wife.locator('#tanks article').getByText('Shared Black Tank',{exact:true}).waitFor({state:'hidden'});
- assert.equal(monitorRevoked,true);
+ await wife.locator('#cloudDetails > summary').click();
+ assert.equal(await wife.locator('#pull,#refreshCloudSettings,#disconnectMonitoring,#revokeMonitoring').count(),0);
+ // Read Now refreshes cloud even if the direct BLE request cannot connect.
+ await wife.evaluate(()=>Object.defineProperty(navigator,'bluetooth',{configurable:true,value:{requestDevice:async()=>{throw Error('No sensor nearby');}}}));
+ const beforeRead=requests.filter(r=>r==='GET /monitoring').length;
+ await wife.locator('#tanks article').getByRole('button',{name:'Read Now',exact:true}).click();
+ await wife.getByText(/Cloud readings refreshed\./).waitFor();
+ assert.ok(requests.filter(r=>r==='GET /monitoring').length>beforeRead);
+ assert.equal(monitorRevoked,false);
  await wife.close();
  assert.deepEqual(errors,[]);
  console.log('Dashboard disclosure regression passed: startup matrix, consistent account heading, required relay account, sign-out/in, independent manual panels, discovery/reading redraws, add and remove transitions.');

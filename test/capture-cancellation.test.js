@@ -42,10 +42,17 @@ test('diagnostic Close cancels immediately; late readings and errors cannot over
 test('production Bluetooth wrapper accepts a frozen module namespace',async()=>{
  const snippet=source.slice(source.indexOf('const actionTitles='),source.indexOf('const ble=demoMode?'));
  let calls=0;
- const ctx=vm.createContext({realTransport:Object.freeze({native:false,configureSensorAuthorization:()=>++calls,readDetector:async()=>42}),bluetoothAction:(_title,_device,fn)=>fn({ready(){}})});
+ const ctx=vm.createContext({expectedSensorConnectionSeconds:()=>35,realTransport:Object.freeze({native:false,configureSensorAuthorization:()=>++calls,readDetector:async()=>42}),bluetoothAction:(_title,_device,fn)=>fn({ready(){}})});
  vm.runInContext(snippet,ctx);
  assert.equal(vm.runInContext('realBle.native',ctx),false);
  assert.equal(vm.runInContext('realBle.configureSensorAuthorization()',ctx),1);
  assert.equal(await vm.runInContext("realBle.readDetector('test')",ctx),42);
  assert.equal(calls,1);
+});
+
+test('session start and expected Bluetooth cycle survive connection',async()=>{
+ let first,connected;
+ configureBluetoothSessions(scope=>{first=scope.startedAt;assert.equal(scope.expectedSeconds,35);return ()=>{};},()=>{});
+ await bluetoothAction('Read Now','sensor',async scope=>{scope.ready();connected=scope.startedAt;assert.equal(scope.connected,true);},{expectedSeconds:35});
+ assert.equal(first,connected);
 });

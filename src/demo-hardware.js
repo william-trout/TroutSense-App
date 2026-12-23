@@ -1,6 +1,6 @@
 import {DEFAULT_POWER,validPower} from './power-settings.js';
 import {decodeBTHome,hex,configBytes} from './protocol.js';
-import {defaults,encodeDetector} from './detector.js';
+import {defaults,encodeDetector,tankRangeConfig} from './detector.js';
 import {DEMO_MINUTES_PER_STEP} from './demo.js';
 import {MINUTE} from './model.js';
 import {VirtualRelay,DEMO_NETWORK,demoNetworkValid} from './virtual-relay.js';
@@ -55,6 +55,13 @@ export class DemoHardware{
  async applyDetector(id,config,onStatus=()=>{}){
   configBytes(config);const prior=await this.readDetector(id);const r={activeConfig:config.toLowerCase(),state:0,revision:prior.revision+1};
   this.configs.set(id,r);onStatus(r);return r;
+ }
+ async restoreSensor(id,mac,power,emptyMm,onStatus,detectorConfig){
+  const settings=power?{...await this.writePowerSettings(id,power),expanded:true}:null;
+  const before=await this.readDetector(id);
+  const config=emptyMm?tankRangeConfig(detectorConfig??before.activeConfig,emptyMm):detectorConfig;
+  const radar=config?await this.applyDetector(id,config):null;
+  return {settings,radar,authorized:false};
  }
  async capture(id,{count=10,includeCurve=false,onBatch=()=>{},cancelled=()=>false,onStatus=()=>{}}={}){
   const s=this.sensor(id),cfg=await this.readDetector(id);let n=0;

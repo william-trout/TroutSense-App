@@ -69,3 +69,13 @@ test('mock detector settings and capture work independently per virtual sensor',
  const batches=[];await a.capture(DEMO_SENSORS[0].id,{count:2,includeCurve:true,onBatch:x=>batches.push(x)});assert.equal(batches.length,2);assert.notEqual(batches[0].seq,batches[1].seq);assert.equal(batches[0].frames.length,6);assert.equal(batches[0].curve.points.length,25);
  a.phoneInRange=false;await assert.rejects(a.readDetector(DEMO_SENSORS[0].id),/out of Bluetooth range/);await assert.rejects(a.firmwareSession(),/disabled/);
 });
+
+test('restore sensor settings verifies saved power and tank radar range in one operation',async()=>{
+ const d=new DemoHardware(100000000),id=DEMO_SENSORS[0].id;
+ const p={radarMinutes:60,windowSeconds:2,quietSeconds:60};
+ const restored=await d.restoreSensor(id,DEMO_SENSORS[0].mac,p,250,()=>{},encodeDetector(defaults));
+ assert.deepEqual(restored.settings,{...p,expanded:true});
+ assert.equal(decodeDetector(restored.radar.activeConfig).end,301);
+ assert.deepEqual(await d.readPowerSettings(id),{...p,expanded:true});
+ assert.equal((await d.readDetector(id)).activeConfig,restored.radar.activeConfig);
+});
