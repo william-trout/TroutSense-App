@@ -18,6 +18,13 @@ try{
  await demo.getByRole('button',{name:'Setup',exact:true}).click();
  await page.locator('#tankPowerSettings > summary').click();
  assert.equal(await page.locator('#bluetoothSessionDialog').isVisible(),false);
+ assert.equal(await page.locator('#tankPowerSettings > summary + p').getAttribute('id'),'powerStatus');
+ assert.equal(await page.locator('#powerStatus + button').getAttribute('id'),'powerRead');
+ for(const [field,word] of [['Radar','less'],['Window','more'],['Quiet','less']]){
+  assert.equal(await page.locator('#power'+field).getAttribute('aria-describedby'),'power'+field+'Impact');
+  assert.match(await page.locator('#power'+field+'Impact').innerText(),new RegExp('Longer = '+word+' battery drain'));
+ }
+ await page.getByText('Battery replacement resets the sensor to defaults. Internet is required to Restore Sensor Settings: authorization, power settings and radar range.',{exact:true}).waitFor();
  assert.equal(await page.locator('#powerRadar').isDisabled(),true);
  await page.locator('#powerRead').click();
  await page.waitForFunction(()=>document.querySelector('#powerStatus').textContent==='Current settings read.');
