@@ -1,4 +1,4 @@
-// Read-only Cloud access belongs to this installation, not the sign-in session.
+// Telemetry-only Cloud access belongs to this installation, not the sign-in session.
 export class CloudMonitor {
  #token=null;#loaded=false;#loading=null;#owner=null;
  constructor(api,url,store){this.api=api;this.url=url;this.store=store;}
@@ -41,6 +41,14 @@ export class CloudMonitor {
   if(cloud.active!==owner){await this.#request('DELETE',data.monitorToken).catch(()=>{});return;}
   await this.store.save(data.monitorToken);
   this.#token=data.monitorToken;this.#owner=owner;
+ }
+ async upload(owner,body){
+  await this.#load();
+  const token=this.#token;
+  if(!token||owner!==this.#owner)throw Error('Cloud monitoring authorization pending.');
+  const r=await this.api.request({url:this.url,method:'POST',path:'/api/v1/monitoring/readings',bearer:token,signal:AbortSignal.timeout(12000),body:{...body,accountId:owner}});
+  if(r.status>=400)throw Object.assign(Error(r.body?.error?.message??'Cloud reading upload unavailable.'),{status:r.status,code:r.body?.error?.code});
+  return r.body;
  }
  async clear(revoke=true){
   await this.#load();const token=this.#token;

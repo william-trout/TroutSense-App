@@ -1,5 +1,5 @@
-// On-demand measurements are display-only. They carry no BTHome packet ID
-// and must not be counted by the normal alert or relay delivery engines.
+// On-demand measurements carry no BTHome packet ID. Cloud uploads give them
+// a separate idempotent fingerprint and preserve the last reported telemetry.
 export function newestReading(local,cloud,preferLocal=false){
  if(!local)return cloud;if(!cloud)return local;
  return local.observedAt>cloud.observedAt||local.observedAt===cloud.observedAt&&(preferLocal||local.onDemand)?local:cloud;
@@ -13,8 +13,8 @@ export function onDemandReading(batch,prior,now,simulated=false){
  for(const key of ['batteryPct','temperatureC','voltageV'])if(Number.isFinite(prior?.[key]))telemetry[key]=prior[key];
  return {...telemetry,distanceMm:batch.filteredMm,observedAt:at,onDemand:true,source:simulated?'Bluetooth (Simulated Read Now)':'Bluetooth (Read Now)'};
 }
-export function nativeReadingConfig(tanks,macs,aliases,{monitor=true,notifications=false,covered=()=>false}={}){
- return monitor?tanks.filter(t=>macs[t.id]&&!covered(t)).map(t=>({id:t.id,name:t.name,sensorMac:macs[t.id],radioAddress:aliases[t.id]??'',fullMm:t.fullMm,emptyMm:t.emptyMm,alert:{...t.alert,enabled:notifications&&t.alert.enabled}})):[];
+export function nativeReadingConfig(tanks,macs,aliases,{monitor=true,notifications=false,covered=()=>false,cloud=()=>null}={}){
+ return monitor?tanks.filter(t=>macs[t.id]&&(!covered(t)||cloud(t))).map(t=>({id:t.id,name:t.name,sensorMac:macs[t.id],radioAddress:aliases[t.id]??'',fullMm:t.fullMm,emptyMm:t.emptyMm,...(cloud(t)?{radarMinutes:t.radarMinutes??15,...cloud(t)}:{}),alert:{...t.alert,enabled:notifications&&!covered(t)&&t.alert.enabled}})):[];
 }
 export function pendingRelayCloudStatus(relay,{available,signedIn,owned=false,monitoring=false}){
  if(!available)return 'Cloud: Unavailable in this deployment';

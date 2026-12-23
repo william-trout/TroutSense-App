@@ -19,6 +19,7 @@ import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 import org.json.*;
 import java.util.*;
+import java.util.concurrent.*;
 
 @CapacitorPlugin(name="TankMonitor",permissions={@Permission(alias="wifiLocation",strings={Manifest.permission.ACCESS_COARSE_LOCATION,Manifest.permission.ACCESS_FINE_LOCATION})})
 public class TankMonitorPlugin extends Plugin {
@@ -73,6 +74,17 @@ public class TankMonitorPlugin extends Plugin {
             }catch(Exception e){prefs(getContext()).edit().remove(pref).apply();}}
             call.resolve(result);
         }catch(Exception e){call.reject("Unable to read Cloud session.");}
+    }
+    private static String readMonitorToken(Context c,String origin) throws Exception {
+        if(!origin.matches("https://[A-Za-z0-9.-]+"))return null;
+        String pref=SESSION_KEY+":"+origin+":monitor",saved=prefs(c).getString(pref,null);
+        if(saved==null)return null;
+        String[] parts=saved.split(":",2);
+        javax.crypto.Cipher cipher=javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(javax.crypto.Cipher.DECRYPT_MODE,cloudSessionKey(),new javax.crypto.spec.GCMParameterSpec(128,android.util.Base64.decode(parts[0],android.util.Base64.NO_WRAP)));
+        cipher.updateAAD(pref.getBytes(StandardCharsets.UTF_8));
+        String token=new String(cipher.doFinal(android.util.Base64.decode(parts[1],android.util.Base64.NO_WRAP)),StandardCharsets.UTF_8);
+        return token.matches("[a-f0-9]{64}")?token:null;
     }
     @PluginMethod public void clearCloudSession(PluginCall call){
         try{if(!prefs(getContext()).edit().remove(cloudSessionPref(call)).commit())throw new IOException("Clear failed");call.resolve();}
@@ -396,6 +408,79 @@ public class TankMonitorPlugin extends Plugin {
         private final Map<String,String> lastFingerprints=new HashMap<>();
         private final Map<String,Long> lastMatchedAt=new HashMap<>();
         private final Map<String,String> knownAddresses=new HashMap<>();
+        private final ExecutorService cloudWorker=Executors.newSingleThreadExecutor();
+        private boolean cloudUploading;
+        private volatile boolean cloudStopped;
+        private static final String OUTBOX="phone-outbox:";
+        private void enqueueCloud(JSONObject tank,byte[] data,String fingerprint,long at,int rssi){
+            String owner=tank.optString("cloudAccountId"),origin=tank.optString("cloudOrigin"),id=tank.optString("id");
+            if(owner.isEmpty()||origin.isEmpty()||id.isEmpty())return;
+            try{
+                String prefix=OUTBOX+owner+":"+id+":",lastKey="phone-last:"+owner+":"+id;
+                JSONObject last=new JSONObject(prefs(this).getString(lastKey,"{}"));
+                long cadence=Math.max(1,tank.optInt("radarMinutes",15))*60000L;
+                if(fingerprint.equals(last.optString("fingerprint"))&&at-last.optLong("observedAt")<cadence)return;
+                JSONObject reading=new JSONObject();reading.put("observedAt",at);reading.put("fingerprint",fingerprint);reading.put("rssi",rssi);
+                int first=data.length>=3&&u(data[0])==0xd2&&u(data[1])==0xfc?2:0;
+                for(int i=first+1;i<data.length;){
+                    int field=u(data[i++]),value=u(data[i]);int n=field==0||field==1?1:field==85?4:2;
+                    if(n==2)value|=u(data[i+1])<<8;
+                    switch(field){
+                        case 0:reading.put("packetId",value);break;
+                        case 1:reading.put("batteryPct",value);break;
+                        case 2:reading.put("temperatureC",((short)value)/100.0);break;
+                        case 12:reading.put("voltageV",value/1000.0);break;
+                        case 64:reading.put("distanceMm",value);break;
+                    }i+=n;
+                }
+                JSONObject row=new JSONObject();row.put("tankId",id);row.put("sensorMac",tank.optString("sensorMac"));row.put("reading",reading);
+                row.put("owner",owner);row.put("origin",origin);
+                android.content.SharedPreferences.Editor edit=prefs(this).edit().putString(prefix+at,row.toString()).putString(lastKey,reading.toString());
+                List<String> keys=new ArrayList<>();for(String key:prefs(this).getAll().keySet())if(key.startsWith(prefix))keys.add(key);
+                Collections.sort(keys);for(int i=0;i<keys.size()-99;i++)edit.remove(keys.get(i));
+                edit.apply();flushCloud();
+            }catch(Exception ignored){}
+        }
+        private boolean cloudConfigured(JSONObject row){
+            try{
+                JSONArray current=new JSONArray(prefs(this).getString(CONFIG,"[]"));
+                for(int i=0;i<current.length();i++){
+                    JSONObject t=current.getJSONObject(i);
+                    if(t.optString("id").equals(row.optString("tankId"))&&t.optString("sensorMac").equals(row.optString("sensorMac"))&&t.optString("cloudAccountId").equals(row.optString("owner"))&&t.optString("cloudOrigin").equals(row.optString("origin")))return true;
+                }
+            }catch(Exception ignored){}return false;
+        }
+        private void flushCloud(){
+            if(cloudUploading||cloudStopped)return;
+            cloudUploading=true;
+            cloudWorker.execute(()->{
+                try{
+                    List<Map.Entry<String,JSONObject>> rows=new ArrayList<>();
+                    for(Map.Entry<String,?> entry:prefs(this).getAll().entrySet()){
+                        if(entry.getKey().startsWith(OUTBOX)&&entry.getValue() instanceof String){
+                            try{rows.add(new AbstractMap.SimpleEntry<>(entry.getKey(),new JSONObject((String)entry.getValue())));}catch(JSONException ignored){}
+                        }
+                    }
+                    rows.sort(Comparator.comparingLong(e->e.getValue().optJSONObject("reading").optLong("observedAt")));
+                    for(Map.Entry<String,JSONObject> entry:rows){
+                        JSONObject row=entry.getValue();if(cloudStopped)break;if(!cloudConfigured(row))continue;
+                        String origin=row.optString("origin"),token=readMonitorToken(this,origin);if(token==null)continue;
+                        if(cloudStopped||!cloudConfigured(row))continue;
+                        JSONObject body=new JSONObject();body.put("accountId",row.optString("owner"));body.put("tankId",row.optString("tankId"));body.put("sensorMac",row.optString("sensorMac"));body.put("reading",row.getJSONObject("reading"));
+                        HttpURLConnection conn=(HttpURLConnection)new URL(origin+"/api/v1/monitoring/readings").openConnection();
+                        try{
+                            conn.setInstanceFollowRedirects(false);conn.setConnectTimeout(8000);conn.setReadTimeout(8000);conn.setRequestMethod("POST");conn.setDoOutput(true);
+                            conn.setRequestProperty("Authorization","Bearer "+token);conn.setRequestProperty("Content-Type","application/json");
+                            try(OutputStream out=conn.getOutputStream()){out.write(body.toString().getBytes(StandardCharsets.UTF_8));}
+                            int status=conn.getResponseCode();
+                            if(status>=200&&status<300)prefs(this).edit().remove(entry.getKey()).apply();
+                            else break;
+                        }finally{conn.disconnect();}
+                    }
+                }catch(Exception ignored){}finally{handler.post(()->cloudUploading=false);}
+            });
+        }
+
         private void onScanIntent(Intent intent){
             if(!scanning||intent.getLongExtra(SCAN_TOKEN,0)!=scanToken)return;
             int error=intent.getIntExtra(BluetoothLeScanner.EXTRA_ERROR_CODE,0);
@@ -413,7 +498,7 @@ public class TankMonitorPlugin extends Plugin {
             long quietLimit=callbacks==0&&scanAttempts<4?60000:300000;
             if(scanning&&now-Math.max(scanStartedElapsed,lastCallbackElapsed)>=quietLimit){stopScan();}
             if(!scanning)startScan();else refreshStatus(true);
-            handler.postDelayed(this,30000);
+            flushCloud();handler.postDelayed(this,30000);
         }};
         @Override public IBinder onBind(Intent i){return null;}
         @Override public void onCreate(){
@@ -453,7 +538,7 @@ public class TankMonitorPlugin extends Plugin {
             handler.removeCallbacks(retry);
             if(scanning&&!configuredAddresses().equals(activeAddresses))stopScan();
             if(!scanning)startScan();else refreshStatus(true);
-            handler.postDelayed(retry,30000);
+            flushCloud();handler.postDelayed(retry,30000);
             return START_STICKY;
         }
         private void startScan(){
@@ -502,7 +587,7 @@ public class TankMonitorPlugin extends Plugin {
             if(scanIntent!=null)scanIntent.cancel();
             scanIntent=null;scanner=null;scanToken=0;
         }
-        @Override public void onDestroy(){if(activeMonitor==this)activeMonitor=null;handler.removeCallbacksAndMessages(null);stopScan();super.onDestroy();}
+        @Override public void onDestroy(){if(activeMonitor==this)activeMonitor=null;cloudStopped=true;cloudWorker.shutdownNow();handler.removeCallbacksAndMessages(null);stopScan();super.onDestroy();}
         private static int u(byte b){return b&255;}
         private static int distance(byte[] b){
             if(b==null||b.length<2)return -1;
@@ -512,7 +597,7 @@ public class TankMonitorPlugin extends Plugin {
             for(int i=first+1;i<b.length;){int id=u(b[i++]),n;if(!ids.add(id))return -1;
                 switch(id){case 0:n=1;seen|=1;break;case 1:n=1;seen|=2;break;case 2:n=2;seen|=4;break;case 12:n=2;seen|=8;break;case 64:n=2;break;case 85:n=4;liters=true;break;default:return -1;}
                 if(i+n>b.length)return -1;if(id==1&&u(b[i])>100)return -1;if(id==64)mm=u(b[i])+(u(b[i+1])<<8);i+=n;
-            }return seen==15&&liters&&mm>=0?mm:-1;
+            }return seen==15&&(liters==(mm>=0))?(mm>=0?mm:-2):-1;
         }
         private void receive(ScanResult r){
             if(!scanning||r.getScanRecord()==null)return;
@@ -530,7 +615,7 @@ public class TankMonitorPlugin extends Plugin {
             if(!address.isEmpty()&&!named.isEmpty())knownAddresses.put(address,named);
             String learned=knownAddresses.getOrDefault(address,"");
             byte[] data=r.getScanRecord().getServiceData(BTHOME);int mm=distance(data);
-            if(mm<0){refreshStatus(false);return;}
+            if(mm==-1){refreshStatus(false);return;}
             payloads++;
             StringBuilder hex=new StringBuilder();
             int first=data.length>=3&&u(data[0])==0xd2&&u(data[1])==0xfc?2:0;
@@ -551,6 +636,7 @@ public class TankMonitorPlugin extends Plugin {
                     lastFingerprints.put(id,fingerprint);lastMatchedAt.put(id,now);
                     lastReadingAt=now;lastReadingTank=match.optString("name");matchedReadings++;
                     rememberReading(this,match,fingerprint,now,r.getRssi());
+                    enqueueCloud(match,data,fingerprint,now,r.getRssi());
                     evaluateReading(this,match,mm,fingerprint,now);
                 }
             }

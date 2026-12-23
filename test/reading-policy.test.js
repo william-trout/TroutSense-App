@@ -35,3 +35,9 @@ test('Read Now timer displays actual remaining connection or measurement time',(
  assert.equal(readNowCountdown(35000,34000),'0:01');
  assert.match(readNowCountdown(35000,35000),/Finishing/);
 });
+
+test('relay-assigned tanks still collect background Bluetooth for Cloud, without duplicate local alerts',()=>{
+ const t={id:'one',name:'Bucket',radarMinutes:5,alert:{enabled:true}};
+ const config=nativeReadingConfig([t],{one:'D4:C2:D1:51:CB:2C'},{},{notifications:true,covered:()=>true,cloud:()=>({cloudOrigin:'https://cloud.example',cloudAccountId:'owner'})});
+ assert.equal(config.length,1);assert.equal(config[0].alert.enabled,false);assert.equal(config[0].cloudAccountId,'owner');assert.equal(config[0].radarMinutes,5);
+});

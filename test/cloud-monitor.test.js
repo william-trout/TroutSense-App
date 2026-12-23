@@ -21,3 +21,17 @@ test('switching accounts revokes old monitoring before issuing another credentia
  const cloud={active:'new',grantMonitoring:async()=>({accountId:'new',monitorToken:other})};
  const monitor=new CloudMonitor(api,url,store);await monitor.ensure(cloud,'id');assert.deepEqual(calls,['GET','DELETE']);assert.equal(saved,other);assert.equal(monitor.owner,'new');
 });
+
+test('telemetry uploads use only the correct account monitoring credential',async()=>{
+ let saved=null;const requests=[];
+ const store={load:async()=>saved,save:async t=>{saved=t;},clear:async()=>{saved=null;}};
+ const api={request:async r=>{requests.push(r);return {status:200,body:{accepted:true}};}};
+ const cloud={active:'owner',grantMonitoring:async()=>({monitorToken:token,accountId:'owner'})};
+ const monitor=new CloudMonitor(api,url,store);await monitor.ensure(cloud,'id');
+ await assert.rejects(monitor.upload('wrong',{tankId:'tank'}),/authorization pending/);
+ assert.equal(requests.length,0);
+ assert.deepEqual(await monitor.upload('owner',{tankId:'tank',sensorMac:'D4:C2:D1:51:CB:2C',reading:{observedAt:100,packetId:5}}),{accepted:true});
+ assert.equal(requests[0].path,'/api/v1/monitoring/readings');
+ assert.equal(requests[0].bearer,token);
+ assert.equal(requests[0].body.accountId,'owner');
+});
