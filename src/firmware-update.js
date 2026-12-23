@@ -57,7 +57,7 @@ export async function reconnectFirmware(session,inspect,{status=()=>{},wait=firm
  for(let i=1;i<=attempts;i++){
   status('Reconnecting after restart ('+i+'/'+attempts+')…');
   try{last=await session(inspect);lastError='';if(last.done)return {...last,error:''};}
-  catch(e){lastError=e.message??String(e);}
+  catch(e){if(e.name==='AbortError')throw e;lastError=e.message??String(e);}
   if(i<attempts)await wait(6000);
  }
  return {...last,error:lastError,done:false};

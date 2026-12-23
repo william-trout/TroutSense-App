@@ -89,6 +89,14 @@ public class TankMonitorPlugin extends Plugin {
     }
     // Wait for an actual connectable advertisement from the selected sensor,
     // rather than a non-connectable BTHome telemetry burst.
+    // Accessed exclusively on the main looper, alongside scan callbacks.
+    private Runnable cancelWindowScan;
+    @PluginMethod public void cancelSensorWindow(PluginCall call){
+        new Handler(Looper.getMainLooper()).post(()->{
+            if(cancelWindowScan!=null)cancelWindowScan.run();
+            call.resolve();
+        });
+    }
     @PluginMethod public void awaitSensorWindow(PluginCall call){
         String address=call.getString("address","");
         int timeout=Math.max(1000,Math.min(120000,call.getInt("timeout",90000)));
@@ -101,11 +109,12 @@ public class TankMonitorPlugin extends Plugin {
         if(scanner==null){call.reject("Bluetooth scanner unavailable.");return;}
         Handler handler=new Handler(Looper.getMainLooper());
         handler.post(()->{
+            if(cancelWindowScan!=null)cancelWindowScan.run();
             class WindowScan extends ScanCallback {
                 boolean finished=false;
                 final Runnable expire=()->finish("No connectable sensor advertisement received before timeout.");
                 void finish(String error){
-                    if(finished)return;finished=true;handler.removeCallbacks(expire);
+                    if(finished)return;finished=true;cancelWindowScan=null;handler.removeCallbacks(expire);
                     try{scanner.stopScan(this);}catch(RuntimeException ignored){}
                     if(error==null)call.resolve();else call.reject(error);
                 }
@@ -116,6 +125,7 @@ public class TankMonitorPlugin extends Plugin {
                 @Override public void onScanFailed(int error){handler.post(()->finish("Connectable scan failed ("+error+")."));}
             }
             WindowScan callback=new WindowScan();
+            cancelWindowScan=()->callback.finish("Bluetooth operation cancelled.");
             try{
                 ScanFilter filter=new ScanFilter.Builder().setDeviceAddress(address).build();
                 ScanSettings settings=new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).setReportDelay(0).build();

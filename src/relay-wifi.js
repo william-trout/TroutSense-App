@@ -46,7 +46,8 @@ function makeToken(){return Array.from(crypto.getRandomValues(new Uint8Array(4))
 function validIp(ip){return /^\d{1,3}(\.\d{1,3}){3}$/.test(ip)&&ip.split('.').every(v=>Number(v)<=255)&&ip!=='0.0.0.0';}
 export async function connectRelayWifi(openSession,id,code,ssid,password,onStatus=()=>{},options={}){
  const token=options.token??makeToken(),sleep=options.sleep??pause,now=options.now??Date.now,authenticate=options.authenticate??authenticateRelay;
- const command=wifiTrialCommand(token,ssid,password).trimEnd();
+ const check=()=>{if(options.cancelled?.())throw Object.assign(Error('Bluetooth operation cancelled.'),{name:'AbortError'});};
+ check();const command=wifiTrialCommand(token,ssid,password).trimEnd();
  onStatus('Authenticating relay ownership code…');
  await openSession(async io=>{
   const session=await authenticate(io,id,code);
@@ -59,10 +60,10 @@ export async function connectRelayWifi(openSession,id,code,ssid,password,onStatu
    await sleep(100);
   }
  });
- onStatus('Credentials sent. Relay restarting with Bluetooth off; waiting for Wi-Fi…');
+ check();onStatus('Credentials sent. Relay restarting with Bluetooth off; waiting for Wi-Fi…');
  const deadline=now()+175000;await sleep(3500);
  while(now()<deadline){
-  let result;
+  check();let result;
   try{
    result=await openSession(async io=>{
     const session=await authenticate(io,id,code);
@@ -72,7 +73,7 @@ export async function connectRelayWifi(openSession,id,code,ssid,password,onStatu
     if(state==='C:'+token&&validIp(ip))return {ip};
     return null;
    },true);
-  }catch{/* Expected while relay Bluetooth is off. */}
+  }catch(e){check();if(e.name==='AbortError')throw e;/* Expected while relay Bluetooth is off. */}
   if(result?.failed)throw Error('Relay could not connect after four Wi-Fi attempts. Check network and password, then retry.');
   if(result?.saveFailed)throw Error('Wi-Fi connected, but the relay could not save the settings. Please retry.');
   if(result?.ip)return result;

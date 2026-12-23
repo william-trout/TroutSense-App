@@ -3,18 +3,29 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 const source=readFileSync(new URL('../src/app.js',import.meta.url),'utf8');
-test('Read Now Cancel closes immediately while transport is pending and suppresses late results',async()=>{
- const snippet=source.slice(source.indexOf('async function readTankNow('),source.indexOf('function displaySensorName('));
- const tank={id:'a',name:'Tank',sensorMac:'AA:BB:CC:DD:EE:FF'};
- let finish,opts,stored=0;
- const dlg={open:false,showModal(){this.open=true;},close(){this.open=false;},addEventListener(){}},nodes={readNowDialog:dlg,readNowStatus:{},cancelReadNow:{},readNowCountdown:{},readNowTitle:{}};
- const messages=[];
- const ctx=vm.createContext({manualReadBusy:false,manualReadCancelled:false,diagBusy:false,powerBusy:false,fwBusy:false,relaySetupBusy:false,scanStarting:false,tankMacs:{a:tank.sensorMac},aliases:{},devices:new Map(),sensorNames:{},demoMode:false,knownMac:()=>'',tanks:[tank],readings:{},cloudView:null,realAccountMode:true,scanActive:false,autoAttempted:false,ble:{native:true,isScanning:()=>false,capture:(_,o)=>{opts=o;return new Promise(r=>{finish=r;});}},$:id=>nodes[id],status:s=>messages.push(s),renderTanks(){},updateScanButton(){},autoMonitor(){},setInterval:()=>0,clearInterval(){},save:()=>stored++,readNowCountdown:()=>'',newestReading:()=>null,onDemandReading:()=>({})});
- vm.runInContext(snippet,ctx);
- const pending=ctx.readTankNow(tank);assert.equal(dlg.open,true);assert.equal(ctx.manualReadBusy,true);
- nodes.cancelReadNow.onclick();assert.equal(dlg.open,false);assert.equal(opts.cancelled(),true);assert.equal(ctx.manualReadBusy,true);
- opts.onStatus('Late connection');opts.onBatch({filteredMm:55});finish({count:1});await pending;
- assert.equal(stored,0);assert.equal(ctx.manualReadBusy,false);assert.deepEqual(messages,['Read Now cancelled.']);
+import {bluetoothAction,bluetoothBusy,configureBluetoothSessions} from '../src/bluetooth-session.js';
+test('shared Cancel closes immediately, releases awaiting caller and suppresses a late operation',async()=>{
+ let cancel,finish,dialog=false,disconnects=0,writes=0,reports=[];
+ configureBluetoothSessions((scope,stop)=>{cancel=stop;dialog=true;scope.update=(m,t)=>reports.push([m,t]);return ()=>{dialog=false;};},()=>{});
+ const p=bluetoothAction('Read Now','sensor',async scope=>{
+  scope.onCancel(()=>disconnects++);
+  await new Promise(r=>{finish=r;});
+  scope.ready();
+  await scope.guard(async()=>{writes++;})();
+ });
+ await Promise.resolve();
+ assert.equal(dialog,true);assert.match(reports[0][0],/Waiting for sensor/);assert.ok(reports[0][1].deadline>Date.now());
+ cancel();assert.equal(dialog,false);assert.equal(disconnects,1);
+ await assert.rejects(p,{name:'AbortError'});
+ assert.equal(bluetoothBusy(),true);await assert.rejects(bluetoothAction('Other','relay',async()=>{}),/previous operation/);
+ finish();await new Promise(r=>setImmediate(r));
+ assert.equal(writes,0);assert.equal(bluetoothBusy(),false);
+});
+test('successful shared session reports connected, closes, and returns the action result',async()=>{
+ let visible=false,messages=[];
+ configureBluetoothSessions((scope)=>{visible=true;scope.update=m=>messages.push(m);return ()=>{visible=false;};},()=>{});
+ assert.equal(await bluetoothAction('Read Relay Diagnostics','relay',async scope=>{scope.ready();return 42;}),42);
+ assert.match(messages[0],/Waiting for relay/);assert.match(messages[1],/^Connected/);assert.equal(visible,false);
 });
 test('diagnostic Close cancels immediately; late readings and errors cannot overwrite dashboard or partial capture',async()=>{
  const snippet=source.slice(source.indexOf('function stopDiagnosticCapture('),source.indexOf("$('cfg_start').oninput="));
