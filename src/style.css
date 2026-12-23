@@ -122,3 +122,5 @@ button.tank-color-choice{min-width:0;min-height:50px;padding:4px 1px;font-size:c
 .app-update-banner{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;margin:0 0 10px;background:#e4f3ef;border:1px solid #b9d9d1;border-radius:8px}.app-update-banner button{flex:none;min-height:36px;font-size:.88rem}#appUpdateStatus{overflow-wrap:anywhere}
 
 #tankPowerSettings .power-impact{display:block;margin:-5px 0 12px;font-size:.8rem;line-height:1.4}
+
+.battery.battery-low{color:#b45309}.battery.battery-critical{color:#b91c1c}

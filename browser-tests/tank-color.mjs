@@ -83,6 +83,14 @@ try{
  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('tanks'))[0].color),'green');
  await page.reload();
  assert.ok(await live.locator('svg.tank-graphic rect[stroke="#23865d"]').count());
+ // Battery color boundaries (including zero) are identical for all readings.
+ for(const [pct,color] of [[16,'rgb(23, 108, 70)'],[15,'rgb(180, 83, 9)'],[11,'rgb(180, 83, 9)'],[10,'rgb(185, 28, 28)'],[0,'rgb(185, 28, 28)']]){
+  await page.evaluate(pct=>localStorage.setItem('readings',JSON.stringify({'live-test':{batteryPct:pct,observedAt:Date.now(),distanceMm:120}})),pct);
+  await page.reload();
+  await live.locator('.battery').waitFor();
+  assert.equal(await live.locator('.battery').innerText(),'Battery: '+pct+'%');
+  assert.equal(await live.locator('.battery').evaluate(e=>getComputedStyle(e).color),color);
+ }
  // Mock browser advertisements to exercise scan UI without a physical sensor.
  await page.addInitScript(()=>{const bt=new EventTarget();bt.requestLEScan=async()=>{const scan={active:true,stop(){this.active=false;}};window.mockScan=scan;return scan;};bt.requestDevice=async()=>{throw Error('Not used');};Object.defineProperty(navigator,'bluetooth',{value:bt,configurable:true});window.mockAdvertise=(id,name,bytes)=>{const e=new Event('advertisementreceived');Object.assign(e,{device:{id,name},name,rssi:-55,serviceData:new Map(bytes?[['0000fcd2-0000-1000-8000-00805f9b34fb',new DataView(Uint8Array.from(bytes).buffer)]]:[])});bt.dispatchEvent(e);};});
  await page.clock.install();

@@ -803,7 +803,7 @@ function renderTanks(){updateDashboardPanels();const root=$('tanks'),list=realAc
  for(const t of list){const remote=cloudView?.tanks.includes(t),r=values[t.id],p=level(t,r),isFresh=fresh(r,demoMode?demo.now:Date.now(),freshnessMinutes(t.radarMinutes)),active=alertStates[t.id]?.active,card=el('article',null,'tank');card.dataset.tankId=t.id;if(active)card.classList.add('alert-active');
  const head=el('div',null,'tank-head');head.append(el('strong',t.name));card.append(head);
  const layout=el('div',null,'tank-layout'),info=el('div',null,'tank-info');layout.append(tankGraphic(t,p),info);
- const levelRow=el('div',null,'level-row');levelRow.append(el('span',p===null?'—':p.toFixed(1)+'%','level'),el('small',p===null?'No Valid Level':isFresh?'Fill Height':'Last Known • Stale',isFresh?'muted':'warn'));info.append(levelRow);if(r?.batteryPct!=null)info.append(el('div','Battery: '+r.batteryPct+'%'+(r.onDemand?' (last reported)':''),'battery tank-detail'));
+ const levelRow=el('div',null,'level-row');levelRow.append(el('span',p===null?'—':p.toFixed(1)+'%','level'),el('small',p===null?'No Valid Level':isFresh?'Fill Height':'Last Known • Stale',isFresh?'muted':'warn'));info.append(levelRow);if(r?.batteryPct!=null)info.append(el('div','Battery: '+r.batteryPct+'%'+(r.onDemand?' (last reported)':''),'battery tank-detail'+(r.batteryPct<=10?' battery-critical':r.batteryPct<=15?' battery-low':'')));
  if(r?.temperatureC!=null)info.append(el('div','Sensor Temperature: '+(r.temperatureC*9/5+32).toFixed(1)+' °F'+(r.onDemand?' (last reported)':''),'tank-detail'));
  if(t.alert.enabled){
   info.append(el('div',(active?'⚠ Alert active · ':'Alert: ')+(t.alert.direction==='over'?'Over ':'Under ')+t.alert.threshold+'%',active?'demo-alert':'tank-detail'));
