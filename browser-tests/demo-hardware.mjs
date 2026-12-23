@@ -455,7 +455,9 @@ try{
  await page.route(deployment.cloudUrl+'/**',async route=>{
   const req=route.request(),path=new URL(req.url()).pathname;cloudPaths.push(path);
   if(req.method()==='OPTIONS')return route.fulfill({status:204,headers:cors});
-  if(path.endsWith('/relay-account'))return route.fulfill({status:201,headers:cors,contentType:'application/json',body:JSON.stringify({sessionToken:'test-session',account:{id:'account-first',name:'test-user',url:deployment.cloudUrl,relayIds:[],alerts:{enablePush:true,enableEmail:false,email:''},email:'test@example.invalid'}})});
+  const account={id:'account-first',name:'test-user',url:deployment.cloudUrl,relayIds:['AABBCCDDEEFF'],alerts:{enablePush:true,enableEmail:false,email:''},email:'test@example.invalid'};
+  if(path.endsWith('/relay-account')||path.endsWith('/sessions/current'))return route.fulfill({status:200,headers:cors,contentType:'application/json',body:JSON.stringify({sessionToken:'a'.repeat(64),account})});
+  if(path.endsWith('/relays/AABBCCDDEEFF/ownership-code'))return route.fulfill({status:200,headers:cors,contentType:'application/json',body:JSON.stringify({ownershipCode:'2345-6789'})});
   return route.fulfill({status:503,headers:cors,contentType:'application/json',body:JSON.stringify({error:{message:'Test API unavailable'}})});
  });
  assert.equal(await page.locator('#relayLiveWifi').isHidden(),true);
@@ -464,6 +466,8 @@ try{
  await page.locator('#relayAccountEmail').fill('test@example.invalid');
  await page.locator('#saveRelay').click();
  await page.locator('#relayLiveWifi').waitFor({state:'visible'});
+ assert.equal(await page.locator('#relayLiveWifi').evaluate(e=>e.open),true);
+ assert.equal(await page.locator('#relayLiveSsid').isVisible(),true);
  assert.equal(await page.locator('#relayCloudPassword').inputValue(),'');
  assert.equal(await page.locator('#relayEnablePhone').isVisible(),true);
  assert.equal(await page.locator('#relayNotifications input[name=enablePush]').isChecked(),true);
@@ -485,6 +489,30 @@ try{
  assert.equal(await page.locator('#relayWifiPassword').inputValue(),'');
  assert.equal(await page.locator('#relayLocalCode').inputValue(),'');
  assert.equal(await page.locator('#relayWifiPassword').getAttribute('type'),'password');
+ // An existing Wi-Fi configuration starts collapsed; expanding alone never submits.
+ await page.evaluate(()=>{localStorage.setItem('relays',JSON.stringify([{id:'AABBCCDDEEFF',name:'Configured Relay',tankIds:[],network:'Existing Wi-Fi',wifiIp:'192.168.1.20',cloudCredentialReady:true,cloudRegistered:true}]));});
+ await page.reload();
+ await page.waitForFunction(()=>document.querySelector('#cloudAccountSettings [data-account-summary]').textContent==='test-user');
+ await page.locator('#myRelaysPanel').evaluate(e=>e.open=true);
+ await page.locator('#relays').getByRole('button',{name:'Setup',exact:true}).click();
+ assert.equal(await page.locator('#relayLiveWifi').evaluate(e=>e.open),false);
+ assert.equal(await page.locator('#relayLiveWifi > summary').innerText(),'Change Wi-Fi');
+ assert.equal(await page.locator('#relayLiveSsid').isVisible(),false);
+ await page.locator('#relayLiveWifi > summary').click();
+ assert.equal(await page.locator('#relayLiveSsid').isVisible(),true);
+ assert.equal(await page.locator('#relayCurrentSsid').inputValue(),'Existing Wi-Fi');
+ assert.equal(await page.locator('#relayReconnectCloud').isVisible(),true);
+ assert.equal(await page.locator('#relayChangeWifi').isVisible(),true);
+ await page.waitForFunction(()=>document.getElementById('relayLocalCode').closest('label').hidden);
+ assert.equal(await page.locator('#saveRelay').innerText(),'Save');
+ assert.equal(await page.locator('#bluetoothSessionDialog').isVisible(),false);
+ await page.locator('#relayLiveSsid').fill('Unsaved Network');
+ await page.locator('#relayLiveWifi > summary').click();
+ await page.locator('#cancelRelay').click();
+ await page.locator('#relays').getByRole('button',{name:'Setup',exact:true}).click();
+ assert.equal(await page.locator('#relayLiveWifi').evaluate(e=>e.open),false);
+ assert.equal(await page.locator('#relayLiveSsid').inputValue(),'Existing Wi-Fi');
+ await page.locator('#cancelRelay').click();
  assert.deepEqual(errors,[]);
  console.log('Virtual hardware browser test passed: discovery, setup, relay assignment, diagnostics, range, Wi-Fi recovery, alert, live isolation.');
 }finally{await browser?.close();server?.kill();}
