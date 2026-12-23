@@ -1142,11 +1142,10 @@ function renderScanStatus(){
  $('resumeScan').disabled=!ble.native&&!ble.capabilities().direct;
 }
 function updateScanButton(){scanActive=ble.isScanning();$('scan').hidden=!installationEnabled||scanActive;$('scanState').hidden=!installationEnabled||!scanActive;$('scan').disabled=scanStarting||!ble.native&&!ble.capabilities().direct;
- const toggle=$('stopMonitoring');
- if(demoMode){toggle.disabled=!scanActive||scanStarting;}
- else{toggle.textContent=installationEnabled?'Disable Monitoring':'Enable Monitoring';toggle.disabled=installationToggleBusy||scanStarting||cloudSaveBusy||cloudAccountBusy||relaySetupBusy||bluetoothBusy();toggle.setAttribute('aria-pressed',String(installationEnabled));}
+ if(demoMode){$('stopMonitoring').disabled=!scanActive||scanStarting;}
+ else{const checkbox=$('enableAppCommunications');checkbox.checked=installationEnabled;checkbox.disabled=installationToggleBusy||scanStarting||cloudSaveBusy||cloudAccountBusy||relaySetupBusy||bluetoothBusy();}
  renderScanStatus();}
- if(!demoMode){$('installationMonitoring').append($('stopMonitoring'));$('installationMonitoring').hidden=false;$('stopMonitoring').classList.remove('text-action');$('appUpdatesSection').hidden=false;$('checkAppUpdate').hidden=Capacitor.getPlatform()!=='android';}
+ if(!demoMode){$('installationMonitoring').hidden=false;$('stopMonitoring').hidden=true;$('appUpdatesSection').hidden=false;$('checkAppUpdate').hidden=Capacitor.getPlatform()!=='android';}
 
 async function startMonitoring({manual=false,restart=false}={}){
  if(!installationEnabled||scanStarting||!canMonitor()||(!restart&&ble.isScanning())||(demoMode&&demoBrowserInterrupted&&!manual))return;
@@ -1167,9 +1166,15 @@ function foregroundMonitoring(){if(document.hidden)return;if(realCloud&&remoteVi
 $('scan').onclick=()=>startMonitoring({manual:true});
 $('resumeScan').onclick=()=>startMonitoring({manual:true,restart:ble.isScanning()});
 $('stopMonitoring').onclick=()=>run(async()=>{
- if(demoMode){if(scanStarting||!ble.isScanning())return;if(!confirm('Stop receiving simulated Bluetooth readings?'))return;monitoringWanted=false;await ble.stop();scanError='';updateScanButton();return;}
- if(installationToggleBusy||cloudSaveBusy||cloudAccountBusy||relaySetupBusy||scanStarting||bluetoothBusy())return;
- installationToggleBusy=true;installationEnabled=!installationEnabled;save('installationMonitoringEnabled',installationEnabled);
+ if(!demoMode||scanStarting||!ble.isScanning())return;
+ if(!confirm('Stop receiving simulated Bluetooth readings?'))return;
+ monitoringWanted=false;await ble.stop();scanError='';updateScanButton();
+});
+$('enableAppCommunications').onchange=()=>run(async()=>{
+ if(demoMode||installationToggleBusy||cloudSaveBusy||cloudAccountBusy||relaySetupBusy||scanStarting||bluetoothBusy()){updateScanButton();return;}
+ const enabled=$('enableAppCommunications').checked;
+ if(enabled===installationEnabled)return;
+ installationToggleBusy=true;installationEnabled=enabled;save('installationMonitoringEnabled',installationEnabled);
  monitoringWanted=installationEnabled;save('monitoringWanted',monitoringWanted);scanError='';updateScanButton();renderPhoneNotification();renderCloud();syncFirmwareChecks(true);
  try{
   if(!installationEnabled){
