@@ -109,9 +109,12 @@ try{
  await page.waitForFunction(()=>window.mockScan.active);
  assert.equal(await page.locator('#monitorSetup > summary').count(),0);
  assert.equal(await page.locator('#monitorSetup').evaluate(e=>e.tagName),'DIV');
+ await page.locator('#appUpdatesSection > details > summary').click();
+ assert.equal(await page.locator('#checkAppUpdate').isHidden(),true);
  await page.locator('#stopMonitoring').click();
  await page.getByText('Bluetooth Scan Stopped',{exact:true}).waitFor();
  await page.reload();
+ await page.locator('#appUpdatesSection > details > summary').click();
  await page.getByRole('button',{name:'Enable Monitoring',exact:true}).waitFor();
  assert.equal(await page.evaluate(()=>!!window.mockScan?.active),false);
  assert.equal(await page.locator('#scan').isHidden(),true);
@@ -122,6 +125,7 @@ try{
  assert.equal(await page.evaluate(()=>localStorage.getItem('monitoringWanted')),'false');
  assert.equal(await page.evaluate(()=>localStorage.getItem('installationMonitoringEnabled')),'false');
  await page.reload();
+ await page.locator('#appUpdatesSection > details > summary').click();
  await page.getByRole('button',{name:'Enable Monitoring',exact:true}).waitFor();
  assert.equal(await page.evaluate(()=>!!window.mockScan?.active),false);
  assert.equal(await page.locator('#scan').isHidden(),true);

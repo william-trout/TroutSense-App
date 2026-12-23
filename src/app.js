@@ -1146,7 +1146,7 @@ function updateScanButton(){scanActive=ble.isScanning();$('scan').hidden=!instal
  if(demoMode){toggle.disabled=!scanActive||scanStarting;}
  else{toggle.textContent=installationEnabled?'Disable Monitoring':'Enable Monitoring';toggle.disabled=installationToggleBusy||scanStarting||cloudSaveBusy||cloudAccountBusy||relaySetupBusy||bluetoothBusy();toggle.setAttribute('aria-pressed',String(installationEnabled));}
  renderScanStatus();}
- if(!demoMode){$('installationMonitoring').append($('stopMonitoring'));$('installationMonitoring').hidden=false;$('stopMonitoring').classList.remove('text-action');}
+ if(!demoMode){$('installationMonitoring').append($('stopMonitoring'));$('installationMonitoring').hidden=false;$('stopMonitoring').classList.remove('text-action');$('appUpdatesSection').hidden=false;$('checkAppUpdate').hidden=Capacitor.getPlatform()!=='android';}
 
 async function startMonitoring({manual=false,restart=false}={}){
  if(!installationEnabled||scanStarting||!canMonitor()||(!restart&&ble.isScanning())||(demoMode&&demoBrowserInterrupted&&!manual))return;

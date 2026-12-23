@@ -525,6 +525,7 @@ try{
   localStorage.setItem('troutsense.webpush.owner','account-first');
   window.hasMockPush=()=>!!sub;
  });
+ await page.locator('#appUpdatesSection > details > summary').click();
  await page.locator('#stopMonitoring').click();
  await page.waitForFunction(()=>!window.hasMockPush()&&!document.getElementById('stopMonitoring').disabled);
  assert.equal(await page.locator('#stopMonitoring').innerText(),'Enable Monitoring');
