@@ -38,3 +38,14 @@ test('diagnostic Close cancels immediately; late readings and errors cannot over
  opts.onStatus('Late status');opts.onBatch({seq:2},2);finish({stopped:true});await p;
  assert.equal(history.get('tank').length,1);assert.equal(ctx.diagBusy,false);assert.equal(messages.at(-1),'Capture cancelled. Partial data retained.');
 });
+
+test('production Bluetooth wrapper accepts a frozen module namespace',async()=>{
+ const snippet=source.slice(source.indexOf('const actionTitles='),source.indexOf('const ble=demoMode?'));
+ let calls=0;
+ const ctx=vm.createContext({realTransport:Object.freeze({native:false,configureSensorAuthorization:()=>++calls,readDetector:async()=>42}),bluetoothAction:(_title,_device,fn)=>fn({ready(){}})});
+ vm.runInContext(snippet,ctx);
+ assert.equal(vm.runInContext('realBle.native',ctx),false);
+ assert.equal(vm.runInContext('realBle.configureSensorAuthorization()',ctx),1);
+ assert.equal(await vm.runInContext("realBle.readDetector('test')",ctx),42);
+ assert.equal(calls,1);
+});

@@ -97,7 +97,8 @@ function sessionTransport(transport,simulated=false){
  }});
 }
 let powerActionTitle='Apply Power Settings',radarActionTitle='Configure Radar Range',firmwareActionTitle='Sensor Firmware Update';
-const realBle=sessionTransport(realTransport);
+// Rollup freezes its module namespace; proxy a mutable copy rather than the namespace.
+const realBle=sessionTransport({...realTransport});
 const ble=demoMode?sessionTransport(demo,true):realBle;
 const realAccountMode=!demoMode&&deployment.environment==='staging'&&deployment.allowLiveDemoApi;
 const realCloud=liveDemo||realAccountMode,cloudAccountAvailable=demoMode||realAccountMode;

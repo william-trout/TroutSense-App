@@ -17,6 +17,9 @@ try{
  const demo=page.locator('[data-tank-id="demo-fresh"]');
  await demo.getByRole('button',{name:'Setup',exact:true}).click();
  await page.locator('#tankPowerSettings > summary').click();
+ assert.equal(await page.locator('#bluetoothSessionDialog').isVisible(),false);
+ assert.equal(await page.locator('#powerRadar').isDisabled(),true);
+ await page.locator('#powerRead').click();
  await page.waitForFunction(()=>document.querySelector('#powerStatus').textContent==='Current settings read.');
  assert.equal(await page.locator('#powerRadar').inputValue(),'15');
  assert.equal(await page.locator('#powerRadar option').count(),8);
@@ -45,6 +48,9 @@ try{
  await demo.getByRole('button',{name:'Setup',exact:true}).click();
  assert.equal(await page.locator('#tankColorValue').inputValue(),'purple');
  await page.locator('#tankPowerSettings > summary').click();
+ assert.equal(await page.locator('#bluetoothSessionDialog').isVisible(),false);
+ assert.equal(await page.locator('#powerRadar').isDisabled(),true);
+ await page.locator('#powerRead').click();
  await page.waitForFunction(()=>document.querySelector('#powerStatus').textContent==='Current settings read.');
  assert.equal(await page.locator('#powerRadar').inputValue(),'60');
  await page.locator('#powerDefaults').click();
