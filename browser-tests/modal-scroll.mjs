@@ -54,7 +54,7 @@ try{
    ch.value=new DataView(Uint8Array.from(response).buffer);ch.dispatchEvent(new Event('characteristicvaluechanged'));
   };
   const modelChar={readValue:async()=>new DataView(new TextEncoder().encode(model).buffer)};
-  const server={getPrimaryService:async id=>({getCharacteristic:async()=>id===ota?modelChar:id===smp?ch:null})};
+  const server={getPrimaryService:async id=>{if(id!==ota&&id!==smp)throw new DOMException('Service not found','NotFoundError');return {getCharacteristic:async()=>id===ota?modelChar:ch};}};
   const device=new EventTarget();Object.assign(device,{id:'test-sensor',name:'XM126 - 02:00:00:00:AA:01',gatt:{connect:async()=>server,disconnect(){}}});
   const bt=new EventTarget();bt.requestDevice=async()=>device;bt.requestLEScan=async()=>({active:true,stop(){this.active=false;}});
   Object.defineProperty(navigator,'bluetooth',{value:bt,configurable:true});
