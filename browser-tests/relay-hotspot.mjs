@@ -10,7 +10,9 @@ const mac=s=>createHmac('sha256',key).update(s).digest();
 const ticket='TS1.'+id+'.'+nonce+'.'+mac('TroutSense hotspot ticket v1|'+id+'|'+nonce).toString('hex');
 const origin='https://tank-monitor.trout-william-p.workers.dev',token='a'.repeat(64);
 const account={id:'hotspot-test',name:'hotspot-test',url:origin,email:'test@example.test',relayIds:[],alerts:{enablePush:false,enableEmail:false}};
-let relay=null,browser;
+let relay=null,browser,configTanks=[],revision=1,job=null,jobCount=0;
+const sensorMac='AA:BB:CC:DD:EE:FF',sensor=createECDH('prime256v1');sensor.generateKeys();
+const sensorNonce='12'.repeat(16),sensorStatus=active=>'01'+sensorNonce+sensor.getPublicKey('hex')+(active?sensorNonce:'00'.repeat(16))+'00000000';
 try{
  for(let i=0;i<60;i++){try{if((await fetch(base)).ok)break;}catch{}await new Promise(r=>setTimeout(r,250));}
  browser=await chromium.launch({headless:true,...(process.env.DEMO_CHROMIUM?{executablePath:process.env.DEMO_CHROMIUM,args:['--no-sandbox']}:{})});
@@ -30,10 +32,16 @@ try{
    data={account,claim:{relayId:id,networkPaired:true}};
   }else if(path==='/relays/'+id+'/nearby'&&m==='GET')data={sensors:[{sensorMac:'AA:BB:CC:DD:EE:FF',rssi:-35,observedAt:Date.now()}]};
   else if(path==='/relays'&&m==='GET')data={relays:relay?[relay]:[]};
-  else if(path==='/configuration'&&m==='GET')data={revision:1,tanks:[]};
+  else if(path==='/configuration'&&m==='GET')data={revision,tanks:configTanks};
+  else if(path==='/configuration'&&m==='PUT'){configTanks=req.postDataJSON().tanks;revision++;data={ok:true,revision};}
+  else if(path==='/relays/'+id+'/configuration'&&m==='PUT'){relay.tankIds=req.postDataJSON().tanks.map(t=>t.id);data={ok:true};}
+  else if(path==='/relays/'+id+'/sensor-exchange'&&m==='POST'){const body=req.postDataJSON();assert.equal(body.sensorMac,sensorMac);job={id:'job-'+(++jobCount),state:'done',result:{ok:true,...(body.action==='close'?{}:{data:sensorStatus(body.action==='exchange')})}};if(body.action==='exchange')assert.equal(body.chunks.length,8);data={jobId:job.id};}
+  else if(path==='/relays/'+id+'/sensor-exchange'&&m==='GET')data={job};
+  else if(path==='/sensor-ownership/claim'&&m==='POST'){assert.equal(req.postDataJSON().sensorMac.replaceAll(':',''),sensorMac.replaceAll(':',''));data={signature:'ab'.repeat(64)};}
+  else if(path==='/sensor-ownership/link'&&m==='POST')data={owned:true};
   else if(path==='/readings/latest'&&m==='GET')data={readings:{},alertStates:{}};
   else if(path==='/monitoring'&&m==='POST')data={monitorToken:'b'.repeat(64),accountId:account.id};
-  else if(path==='/monitoring'&&m==='GET')data={accountId:account.id,configuration:{revision:1,tanks:[]},readings:{},alertStates:{},relays:relay?[relay]:[]};
+  else if(path==='/monitoring'&&m==='GET')data={accountId:account.id,configuration:{revision,tanks:configTanks},readings:{},alertStates:{},relays:relay?[relay]:[]};
   else if(path==='/sessions/current'&&m==='GET')data={account};
   else if(path==='/device-versions'&&m==='POST')data={ok:true};
   else if(path==='/notifications/events'&&m==='GET')data={events:[]};
@@ -58,6 +66,15 @@ try{
  await page.locator('#relayDiscoverSensors').click();
  await page.waitForFunction(()=>document.getElementById('relayDiscoveryResults').textContent.includes('AA:BB:CC:DD:EE:FF'));
  assert.ok(requests.includes('GET /relays/'+id+'/nearby'));
+ await page.locator('#relayDiscoveryResults').getByRole('button',{name:'Set Up Tank'}).click();
+ await page.locator('#relaySensorCode').fill(code);
+ await page.locator('#relaySensorName').fill('Test Fresh');
+ await page.locator('#relaySensorEmpty').fill('10');
+ await page.locator('#relaySensorClaim').click();
+ await page.waitForFunction(()=>!document.getElementById('relaySensorDialog').open,{},{timeout:45000});
+ assert.ok(requests.includes('POST /sensor-ownership/claim'));
+ assert.equal(configTanks[0].sensorMac,sensorMac);
+ assert.deepEqual(relay.tankIds,[configTanks[0].id]);
  assert.ok(!requests.some(x=>x.includes('/physical-credential')));
  assert.deepEqual(errors,[]);
  console.log('Network-first relay registration and discovery passed without Web Bluetooth.');

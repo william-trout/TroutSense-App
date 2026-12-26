@@ -26,6 +26,7 @@ import {fields,defaults,decodeDetector,encodeDetector} from './detector.js';
 import * as realTransport from './ble.js';
 import {bluetoothAction,bluetoothBusy,bluetoothScope,configureBluetoothSessions} from './bluetooth-session.js';
 import {ownershipCode} from './relay-secure.js';
+import {sensorAuthorization} from './sensor-auth.js';
 import {hotspotPassword,verifyHotspotTicket,buildHotspotPackage,factoryHotspotPassword,factoryTicket,parseFactoryDiscovery,factorySession,factoryWifiPackage,verifyFactoryWifi,factoryClaimPackage} from './relay-hotspot.js';
 import {hex,unhex,imageState,newer,validateManifest,verifyImage,MODEL} from './smp.js';
 import {requestFirmwareRestart,reconnectFirmware,verifyAndConfirmFirmware,firmwareDecision} from './firmware-update.js';
@@ -492,7 +493,66 @@ $('networkRelayCheck').onclick=()=>networkRelayAction(async()=>{
  if(!r?.health?.wifiConnected||!r.lastSeen||Date.now()-Number(new Date(r.lastSeen))>120000){$('networkRelayStatus').textContent='Waiting for the relay to report. Keep it powered and connected to Wi-Fi.';return;}
  $('networkRelayStatus').textContent='Relay online · Firmware '+r.health.firmwareVersion;networkRelayPending=null;$('networkRelayCheck').hidden=true;await refreshRemoteCloud();
 });
-let discoveryBusy=false;
+let discoveryBusy=false,relaySensorTarget=null,relaySensorBusy=false;
+const relaySensorAuth=sensorAuthorization({url:deployment.cloudUrl,account:()=>demoCloud?.active,accountRequest:(action,body)=>demoCloud.sensorOwnership(action,body)});
+const sensorBytes=hex=>Uint8Array.from(hex.match(/../g)??[],x=>parseInt(x,16));
+const sensorHex=bytes=>Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('');
+async function relaySensorSession(relayId,mac,fn,report){
+ const session=sensorHex(crypto.getRandomValues(new Uint8Array(16))),owner=demoCloud.active;
+ async function command(action,chunks=[]){
+  if(owner!==demoCloud.active)throw Error('Cloud account changed.');
+  const {jobId}=await demoCloud.sensorExchange(relayId,{sensorMac:mac,session,action,chunks});
+  const end=Date.now()+115000;
+  while(Date.now()<end){
+   if(owner!==demoCloud.active)throw Error('Cloud account changed.');
+   const {job}=await demoCloud.sensorExchangeState(relayId);
+   if(job?.id===jobId&&job.state==='done'){if(!job.result?.ok)throw Error(job.result?.message??'Relay sensor connection failed.');return job.result.data;}
+   if(job?.id===jobId&&job.state==='expired')break;
+   await new Promise(r=>setTimeout(r,1500));
+  }
+  throw Error('Relay sensor connection timed out. Try again.');
+ }
+ report('Waiting for the sensor’s Bluetooth connection window…');
+ let started=false,initial=null,chunks=[];
+ try{
+  started=true;initial=await command('open');
+  const io={read:async()=>{if(initial){const v=initial;initial=null;return sensorBytes(v);}const batch=chunks;chunks=[];return sensorBytes(await command('exchange',batch));},write:async data=>{chunks.push(sensorHex(data));}};
+  report('Sensor connected. Verifying ownership…');
+  const result=await fn(io);if(chunks.length)await command('exchange',chunks.splice(0));return result;
+ }finally{if(started)try{await command('close');}catch{}}
+}
+function openRelaySensor(relayId,mac){
+ if(relaySensorBusy)return;relaySensorTarget={relayId,mac};
+ $('relaySensorIdentity').textContent='XM126 - '+mac;
+ $('relaySensorCode').value='';$('relaySensorName').value='';$('relaySensorEmpty').value='';$('relaySensorStatus').textContent='';
+ $('relaySensorDialog').showModal();
+}
+$('relaySensorCancel').onclick=()=>{if(!relaySensorBusy)$('relaySensorDialog').close();};
+$('relaySensorDialog').addEventListener('cancel',e=>{if(relaySensorBusy)e.preventDefault();});
+$('relaySensorForm').onsubmit=e=>{e.preventDefault();void run(async()=>{
+ if(relaySensorBusy||!relaySensorTarget)return;relaySensorBusy=true;
+ const {relayId,mac}=relaySensorTarget,owner=demoCloud.active,controls=[...$('relaySensorDialog').querySelectorAll('input,button')];
+ controls.forEach(x=>x.disabled=true);const report=s=>{$('relaySensorStatus').textContent=s;};
+ try{
+  const code=ownershipCode($('relaySensorCode').value),name=$('relaySensorName').value.trim(),fullMm=Number($('relaySensorFull').value)*25.4,emptyMm=Number($('relaySensorEmpty').value)*25.4;
+  if(!name||!Number.isFinite(fullMm)||!Number.isFinite(emptyMm)||fullMm<0||emptyMm<=fullMm||emptyMm>15000)throw Error('Enter a valid tank name and full and empty distances.');
+  if(!demoCloud.signedIn||!demoCloud.owned(relayId))throw Error('Sign in to the relay account.');
+  const config=await demoCloud.readAccountConfiguration();if(config.tanks.some(t=>t.sensorMac===mac))throw Error('This sensor is already assigned to a tank.');
+  await relaySensorSession(relayId,mac,io=>relaySensorAuth.connect(io,mac,{code,claim:!relaySensorAuth.owns(mac)}),report);
+  if(owner!==demoCloud.active)throw Error('Cloud account changed.');
+  report('Ownership verified. Saving tank and relay assignment…');
+  const current=await demoCloud.readAccountConfiguration();
+  if(current.tanks.some(t=>t.sensorMac===mac))throw Error('This sensor was already set up on another phone.');
+  const tank={id:crypto.randomUUID(),name,sensorMac:mac,color:'blue',fullMm,emptyMm,alert:{...DEFAULT_ALERT}};
+  await demoCloud.saveAccountConfiguration([...current.tanks,tank],current.revision);
+  await demoCloud.refreshRelays();const relay=demoCloud.relayState(relayId);
+  if(!relay)throw Error('Tank saved, but relay assignment must be completed in My Relays.');
+  const assigned=[...current.tanks.filter(t=>relay.tankIds.includes(t.id)),tank];
+  await demoCloud.saveRelaySettings(relayId,assigned,relay.name,relay.tankIds,relay.name);
+  $('relaySensorCode').value='';$('relaySensorDialog').close();await refreshRemoteCloud();
+ }catch(e){report(e.message??String(e));}finally{relaySensorBusy=false;controls.forEach(x=>x.disabled=false);}
+});};
+
 function renderRelayDiscovery(){
  const panel=$('relaySensorDiscovery'),select=$('relayDiscoveryChoice'),old=select.value;
  const available=!demoMode&&demoCloud?.signedIn?(cloudView?.relays??[]).filter(r=>r.relayId&&demoCloud.owned(r.relayId)):[];
@@ -506,9 +566,9 @@ $('relayDiscoverSensors').onclick=()=>run(async()=>{
   const data=await demoCloud.nearbySensors(id);root.replaceChildren();
   for(const sensor of data.sensors??[]){
    const card=el('div',null,'tank scan-device');card.append(el('strong','XM126 - '+sensor.sensorMac),el('p',sensor.rssi+' dBm'));
-   const assigned=dashboardTanks().find(t=>t.sensorMac===sensor.sensorMac);
+   const assigned=dashboardTanks().find(t=>(t.sensorMac??tankMacs[t.id])===sensor.sensorMac);
    if(assigned)card.append(el('p','Already defined as '+assigned.name,'assigned'));
-   else card.append(el('p','Discovered by relay. Sensor registration requires relay sensor-control support.','muted'));
+   else card.append(button('Set Up Tank',()=>openRelaySensor(id,sensor.sensorMac)));
    root.append(card);
   }
   statusEl.textContent=data.sensors?.length?data.sensors.length+' nearby sensor(s)':'No recent sensors seen. The sensor may be between Bluetooth advertising windows. Try again.';
@@ -1294,6 +1354,7 @@ $('tankForm').onsubmit=async e=>{e.preventDefault();try{const f=e.currentTarget.
 $('cancel').onclick=()=>$('editor').close();
 async function releaseTankOwnership(t){
  if(demoMode)return;
+ if(realAccountMode&&cloudView?.relays.some(r=>r.tankIds.includes(t.id)))throw Error('Sensor removal must wait for authenticated factory-reset support in sensor firmware. The tank and ownership have not been removed.');
  const mac=t.sensorMac||tankMacs[t.id];if(!realBle.sensorOwned(mac)){const version=sensorVersions[mac]?.version;if(version&&validFirmwareVersion(version)&&!newer('0.1.17',version))throw Error('This phone does not hold the sensor ownership credential. Release the sensor using the phone that registered it.');return;}
  let transport=[...devices.keys()].find(key=>knownMac(key,sensorNames)===mac)||editingSensor;
  if(!ble.native){const chosen=await ble.pairDiagnostics();if(sensorMac(chosen.name)!==mac)throw Error('Select the assigned sensor. Nothing was changed.');transport=chosen.id;onDevice({...chosen,paired:true,reading:null});}

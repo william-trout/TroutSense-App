@@ -1,7 +1,7 @@
 name: App build and tests
 on:
   push:
-    branches: [main, sensor-ownership, feature/ios-relay-support]
+    branches: [main, sensor-ownership, feature/ios-relay-support, feature/network-first-relay]
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,7 +33,7 @@ jobs:
           name: tank-monitor-web
           path: dist/
   android:
-    if: github.ref != 'refs/heads/feature/ios-relay-support'
+    if: github.ref != 'refs/heads/feature/ios-relay-support' && github.ref != 'refs/heads/feature/network-first-relay'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

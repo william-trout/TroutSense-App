@@ -52,6 +52,8 @@ export class DemoCloud {
  }
  networkClaim(id,code,pairingCode){return map(this.#request('POST','/relay-claims',{relayId:id,ownershipCode:code,physical:true,pairingCode}),x=>{this.#account=x.account;this.#adoptClaim(x.claim);return x.claim;});}
  nearbySensors(id){return this.#request('GET','/relays/'+id+'/nearby');}
+ sensorExchange(id,body){return this.#request('POST','/relays/'+id+'/sensor-exchange',body);}
+ sensorExchangeState(id){return this.#request('GET','/relays/'+id+'/sensor-exchange');}
  sensorOwnership(action,body){return this.#request('POST','/sensor-ownership/'+action,body);}
  get emailVerification(){return this.#emailVerification;}
  get account(){return this.#account;}
