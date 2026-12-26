@@ -103,6 +103,22 @@ export function sensorAuthorization({url,storage=localStorage,fetcher=fetch,acco
   const auth=await connect(io,mac);await auth.authorize(0x30,new Uint8Array());
   const rec=local(mac);save(storage,mac,{...rec,key:undefined,nonce:undefined,cleared:true});
  }
+ async function factoryReset(mac,io){
+  mac=normalized(mac);if(!owns(mac))throw Error('Sign in to the owning account before resetting this sensor.');
+  const auth=await connect(io,mac);const before=parseStatus(await io.read());
+  await auth.authorize(0x31,new Uint8Array());
+  const acknowledged=parseStatus(await io.read());
+  if(acknowledged.sensorPublic!==before.sensorPublic||acknowledged.activeNonce!=='0'.repeat(32))throw Error('Sensor did not acknowledge factory reset. Update sensor firmware to 0.1.20 or newer.');
+  const rec=local(mac);save(storage,mac,{...rec,key:undefined,nonce:undefined,cleared:false,resetPublic:before.sensorPublic});
+  return before.sensorPublic;
+ }
+ async function confirmFactoryReset(mac,io){
+  mac=normalized(mac);const rec=local(mac);
+  if(!rec?.resetPublic)throw Error('Request a factory reset first.');
+  const after=parseStatus(await io.read());
+  if(after.sensorPublic===rec.resetPublic||after.activeNonce!=='0'.repeat(32))throw Error('Sensor has not confirmed a factory reboot. Keep it powered and retry.');
+  save(storage,mac,{...rec,resetPublic:undefined,cleared:true,factoryConfirmed:true});
+ }
  async function release(mac){
   mac=normalized(mac);const rec=load(storage,mac);
   if(!owns(mac))return;
@@ -110,5 +126,5 @@ export function sensorAuthorization({url,storage=localStorage,fetcher=fetch,acco
   await request('release',{sensorMac:mac,...(validCredential(rec.credential)?{credential:rec.credential}:{})});
   linked.delete(mac);storage.removeItem(keyName(mac));
  }
- return {owns,connect,check,clear,release,syncAccount,cleared:mac=>!!load(storage,normalized(mac))?.cleared};
+ return {owns,connect,check,clear,factoryReset,confirmFactoryReset,release,syncAccount,factoryConfirmed:mac=>!!load(storage,normalized(mac))?.factoryConfirmed,cleared:mac=>!!load(storage,normalized(mac))?.cleared};
 }

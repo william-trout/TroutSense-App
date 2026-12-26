@@ -158,7 +158,11 @@ async function diagSession(id,fn,onStatus=()=>{},cancelled=()=>false){
 export async function claimSensor(id,mac,code,onStatus){return diagSession(id,io=>sensorAuth.connect(io.authIO,mac,{code,claim:true}),onStatus);}
 export async function releaseSensor(id,mac,onStatus){
  if(!sensorAuth?.owns(mac))return;
- if(!sensorAuth.cleared(mac))await diagSession(id,io=>sensorAuth.clear(mac,io.authIO),onStatus);
+ if(!sensorAuth.factoryConfirmed(mac)){
+  await diagSession(id,io=>sensorAuth.factoryReset(mac,io.authIO),onStatus);
+  onStatus?.('Waiting for sensor factory reboot…');await new Promise(r=>setTimeout(r,5000));bluetoothScope()?.check();
+  await diagSession(id,io=>sensorAuth.confirmFactoryReset(mac,io.authIO),onStatus);
+ }
  bluetoothScope()?.check();await sensorAuth.release(mac);
 }
 export async function restoreSensor(id,mac,power,emptyMm,onStatus=()=>{},detectorConfig){

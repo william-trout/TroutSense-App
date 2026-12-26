@@ -391,7 +391,7 @@ function renderRelays(){
  $('addRelayHotspot').hidden=!realAccountMode;
  if(!relays.length&&!cloudView?.relays.length)root.append(el('p',realAccountMode?'No relays configured. Add a relay by Wi-Fi or use Bluetooth discovery on supported devices.':'No relays configured. Start Bluetooth Scan to find a relay.','muted'));
  for(const r of relays){if(cloudView?.relays.some(c=>c.relayId===r.id))continue;const card=el('article',null,'tank');card.append(el('strong',r.name),el('p','Assigned Tanks: '+(tanks.filter(t=>r.tankIds.includes(t.id)).map(t=>t.name).join(', ')||'None')),el('p',demoMode?(r.provisioned?(demo.relayOnline?'Online · Simulated Wi-Fi':'Offline · Simulated Wi-Fi'):'Not Provisioned · Simulated'):(r.wifiIp?'Wi-Fi Verified · '+r.wifiIp:'Not Provisioned')+' · Phone Monitoring Continues','muted'));card.append(el('p',demoMode?(demoCloud.registered(r.id)?(demoCloud.owned(r.id)?'Cloud: Registered':'Cloud: Registered · Sign In to View'):'Cloud: Not Registered'):pendingRelayCloudStatus(r,{available:realAccountMode,signedIn:!!demoCloud?.signedIn,owned:!!demoCloud?.owned(r.id),monitoring:!!cloudMonitor?.available}),'muted'));const actions=el('div',null,'actions');actions.append(button('Setup',()=>openRelay(r.id)));if(demoMode&&demoCloud.owned(r.id)){const h=demoCloud.relayState(r.id)?.health;if(h)card.append(el('small','Firmware: '+h.firmwareVersion+' · Last Cloud Contact: '+demoAge(h.lastCloudContact??demoCloud.relayState(r.id)?.lastSeen),'tank-meta'));}if(canViewRelayHealth(r.id))actions.append(button('Health',()=>openRelayHealth(r.id)));card.append(actions);root.append(card);}
- for(const r of cloudView?.relays??[]){if(relayReleaseQueues[demoCloud?.active]?.some(op=>op.id===r.relayId))continue;const card=el('article',null,'tank');card.append(el('strong',r.name??'My Relay'),el('p','Assigned Tanks: '+(cloudView.tanks.filter(t=>r.tankIds.includes(t.id)).map(t=>t.name).join(', ')||'None')),el('p',r.lastSeen?'Last Cloud Contact: '+new Date(r.lastSeen).toLocaleString():'Cloud: Registered · Waiting for first relay contact','muted'));const actions=el('div',null,'actions');actions.append(button('Setup',()=>relays.some(local=>local.id===r.relayId)?openRelay(r.relayId):openCloudRelay(r)),button('Health',()=>openRelayHealth(r.relayId)));card.append(actions);root.append(card);}
+ for(const r of cloudView?.relays??[]){if(relayReleaseQueues[demoCloud?.active]?.some(op=>op.id===r.relayId))continue;const card=el('article',null,'tank');card.append(el('strong',r.name??'My Relay'),el('p','Assigned Tanks: '+(cloudView.tanks.filter(t=>r.tankIds.includes(t.id)).map(t=>t.name).join(', ')||'None')),el('p',r.releasePending?'Factory reset pending — keep relay powered':r.lastSeen?'Last Cloud Contact: '+new Date(r.lastSeen).toLocaleString():'Cloud: Registered · Waiting for first relay contact','muted'));const actions=el('div',null,'actions');actions.append(button('Setup',()=>relays.some(local=>local.id===r.relayId)?openRelay(r.relayId):openCloudRelay(r)),button('Health',()=>openRelayHealth(r.relayId)));card.append(actions);root.append(card);}
  for(const [id,d] of nearbyRelays){const card=el('article',null,'tank scan-device'),r=relays.find(x=>x.id===id),shared=!demoMode&&cloudView?.relays.find(x=>x.relayId===id);card.append(el('strong',relayName(id)),el('small',(demoMode?'Virtual Relay':'Relay')+' · '+(d.rssi??'—')+' dBm','tank-meta'));if(shared||r)card.append(el('p','Already Defined As '+(shared?.name??r?.name??'My Relay'),'assigned'));else if(!demoMode&&demoCloud?.account?.relayIds?.includes(id))card.append(el('p','Already Registered to Your Cloud Account','assigned'));else card.append(button('Add Relay',()=>openRelay(id)));near.append(card);}
  renderCloud();
 }
@@ -555,7 +555,7 @@ $('relaySensorForm').onsubmit=e=>{e.preventDefault();void run(async()=>{
 
 function renderRelayDiscovery(){
  const panel=$('relaySensorDiscovery'),select=$('relayDiscoveryChoice'),old=select.value;
- const available=!demoMode&&demoCloud?.signedIn?(cloudView?.relays??[]).filter(r=>r.relayId&&demoCloud.owned(r.relayId)):[];
+ const available=!demoMode&&demoCloud?.signedIn?(cloudView?.relays??[]).filter(r=>r.relayId&&!r.releasePending&&demoCloud.owned(r.relayId)):[];
  panel.hidden=!available.length;
  const key=available.map(r=>r.relayId+':'+r.name).join('|');if(select.dataset.key!==key){select.dataset.key=key;select.replaceChildren(...available.map(r=>new Option(r.name??relayName(r.relayId),r.relayId)));if(available.some(r=>r.relayId===old))select.value=old;$('relayDiscoveryResults').replaceChildren();}
 }
@@ -1083,7 +1083,8 @@ $('removeRelay').onclick=()=>run(async()=>{
    const id=registered?.relayId??editingRelay,prior=demoCloud.relayState(id);
    if(!prior||!Number.isSafeInteger(prior.claimedAt))throw Error('Refresh Cloud settings before releasing this relay.');
    if(registered&&registered.claimedAt!==prior.claimedAt)throw Error('Relay ownership changed. Reopen Relay Setup.');
-   await demoCloud.releaseRelay(id,prior.claimedAt);
+   const release=await demoCloud.releaseRelay(id,prior.claimedAt);
+   if(release.pending){clearRelaySecrets();$('relayDialog').close();await refreshRemoteCloud();status('Relay factory reset pending. Leave the relay powered and connected until the reset is confirmed.');return;}
    relays=relays.filter(r=>r.id!==id);save('relays',relays);
    clearRelaySecrets();$('relayDialog').close();await refreshRemoteCloud();renderRelays();renderTanks();
    status('Relay released. Its original ownership code can be reused on this relay.');
@@ -1354,8 +1355,20 @@ $('tankForm').onsubmit=async e=>{e.preventDefault();try{const f=e.currentTarget.
 $('cancel').onclick=()=>$('editor').close();
 async function releaseTankOwnership(t){
  if(demoMode)return;
- if(realAccountMode&&cloudView?.relays.some(r=>r.tankIds.includes(t.id)))throw Error('Sensor removal must wait for authenticated factory-reset support in sensor firmware. The tank and ownership have not been removed.');
- const mac=t.sensorMac||tankMacs[t.id];if(!realBle.sensorOwned(mac)){const version=sensorVersions[mac]?.version;if(version&&validFirmwareVersion(version)&&!newer('0.1.17',version))throw Error('This phone does not hold the sensor ownership credential. Release the sensor using the phone that registered it.');return;}
+ const mac=t.sensorMac||tankMacs[t.id];
+ const attached=realAccountMode&&cloudView?.relays.find(r=>r.tankIds.includes(t.id));
+ if(attached){
+  if(!demoCloud?.signedIn||!demoCloud.owned(attached.relayId))throw Error('Sign in to your Cloud account to reset the sensor.');
+  if(!relaySensorAuth.owns(mac))await relaySensorAuth.syncAccount([mac]);
+  if(!relaySensorAuth.owns(mac))throw Error('This sensor is not linked to your Cloud account.');
+  if(!relaySensorAuth.factoryConfirmed(mac)){
+   await relaySensorSession(attached.relayId,mac,io=>relaySensorAuth.factoryReset(mac,io),status);
+   status('Waiting for sensor factory reboot…');await new Promise(r=>setTimeout(r,5000));
+   await relaySensorSession(attached.relayId,mac,io=>relaySensorAuth.confirmFactoryReset(mac,io),status);
+  }
+  await relaySensorAuth.release(mac);return;
+ }
+ if(!realBle.sensorOwned(mac)){const version=sensorVersions[mac]?.version;if(version&&validFirmwareVersion(version)&&!newer('0.1.17',version))throw Error('This phone does not hold the sensor ownership credential. Release the sensor using the phone that registered it.');return;}
  let transport=[...devices.keys()].find(key=>knownMac(key,sensorNames)===mac)||editingSensor;
  if(!ble.native){const chosen=await ble.pairDiagnostics();if(sensorMac(chosen.name)!==mac)throw Error('Select the assigned sensor. Nothing was changed.');transport=chosen.id;onDevice({...chosen,paired:true,reading:null});}
  if(!transport)throw Error('Bring the phone near the sensor to release its ownership code.');
@@ -2290,7 +2303,7 @@ async function refreshRemoteCloud(){
    // Read-only monitoring must not depend on successful pending edits or notification history.
    let config=await demoCloud.readAccountConfiguration(),syncError=null;
    try{
-    for(const op of [...(relayReleaseQueues[owner]??[])]){await demoCloud.releaseRelay(op.id,op.claimedAt);relayReleaseQueues[owner]=relayReleaseQueues[owner].filter(x=>x!==op);save('relayReleaseQueues',relayReleaseQueues);}
+    for(const op of [...(relayReleaseQueues[owner]??[])]){const result=await demoCloud.releaseRelay(op.id,op.claimedAt);if(result.pending)continue;relayReleaseQueues[owner]=relayReleaseQueues[owner].filter(x=>x!==op);save('relayReleaseQueues',relayReleaseQueues);}
     if(realAccountMode)config=await synchronizeRealTanks(config,owner);
    }catch(error){syncError=error;}
    const values=await demoCloud.pull();await demoCloud.refreshRelays();

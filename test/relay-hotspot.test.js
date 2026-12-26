@@ -39,7 +39,9 @@ test('hotspot app registers only after verifying ownership and never invokes Blu
  const wizard=app.slice(app.indexOf("const hotspotPendingKey"),app.indexOf("function openRelay("));
  assert.match(html,/id="addRelayHotspot"/);assert.match(html,/id="relayHotspotDialog"/);
  assert.ok(wizard.indexOf('verifyHotspotTicket(ticket,code)')<wizard.indexOf('demoCloud.claim(id,code'));
- assert.doesNotMatch(wizard,/realBle\.|navigator\.bluetooth|saveRelaySettings\(/);
+ assert.doesNotMatch(wizard,/realBle\.|navigator\.bluetooth/);
+ const registration=wizard.slice(wizard.indexOf('let networkRelayBusy'),wizard.indexOf('let discoveryBusy'));
+ assert.doesNotMatch(registration,/saveRelaySettings\(|physicalCredential\(/);
  assert.match(wizard,/last<pending.after/);
  assert.match(wizard,/forgetPhysicalCredential\(id\)/);
 });
