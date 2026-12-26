@@ -193,6 +193,18 @@ async function notifyRelayUpdates(){
 for(const [t,id] of Object.entries(aliases)){const mac=knownMac(id,sensorNames);if(mac&&!tankMacs[t])tankMacs[t]=mac;}
 save('tankSensorMacs',tankMacs);
 let relayReleaseQueues=load('relayReleaseQueues',{});
+function clearLegacyRelayRelease(owner,id){
+ const queue=Array.isArray(relayReleaseQueues[owner])?relayReleaseQueues[owner]:[];
+ const next=queue.filter(op=>op?.id!==id);
+ if(next.length!==queue.length){relayReleaseQueues[owner]=next;save('relayReleaseQueues',relayReleaseQueues);}
+}
+function reconcileLegacyRelayReleases(owner,registry){
+ const queue=Array.isArray(relayReleaseQueues[owner])?relayReleaseQueues[owner]:[];
+ // Never replay an old local removal against a later claim of the same MAC.
+ const current=queue.filter(op=>op&&Number.isSafeInteger(op.claimedAt)&&registry.some(r=>r.relayId===op.id&&r.claimedAt===op.claimedAt));
+ if(current.length!==queue.length){relayReleaseQueues[owner]=current;save('relayReleaseQueues',relayReleaseQueues);}
+ return current;
+}
 let tankSyncQueues=load('tankSyncQueues',{}),tankCloudOwners=load('tankCloudOwners',{}),tankCloudBases=load('tankCloudBases',{});
 function syncStorage(){save('tankSyncQueues',tankSyncQueues);save('tankCloudOwners',tankCloudOwners);save('tankCloudBases',tankCloudBases);}
 function dropCloudOnlyTanks(owner){
@@ -389,9 +401,10 @@ function renderRelays(){
  updateDashboardPanels();
  const root=$('relays'),near=$('relayDevices');root.replaceChildren();near.replaceChildren();
  $('addRelayHotspot').hidden=!realAccountMode;
+ $('refreshRelayRegistry').hidden=!realAccountMode||!demoCloud?.signedIn;
  if(!relays.length&&!cloudView?.relays.length)root.append(el('p',realAccountMode?'No relays configured. Add a relay by Wi-Fi or use Bluetooth discovery on supported devices.':'No relays configured. Start Bluetooth Scan to find a relay.','muted'));
  for(const r of relays){if(cloudView?.relays.some(c=>c.relayId===r.id))continue;const card=el('article',null,'tank');card.append(el('strong',r.name),el('p','Assigned Tanks: '+(tanks.filter(t=>r.tankIds.includes(t.id)).map(t=>t.name).join(', ')||'None')),el('p',demoMode?(r.provisioned?(demo.relayOnline?'Online · Simulated Wi-Fi':'Offline · Simulated Wi-Fi'):'Not Provisioned · Simulated'):(r.wifiIp?'Wi-Fi Verified · '+r.wifiIp:'Not Provisioned')+' · Phone Monitoring Continues','muted'));card.append(el('p',demoMode?(demoCloud.registered(r.id)?(demoCloud.owned(r.id)?'Cloud: Registered':'Cloud: Registered · Sign In to View'):'Cloud: Not Registered'):pendingRelayCloudStatus(r,{available:realAccountMode,signedIn:!!demoCloud?.signedIn,owned:!!demoCloud?.owned(r.id),monitoring:!!cloudMonitor?.available}),'muted'));const actions=el('div',null,'actions');actions.append(button('Setup',()=>openRelay(r.id)));if(demoMode&&demoCloud.owned(r.id)){const h=demoCloud.relayState(r.id)?.health;if(h)card.append(el('small','Firmware: '+h.firmwareVersion+' · Last Cloud Contact: '+demoAge(h.lastCloudContact??demoCloud.relayState(r.id)?.lastSeen),'tank-meta'));}if(canViewRelayHealth(r.id))actions.append(button('Health',()=>openRelayHealth(r.id)));card.append(actions);root.append(card);}
- for(const r of cloudView?.relays??[]){if(relayReleaseQueues[demoCloud?.active]?.some(op=>op.id===r.relayId))continue;const card=el('article',null,'tank');card.append(el('strong',r.name??'My Relay'),el('p','Assigned Tanks: '+(cloudView.tanks.filter(t=>r.tankIds.includes(t.id)).map(t=>t.name).join(', ')||'None')),el('p',r.releasePending?'Factory reset pending — keep relay powered':r.lastSeen?'Last Cloud Contact: '+new Date(r.lastSeen).toLocaleString():'Cloud: Registered · Waiting for first relay contact','muted'));const actions=el('div',null,'actions');actions.append(button('Setup',()=>relays.some(local=>local.id===r.relayId)?openRelay(r.relayId):openCloudRelay(r)),button('Health',()=>openRelayHealth(r.relayId)));card.append(actions);root.append(card);}
+ for(const r of cloudView?.relays??[]){const card=el('article',null,'tank');card.append(el('strong',r.name??'My Relay'),el('p','Assigned Tanks: '+(cloudView.tanks.filter(t=>r.tankIds.includes(t.id)).map(t=>t.name).join(', ')||'None')),el('p',r.releasePending?'Factory reset pending — keep relay powered':r.lastSeen?'Last Cloud Contact: '+new Date(r.lastSeen).toLocaleString():'Cloud: Registered · Waiting for first relay contact','muted'));const actions=el('div',null,'actions');actions.append(button('Setup',()=>relays.some(local=>local.id===r.relayId)?openRelay(r.relayId):openCloudRelay(r)),button('Health',()=>openRelayHealth(r.relayId)));card.append(actions);root.append(card);}
  for(const [id,d] of nearbyRelays){const card=el('article',null,'tank scan-device'),r=relays.find(x=>x.id===id),shared=!demoMode&&cloudView?.relays.find(x=>x.relayId===id);card.append(el('strong',relayName(id)),el('small',(demoMode?'Virtual Relay':'Relay')+' · '+(d.rssi??'—')+' dBm','tank-meta'));if(shared||r)card.append(el('p','Already Defined As '+(shared?.name??r?.name??'My Relay'),'assigned'));else if(!demoMode&&demoCloud?.account?.relayIds?.includes(id))card.append(el('p','Already Registered to Your Cloud Account','assigned'));else card.append(button('Add Relay',()=>openRelay(id)));near.append(card);}
  renderCloud();
 }
@@ -532,10 +545,12 @@ $('networkRelayForm').onsubmit=e=>{e.preventDefault();void networkRelayAction(as
   await demoCloud.networkButtonClaim(id,code,buttonClaim);
  }
  if(owner!==demoCloud.active)throw Error('Cloud account changed.');
+ // A successful new claim supersedes legacy removal intents for this ID.
+ clearLegacyRelayRelease(owner,id);
  networkRelayPending={id,owner};$('networkRelayCode').value='';$('networkRelaySetupId').value='';
  if(/^#relay-setup=/i.test(location.hash))history.replaceState(null,'',location.pathname+location.search);
  pairStatus('Relay registered. Waiting for the relay to confirm its Cloud connection.');$('networkRelayCheck').hidden=true;
- remoteViewer=true;await refreshRemoteCloud();
+ remoteViewer=true;void refreshRemoteCloud();
  // Cloud registration can precede the first device health report by a few seconds.
  // Check automatically, retaining a manual retry only if the device is slow.
  const checkUntil=Date.now()+30000;
@@ -547,9 +562,11 @@ $('networkRelayForm').onsubmit=e=>{e.preventDefault();void networkRelayAction(as
 });};
 async function checkNetworkRelayConnection(){
  const pending=networkRelayPending;if(!pending||pending.owner!==demoCloud.active)throw Error('Connect to the same Cloud account first.');
- await demoCloud.refreshRelays();const r=demoCloud.relayState(pending.id);
+ const registry=await refreshCloudRelayRegistry(pending.owner);const r=registry?.find(row=>row.relayId===pending.id);
  if(!r?.health?.wifiConnected||!r.lastSeen||Date.now()-Number(new Date(r.lastSeen))>120000){pairStatus('Waiting for the relay to report. Keep it powered and connected to Wi-Fi.');return false;}
- pairStatus('Relay online · Firmware '+r.health.firmwareVersion);networkRelayPending=null;$('networkRelayCheck').hidden=true;await refreshRemoteCloud();return true;
+ $('myRelaysPanel').open=true;
+ pairStatus('Relay online · Firmware '+r.health.firmwareVersion);networkRelayPending=null;$('networkRelayCheck').hidden=true;
+ void refreshAfterPending(()=>remoteRefresh,refreshRemoteCloud);return true;
 }
 $('networkRelayCheck').onclick=()=>networkRelayAction(checkNetworkRelayConnection);
 let discoveryBusy=false,relaySensorTarget=null,relaySensorBusy=false;
@@ -2290,6 +2307,7 @@ async function saveCloudTankEdit(edit,replacement){
 function openCloudRelay(r){
  if(cloudAccountBusy||relaySetupBusy||remoteWriteBusy)throw Error('Wait for the current Cloud operation to finish.');
  if(!demoCloud?.owned(r.relayId))throw Error('Sign in to the relay account.');
+ if(cloudView?.revision==null)throw Error('The relay is registered, but tank configuration has not loaded yet. Try Setup again after Cloud sync. You can still view Health.');
  remoteRelayEdit={owner:demoCloud.active,prior:structuredClone(r),tanks:structuredClone(cloudView.tanks)};
  editingRelay=r.relayId;dialogStatus();clearRelayErrors();const f=$('relayForm').elements;
  $('relayTitle').textContent='Relay Setup';$('relayIdentity').textContent=relayName(r.relayId);f.name.value=r.name??'My Relay';
@@ -2340,13 +2358,34 @@ $('resumeVirtualRelay').onclick=()=>run(async()=>{
  try{if(remoteRefresh)await remoteRefresh;await resumeVirtualRelay(id);}
  finally{cloudAccountBusy=false;drawDemo();void deliverDemoRelay();}
 });
+// Refresh the authoritative relay inventory independently from configuration,
+// readings, monitoring-token authorization and push history. Zero tanks is a
+// valid account, and a registered relay must be visible even if those APIs fail.
+async function refreshCloudRelayRegistry(owner=demoCloud?.active){
+ if(!owner||!demoCloud?.signedIn||owner!==demoCloud.active)return null;
+ const registry=await demoCloud.refreshRelays();
+ if(!Array.isArray(registry)||owner!==demoCloud.active||!demoCloud.signedIn)return null;
+ const previous=cloudView?.owner===owner?cloudView:{owner,revision:null,tanks:[],readings:{},states:{}};
+ cloudView={...previous,owner,relaySource:'account',relays:registry};
+ reconcileLegacyRelayReleases(owner,registry);
+ renderRelays();
+ return registry;
+}
+$('refreshRelayRegistry').onclick=()=>run(async()=>{
+ const owner=demoCloud?.active;if(!owner)throw Error('Connect to your Cloud account first.');
+ const b=$('refreshRelayRegistry');if(b.disabled)return;b.disabled=true;
+ try{const registry=await refreshCloudRelayRegistry(owner);if(owner===demoCloud.active){$('myRelaysPanel').open=true;if(registry)status('Relay list refreshed.');}}
+ finally{b.disabled=false;}
+});
 async function refreshMonitoringOnly(allowSignedIn=false){
  try{
   const snap=await cloudMonitor.snapshot();if(!snap||(demoCloud?.signedIn&&(!allowSignedIn||snap.accountId!==demoCloud.active)))return;
-  cloudView={revision:snap.configuration.revision,tanks:snap.configuration.tanks,readings:Object.fromEntries(Object.entries(snap.readings).map(([id,r])=>[id,{...r,source:cloudReadingSource(r)}])),states:snap.alertStates??{},relays:snap.relays};
+  const keepAccountRelays=demoCloud?.signedIn&&cloudView?.owner===snap.accountId&&cloudView?.relaySource==='account';
+  const registry=keepAccountRelays?cloudView.relays:snap.relays;
+  cloudView={owner:snap.accountId,relaySource:keepAccountRelays?'account':'monitor',revision:snap.configuration.revision,tanks:snap.configuration.tanks,readings:Object.fromEntries(Object.entries(snap.readings).map(([id,r])=>[id,{...r,source:cloudReadingSource(r)}])),states:snap.alertStates??{},relays:registry};
   void syncNativeMonitor();void flushPhoneReadings();renderTanks();renderRelays();if(healthRelayId)renderRelayHealth();return true;
  }catch(error){
-  if(error.status===401){const prior=cloudView?.tanks??[];for(const t of prior)if(!aliases[t.id])dropCloudOnlyTanks(tankCloudOwners[t.id]);cloudView=null;renderTanks();renderRelays();status('Cloud monitoring access revoked. Connect to Cloud to authorize this phone again.');}
+  if(error.status===401){if(!demoCloud?.signedIn||cloudView?.owner!==demoCloud.active){const prior=cloudView?.tanks??[];for(const t of prior)if(!aliases[t.id])dropCloudOnlyTanks(tankCloudOwners[t.id]);cloudView=null;renderTanks();renderRelays();}status('Cloud monitoring access revoked. Connect to Cloud to authorize this phone again.');}
   else status('Cloud readings could not be refreshed: '+error.message);
  }
 }
@@ -2357,22 +2396,38 @@ async function refreshRemoteCloud(){
  const owner=demoCloud.active;
  remoteRefresh=(async()=>{
   if(realAccountMode&&!demoCloud.signedIn)return refreshMonitoringOnly();
-  if(realAccountMode)try{await cloudMonitor.ensure(demoCloud,appInstallationId);}catch(error){status('Cloud monitoring authorization pending: '+error.message);}
   try{
-   // Read-only monitoring must not depend on successful pending edits or notification history.
-   let config=await demoCloud.readAccountConfiguration(),syncError=null;
-   try{
-    for(const op of [...(relayReleaseQueues[owner]??[])]){const result=await demoCloud.releaseRelay(op.id,op.claimedAt);if(result.pending)continue;relayReleaseQueues[owner]=relayReleaseQueues[owner].filter(x=>x!==op);save('relayReleaseQueues',relayReleaseQueues);}
-    if(realAccountMode)config=await synchronizeRealTanks(config,owner);
-   }catch(error){syncError=error;}
-   const values=await demoCloud.pull();await demoCloud.refreshRelays();
+   // Publish relay cards before doing any unrelated work. A failed tank or
+   // monitoring request must never hide an otherwise healthy registered relay.
+   let registry=null,relayError=null,syncError=null;
+   try{registry=await refreshCloudRelayRegistry(owner);}catch(error){relayError=error;if(error.status===401)throw error;}
+   if(owner!==demoCloud.active)return;
+   if(registry){
+    try{
+     const pending=reconcileLegacyRelayReleases(owner,registry);
+     for(const op of pending){
+      if(owner!==demoCloud.active)return;
+      const result=await demoCloud.releaseRelay(op.id,op.claimedAt);
+      if(result.pending)continue;
+      clearLegacyRelayRelease(owner,op.id);
+     }
+     if(pending.length)await refreshCloudRelayRegistry(owner);
+    }catch(error){syncError=error;}
+   }
+   if(realAccountMode)try{await cloudMonitor.ensure(demoCloud,appInstallationId);}catch(error){status('Cloud monitoring authorization pending: '+error.message);}
+   let config=await demoCloud.readAccountConfiguration();
+   try{if(realAccountMode)config=await synchronizeRealTanks(config,owner);}catch(error){syncError=error;}
+   const values=await demoCloud.pull();
+   if(relayError)try{registry=await refreshCloudRelayRegistry(owner);relayError=null;}catch(error){relayError=error;}
    if(!remoteViewer||owner!==demoCloud.active)return;
-   cloudView={revision:config.revision,tanks:config.tanks??[],readings:Object.fromEntries(Object.entries(values).map(([id,r])=>[id,{...r,source:cloudReadingSource(r)}])),states:Object.fromEntries((config.tanks??[]).map(t=>[t.id,demoCloud.alertState(t.id)])),relays:demoCloud.account.relayIds.map(id=>demoCloud.relayState(id)).filter(Boolean)};
+   const prior=cloudView?.owner===owner?cloudView:null;
+   cloudView={owner,relaySource:prior?.relaySource??'account',revision:config.revision,tanks:config.tanks??[],readings:Object.fromEntries(Object.entries(values).map(([id,r])=>[id,{...r,source:cloudReadingSource(r)}])),states:Object.fromEntries((config.tanks??[]).map(t=>[t.id,demoCloud.alertState(t.id)])),relays:prior?.relays??registry??[]};
    // A matching registered relay that has reported to Cloud already has a working credential.
    let relayChanged=false;for(const local of relays){const remote=cloudView.relays.find(r=>r.relayId===local.id);if(remote?.lastSeen&&!local.cloudCredentialReady){local.cloudRegistered=true;local.cloudCredentialReady=true;relayChanged=true;}}if(relayChanged)save('relays',relays);
    if(realAccountMode)void realBle.syncSensorOwnership((config.tanks??[]).map(t=>t.sensorMac)).catch(e=>console.debug('Sensor account authorization sync pending',e.message));
    void syncNativeMonitor();void flushPhoneReadings();void reportDeviceVersions(config.tanks??[]);void notifyRelayUpdates();renderTanks();renderRelays();if(healthRelayId)renderRelayHealth();if(demoMode)updateResumeRelayControls();
    if(syncError)status('Cloud readings updated. Local settings sync pending: '+syncError.message);
+   else if(relayError)status('Cloud readings updated. Relay list refresh pending: '+relayError.message);
    try{await demoCloud.refreshEvents();if(healthRelayId)renderRelayHealth();}catch(error){console.debug('Cloud notification history unavailable',error.message);}return true;
   }catch(error){if(realAccountMode&&error.status===401&&error.code==='AUTH_REQUIRED'&&demoCloud.active===owner){demoCloud.signOut();accountConfigSync=null;transientRelayCode=null;clearCloudCredentials();if(cloudMonitor.available){await refreshMonitoringOnly();status('Cloud account session expired. Monitoring continues; sign in only to manage settings.');}else{dropCloudOnlyTanks(owner);cloudView=null;renderTanks();renderRelays();status('Cloud account session expired. Connect once to authorize independent monitoring.');}renderCloud();return;}if(realAccountMode&&cloudMonitor.available)await refreshMonitoringOnly(true);status((realAccountMode&&(tankSyncQueues[owner]?.length||relayReleaseQueues[owner]?.length)?'Saved locally. Cloud sync pending: ':'Cloud account refresh issue: ')+error.message);}
  })().finally(()=>{remoteRefresh=null;});

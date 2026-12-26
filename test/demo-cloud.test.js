@@ -290,3 +290,25 @@ test('relay registration takes notification choices and uses the authenticated a
  reopened.signOut();await Promise.resolve();assert.equal(saved,null);
  saved=token;expired=true;const rejected=new DemoCloud(api,storage);assert.equal(await rejected.restoreSession(account.url),false);assert.equal(saved,null);assert.equal(rejected.signedIn,false);
  });
+
+test('relay registry ignores in-flight responses from before a new claim and remains authoritative',async()=>{
+ const id='1CDBD4401234',account={id:'owner',name:'Owner',url:DEFAULT_CLOUD_URL,relayIds:[],alerts:{}};
+ const relay={relayId:id,name:'My Relay',claimedAt:100,tankIds:[]};
+ const pending=[];
+ const api={online:true,activity:[],request({path}){
+  if(path===API_PREFIX+'/sessions')return Promise.resolve({status:200,body:{sessionToken:'session',account:{...account}}});
+  if(path===API_PREFIX+'/relay-claims')return Promise.resolve({status:200,body:{account:{...account,relayIds:[id]},claim:{relayId:id,networkPaired:true}}});
+  if(path===API_PREFIX+'/relays')return new Promise(resolve=>pending.push(resolve));
+  throw Error('Unexpected request '+path);
+ }};
+ const c=new DemoCloud(api);await c.authenticate(account.url,'Owner','test-password',false);
+ const older=c.refreshRelays();
+ await c.networkButtonClaim(id,'BCDFGHJK','a'.repeat(32));
+ const current=c.refreshRelays();
+ pending[1]({status:200,body:{relays:[relay]}});
+ assert.deepEqual(await current,[relay]);assert.equal(c.relayState(id),relay);
+ pending[0]({status:200,body:{relays:[]}});
+ assert.equal(await older,null);assert.equal(c.owned(id),true);assert.deepEqual(c.account.relayIds,[id]);
+ const removed=c.refreshRelays();pending[2]({status:200,body:{relays:[]}});
+ assert.deepEqual(await removed,[]);assert.equal(c.owned(id),false);
+});

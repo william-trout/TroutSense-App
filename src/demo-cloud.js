@@ -11,7 +11,7 @@ export function cloudUrl(value){
 const map=(result,fn)=>result instanceof Promise?result.then(fn):fn(result);
 function receive(r){if(r.status>=400)throw Object.assign(Error(r.body?.error?.message??'Cloud request failed.'),{status:r.status,code:r.body?.error?.code,field:r.body?.error?.field});return r.body;}
 export class DemoCloud {
- #api;#storage;#session=null;#account=null;#emailVerification=null;#devices=new Map();#registered=new Map();#config=new Map();#events=[];#eventsLoaded=false;#alertStates={};#relayState=new Map();
+ #api;#storage;#session=null;#account=null;#emailVerification=null;#devices=new Map();#registered=new Map();#config=new Map();#events=[];#eventsLoaded=false;#alertStates={};#relayState=new Map();#relayRefresh=0;
  constructor(api=new MockCloudApi(),storage=null){this.#api=api;this.#storage=storage;}
  async #remember(){try{await this.#storage?.save(this.#session);}catch{/* Current session still works if storage is unavailable. */}}
  async restoreSession(url){
@@ -27,8 +27,8 @@ export class DemoCloud {
   const result=this.#api.request({url,method,path:API_PREFIX+path,body,bearer,now});
   return result instanceof Promise?result.then(receive):receive(result);
  }
- #adopt(data){this.#session=data.sessionToken;this.#account=data.account;this.#events=[];this.#eventsLoaded=false;this.#alertStates={};this.#relayState.clear();this.#config.clear();for(const id of data.account.relayIds)this.#registered.set(id,{url:data.account.url,owner:data.account.id});}
- #adoptClaim(claim){const {relayId,deviceToken}=claim;
+  #adopt(data){++this.#relayRefresh;this.#session=data.sessionToken;this.#account=data.account;this.#events=[];this.#eventsLoaded=false;this.#alertStates={};this.#relayState.clear();this.#config.clear();for(const id of data.account.relayIds)this.#registered.set(id,{url:data.account.url,owner:data.account.id});}
+ #adoptClaim(claim){++this.#relayRefresh;const {relayId,deviceToken}=claim;
   this.#registered.set(relayId,{url:this.#account.url,owner:this.#account.id});
   if(deviceToken)this.#devices.set(relayId,{url:this.#account.url,bearer:deviceToken});
  }
@@ -86,7 +86,7 @@ export class DemoCloud {
  owned(id){const r=this.#registered.get(id);return this.signedIn&&r?.owner===this.active&&r.url===this.account.url;}
  registered(id){return this.#registered.has(id);}
  covered(relays){return relays.some(r=>this.owned(r.id)&&r.provisioned&&r.tankIds.length);}
- releaseRelay(id,claimedAt){return map(this.#request('POST','/relays/'+id+'/release',{claimedAt}),result=>{if(!result.pending){this.#registered.delete(id);this.#devices.delete(id);this.#relayState.delete(id);}return result;});}
+ releaseRelay(id,claimedAt){return map(this.#request('POST','/relays/'+id+'/release',{claimedAt}),result=>{if(!result.pending){const r=this.#relayState.get(id);if(!r||r.claimedAt===claimedAt){this.#registered.delete(id);this.#devices.delete(id);this.#relayState.delete(id);}}return result;});}
  grantMonitoring(installationId){return this.#request('POST','/monitoring',{installationId});}
  revokeAllMonitoring(){return this.#request('DELETE','/monitoring/all');}
  reportDeviceVersions(app,sensors){return this.#request('POST','/device-versions',{app,sensors});}
@@ -136,7 +136,21 @@ export class DemoCloud {
   const device=this.#devices.get(id);if(!device)return null;
   return this.#request('POST','/relays/'+id+'/health',{health},{...device,now});
  }
- refreshRelays(){if(this.signedIn&&this.online){const session=this.#session;return map(this.#request('GET','/relays'),data=>{if(session!==this.#session)return;this.#relayState.clear();for(const r of data.relays){this.#relayState.set(r.relayId,r);this.#registered.set(r.relayId,{owner:this.active,url:this.account.url});}const ids=data.relays.map(r=>r.relayId);if(JSON.stringify(ids)!==JSON.stringify(this.#account.relayIds))this.#account={...this.#account,relayIds:ids};});}}
+ refreshRelays(){
+  if(!this.signedIn||!this.online)return null;
+  const session=this.#session,owner=this.active,url=this.account.url,request=++this.#relayRefresh;
+  return map(this.#request('GET','/relays'),data=>{
+   // A response begun before a claim or a newer refresh cannot overwrite it.
+   if(session!==this.#session||request!==this.#relayRefresh||owner!==this.active)return null;
+   if(!Array.isArray(data.relays))throw Error('Invalid Cloud relay registry response.');
+   const ids=data.relays.map(r=>r.relayId),activeIds=new Set(ids);
+   this.#relayState.clear();
+   for(const [id,registered] of this.#registered)if(registered.owner===owner&&registered.url===url&&!activeIds.has(id)){this.#registered.delete(id);this.#devices.delete(id);}
+   for(const r of data.relays){this.#relayState.set(r.relayId,r);this.#registered.set(r.relayId,{owner,url});}
+   if(JSON.stringify(ids)!==JSON.stringify(this.#account.relayIds))this.#account={...this.#account,relayIds:ids};
+   return data.relays;
+  });
+ }
  relayState(id){return this.owned(id)?this.#relayState.get(id)??null:null;}
  checkRelayFirmware(){return map(this.#request('GET','/firmware/relay'),data=>data.manifest);}
  queueRelayUpdate(id,version){return map(this.#request('POST','/relays/'+id+'/firmware',{version}),({job})=>{this.refreshRelays();return job;});}

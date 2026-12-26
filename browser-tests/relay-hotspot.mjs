@@ -10,7 +10,7 @@ const mac=s=>createHmac('sha256',key).update(s).digest();
 const ticket='TS1.'+id+'.'+nonce+'.'+mac('TroutSense hotspot ticket v1|'+id+'|'+nonce).toString('hex');
 const origin='https://tank-monitor.trout-william-p.workers.dev',token='a'.repeat(64);
 const account={id:'hotspot-test',name:'hotspot-test',url:origin,email:'test@example.test',relayIds:[],alerts:{enablePush:false,enableEmail:false}};
-let relay=null,browser,configTanks=[],revision=1,job=null,jobCount=0,buttonStatus=0;
+let relay=null,browser,configTanks=[],revision=1,job=null,jobCount=0,buttonStatus=0,configUnavailable=true;
 const sensorMac='AA:BB:CC:DD:EE:FF',sensor=createECDH('prime256v1');sensor.generateKeys();
 const sensorNonce='12'.repeat(16),sensorStatus=active=>'01'+sensorNonce+sensor.getPublicKey('hex')+(active?sensorNonce:'00'.repeat(16))+'00000000';
 try{
@@ -25,20 +25,20 @@ try{
   if(m==='OPTIONS'){await route.fulfill({status:204,headers});return;}
   requests.push(m+' '+path);
   let data;
-  if(path==='/relay-account'&&m==='POST')data={sessionToken:'session',account};
+  if(path==='/relay-account'&&m==='POST')data={sessionToken:'c'.repeat(64),account};
   else if(path==='/relay-discovery'&&m==='GET')data={relays:[{relayId:id,name:'TroutSense Relay · 1234',claimMode:'automatic'}]};
   else if(path==='/relay-discovery'&&m==='POST'){
-   const b=req.postDataJSON();if(b.action==='request'){assert.equal(b.relayId,id);assert.equal(b.ownershipCode,'BCDFGHJK');data={requestId:'a'.repeat(32)};}
+   const b=req.postDataJSON();if(b.action==='request'){assert.equal(b.relayId,id);if(b.ownershipCode!=='BCDFGHJK'){await route.fulfill({status:403,headers,json:{error:{code:'INVALID_OWNERSHIP_CODE',message:'Invalid ownership code'}}});return;}data={requestId:'a'.repeat(32)};}
    else if(b.action==='status')data={status:++buttonStatus===1?'ready':'confirmed'};
    else data={status:'cancelled'};
   }
   else if(path==='/relay-claims'&&m==='POST'){
    const body=req.postDataJSON();assert.equal(body.relayId,id);assert.equal(body.ownershipCode,'BCDFGHJK');assert.equal(body.physical,true);assert.equal(body.buttonClaim,'a'.repeat(32));assert.equal(body.pairingCode,undefined);
-   account.relayIds=[id];relay={relayId:id,name:'My Relay',tankIds:[],health:null,lastSeen:null};
+   account.relayIds=[id];relay={relayId:id,name:'My Relay',claimedAt:Date.now(),tankIds:[],health:null,lastSeen:null};
    data={account,claim:{relayId:id,networkPaired:true}};
   }else if(path==='/relays/'+id+'/nearby'&&m==='GET')data={sensors:[{sensorMac:'AA:BB:CC:DD:EE:FF',rssi:-35,observedAt:Date.now()}]};
   else if(path==='/relays'&&m==='GET')data={relays:relay?[relay]:[]};
-  else if(path==='/configuration'&&m==='GET')data={revision,tanks:configTanks};
+  else if(path==='/configuration'&&m==='GET'){if(configUnavailable){await route.fulfill({status:503,headers,json:{error:{message:'Tank configuration temporarily unavailable'}}});return;}data={revision,tanks:configTanks};}
   else if(path==='/configuration'&&m==='PUT'){configTanks=req.postDataJSON().tanks;revision++;data={ok:true,revision};}
   else if(path==='/relays/'+id+'/configuration'&&m==='PUT'){relay.tankIds=req.postDataJSON().tanks.map(t=>t.id);data={ok:true};}
   else if(path==='/relays/'+id+'/sensor-exchange'&&m==='POST'){const body=req.postDataJSON();assert.equal(body.sensorMac,sensorMac);job={id:'job-'+(++jobCount),state:'done',result:{ok:true,...(body.action==='close'?{}:{data:sensorStatus(body.action==='exchange')})}};if(body.action==='exchange')assert.equal(body.chunks.length,8);data={jobId:job.id};}
@@ -47,8 +47,10 @@ try{
   else if(path==='/sensor-ownership/link'&&m==='POST')data={owned:true};
   else if(path==='/readings/latest'&&m==='GET')data={readings:{},alertStates:{}};
   else if(path==='/monitoring'&&m==='POST')data={monitorToken:'b'.repeat(64),accountId:account.id};
-  else if(path==='/monitoring'&&m==='GET')data={accountId:account.id,configuration:{revision,tanks:configTanks},readings:{},alertStates:{},relays:relay?[relay]:[]};
+  else if(path==='/monitoring'&&m==='GET')data={accountId:account.id,configuration:{revision,tanks:configTanks},readings:{},alertStates:{},relays:configUnavailable?[]:relay?[relay]:[]};
   else if(path==='/sessions/current'&&m==='GET')data={account};
+  else if(path==='/sessions'&&m==='POST')data={sessionToken:'c'.repeat(64),account};
+  else if(path==='/sessions/current'&&m==='DELETE')data={ok:true};
   else if(path==='/device-versions'&&m==='POST')data={ok:true};
   else if(path==='/notifications/events'&&m==='GET')data={events:[]};
   else {await route.fulfill({status:403,headers,json:{error:{message:'Unexpected test request'}}});return;}
@@ -61,6 +63,9 @@ try{
  await page.locator('#networkRelayPassword').fill('test-only');
  await page.locator('#networkRelayFind').click();
  await page.waitForFunction(()=>document.getElementById('networkRelayList').value==="1CDBD4401234");
+ await page.locator('#networkRelayCode').fill('2345-6789');
+ await page.locator('#networkRelayConnect').click();
+ await page.waitForFunction(()=>document.getElementById('networkRelayStatus').textContent.includes('Invalid ownership code'));
  await page.locator('#networkRelayCode').fill(code);
  await page.locator('#networkRelayConnect').click();
  await page.waitForFunction(()=>document.getElementById('networkRelayStatus').textContent.includes('confirming automatically'));
@@ -70,6 +75,19 @@ try{
  await page.waitForFunction(()=>document.getElementById('networkRelayStatus').textContent.includes('Relay online'));
  assert.equal(await page.locator('#networkRelayDialog').getByText(/press.*BOOT/i).count(),0);
  await page.locator('#networkRelayClose').click();
+ // A relay with no assigned tanks must appear even with failed configuration
+ // and a stale monitoring snapshot. An earlier removal of the same MAC must
+ // not hide or release this new claim after restoring the Cloud session.
+ await page.locator('#relays article').filter({hasText:'My Relay'}).waitFor();
+ assert.match(await page.locator('#relays').innerText(),/Assigned Tanks: None/);
+ assert.equal(await page.locator('#myRelaysPanel').getAttribute('open'),'');
+ await page.evaluate(({owner,id,claimedAt})=>localStorage.setItem('relayReleaseQueues',JSON.stringify({[owner]:[{id,claimedAt:claimedAt-10000}]})),{owner:account.id,id,claimedAt:relay.claimedAt});
+ await page.reload();
+ await page.locator('#relays article').filter({hasText:'My Relay'}).waitFor({timeout:20000});
+ assert.ok(!requests.includes('POST /relays/'+id+'/release'));
+ assert.deepEqual(await page.evaluate(owner=>JSON.parse(localStorage.getItem('relayReleaseQueues'))[owner],account.id),[]);
+ configUnavailable=false;
+ await page.locator('#refreshRelayRegistry').click();
  await page.locator('#nearbyDevicesPanel').evaluate(e=>e.open=true);
  await page.locator('#relayDiscoverSensors').click();
  await page.waitForFunction(()=>document.getElementById('relayDiscoveryResults').textContent.includes('AA:BB:CC:DD:EE:FF'));
