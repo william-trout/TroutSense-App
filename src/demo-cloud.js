@@ -50,6 +50,8 @@ export class DemoCloud {
   const data=await this.#request('POST','/provision',{username:name,password,relayId,ownershipCode,email,...(alerts===undefined?{}:{alerts}),...(reuseExisting?{reuseExisting:true}:{}),...(physical?{physical:true}:{})},{url:cloudUrl(url),bearer:''});
   this.#adopt(data);await this.#remember();this.#adoptClaim(data.claim);this.#emailVerification=data.emailVerification??null;return this.account;
  }
+ networkClaim(id,code,pairingCode){return map(this.#request('POST','/relay-claims',{relayId:id,ownershipCode:code,physical:true,pairingCode}),x=>{this.#account=x.account;this.#adoptClaim(x.claim);return x.claim;});}
+ nearbySensors(id){return this.#request('GET','/relays/'+id+'/nearby');}
  sensorOwnership(action,body){return this.#request('POST','/sensor-ownership/'+action,body);}
  get emailVerification(){return this.#emailVerification;}
  get account(){return this.#account;}
