@@ -462,7 +462,7 @@ function openNetworkRelay(){
  $('networkRelayList').replaceChildren(new Option('Search for relays',''));
  $('networkRelayManual').open=false;
  const linked=location.hash.match(/^#relay-setup=([0-9a-f]{12}-[0-9a-f]{16})$/i);
- if(linked){$('networkRelaySetupId').value=linked[1];$('networkRelayManual').open=true;history.replaceState(null,'',location.pathname+location.search);}
+ if(linked){$('networkRelaySetupId').value=linked[1];$('networkRelayManual').open=true;}
  pairStatus('');$('networkRelayCheck').hidden=!networkRelayPending;
  networkRelayAccount();$('networkRelayDialog').showModal();
  if(demoCloud?.signedIn&&!linked)void networkRelayAction(findNetworkRelays);
@@ -507,6 +507,7 @@ async function waitForRelayButton(id,code,owner){
    if(networkRelayCancelled)throw Error('Claim cancelled.');
    if(demoCloud.active!==owner)throw Error('Cloud account changed.');
    const {status}=await demoCloud.relayButtonStatus(requestId);
+   if(networkRelayCancelled)throw Error('Claim cancelled.');
    if(status==='confirmed'){confirmed=true;return requestId;}
    if(status==='expired')throw Error('Confirmation timed out. Try again.');
    if(status==='ready')pairStatus('Briefly press and release BOOT on the selected relay to confirm. Do not hold it down.');
@@ -525,10 +526,13 @@ $('networkRelayForm').onsubmit=e=>{e.preventDefault();void networkRelayAction(as
  if(match)await demoCloud.networkClaim(id,code,match[2].toLowerCase());
  else{
   const buttonClaim=await waitForRelayButton(id,code,owner);
+  $('networkRelayCancel').hidden=true;
+  if(networkRelayCancelled){try{await demoCloud.cancelRelayButton(buttonClaim);}catch{}throw Error('Claim cancelled.');}
   await demoCloud.networkButtonClaim(id,code,buttonClaim);
  }
  if(owner!==demoCloud.active)throw Error('Cloud account changed.');
  networkRelayPending={id,owner};$('networkRelayCode').value='';$('networkRelaySetupId').value='';
+ if(/^#relay-setup=/i.test(location.hash))history.replaceState(null,'',location.pathname+location.search);
  pairStatus('Relay registered. Waiting for the relay to confirm its Cloud connection.');$('networkRelayCheck').hidden=false;
  remoteViewer=true;await refreshRemoteCloud();
 });};
