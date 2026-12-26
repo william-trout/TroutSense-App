@@ -156,6 +156,7 @@ try{
   else if(path==='/relays/'+remoteRelay.relayId+'/configuration'&&m==='PUT'){const value=req.postDataJSON();assert.deepEqual(value.expectedTankIds,remoteRelay.tankIds);remoteRelay={...remoteRelay,name:value.name,tankIds:value.tanks.map(t=>t.id)};data={ok:true};}
   else if(path==='/readings/latest'&&m==='GET')data={readings:{[remoteTank.id]:{distanceMm:60,observedAt:Date.now(),batteryPct:90}},alertStates:{}};
   else if(path==='/relays'&&m==='GET')data={relays:[remoteRelay]};
+  else if(path==='/relays/'+remoteRelay.relayId+'/nearby'&&m==='GET')data={sensors:[{sensorMac:remoteTank.sensorMac,rssi:-40,observedAt:Date.now()},{sensorMac:'11:22:33:44:55:66',rssi:-55,observedAt:Date.now()}]};
   else if(path==='/notifications/events'&&m==='GET')data={events:[]};
   else if(path==='/sessions/current'&&m==='DELETE')data={ok:true};
   else if(path==='/sessions/current'&&m==='GET')data={account:household};
@@ -180,15 +181,16 @@ try{
  // Fully relay-monitored live accounts must not prompt for continuous Bluetooth.
  await wife.locator('#dashboardBluetoothControls').waitFor({state:'hidden'});
  assert.equal(await wife.locator('#directMonitoringNotice').isHidden(),true);
- // Discovery uses the same advertised MAC as the account-owned Cloud relay.
+ // With a registered relay, discovery uses the relay's Bluetooth list, not
+ // the phone's scan, even when the phone exposes Web Bluetooth.
  await wife.locator('#nearbyDevicesPanel').evaluate(e=>e.open=true);
- if(await wife.locator('#scan').isVisible())await wife.locator('#scan').click();
- await wife.waitForFunction(()=>document.querySelector('#scanState').hidden===false);
- await wife.evaluate(id=>{window.mockRelay(id);window.mockRelay('112233445566');},remoteRelay.relayId);
- const ownedNearby=wife.locator('#relayDevices article').filter({hasText:'Tank Relay - 02:01:02:03:04:05'});
- await ownedNearby.getByText('Already Defined As My Relay',{exact:true}).waitFor();
- assert.equal(await ownedNearby.getByRole('button',{name:'Add Relay'}).count(),0);
- await wife.locator('#relayDevices article').filter({hasText:'Tank Relay - 11:22:33:44:55:66'}).getByRole('button',{name:'Add Relay'}).waitFor();
+ assert.equal(await wife.locator('#phoneSensorDiscovery').isVisible(),false);
+ await wife.locator('#relayDiscoverSensors').click();
+ const ownedNearby=wife.locator('#relayDiscoveryResults .scan-device').filter({hasText:remoteTank.sensorMac});
+ await ownedNearby.getByText('Already Defined As Shared Black Tank',{exact:true}).waitFor();
+ assert.equal(await ownedNearby.getByRole('button',{name:'Set Up Tank'}).count(),0);
+ await wife.locator('#relayDiscoveryResults .scan-device').filter({hasText:'11:22:33:44:55:66'}).getByRole('button',{name:'Set Up Tank'}).waitFor();
+ assert.ok(requests.includes('GET /relays/'+remoteRelay.relayId+'/nearby'));
  assert.equal(await wife.evaluate(()=>JSON.parse(localStorage.getItem('relays')??'[]').length),0);
  assert.equal(await wife.locator('#tanks article').getByRole('button',{name:'Setup',exact:true}).count(),1);
  await wife.locator('#tanks article').getByRole('button',{name:'Alerts',exact:true}).click();
