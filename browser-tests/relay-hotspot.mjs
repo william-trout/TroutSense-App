@@ -26,7 +26,7 @@ try{
   requests.push(m+' '+path);
   let data;
   if(path==='/relay-account'&&m==='POST')data={sessionToken:'session',account};
-  else if(path==='/relay-discovery'&&m==='GET')data={relays:[{relayId:id,name:'TroutSense Relay · 1234'}]};
+  else if(path==='/relay-discovery'&&m==='GET')data={relays:[{relayId:id,name:'TroutSense Relay · 1234',claimMode:'automatic'}]};
   else if(path==='/relay-discovery'&&m==='POST'){
    const b=req.postDataJSON();if(b.action==='request'){assert.equal(b.relayId,id);assert.equal(b.ownershipCode,'BCDFGHJK');data={requestId:'a'.repeat(32)};}
    else if(b.action==='status')data={status:++buttonStatus===1?'ready':'confirmed'};
@@ -63,12 +63,12 @@ try{
  await page.waitForFunction(()=>document.getElementById('networkRelayList').value==="1CDBD4401234");
  await page.locator('#networkRelayCode').fill(code);
  await page.locator('#networkRelayConnect').click();
- await page.waitForFunction(()=>document.getElementById('networkRelayStatus').textContent.includes('press and release BOOT'));
+ await page.waitForFunction(()=>document.getElementById('networkRelayStatus').textContent.includes('confirming automatically'));
  await page.waitForFunction(()=>document.getElementById('networkRelayStatus').textContent.includes('Waiting for the relay'));
  assert.ok(requests.includes('POST /relay-claims'));
- relay.health={firmwareVersion:'0.1.18',wifiConnected:true,lastCloudContact:Date.now()};relay.lastSeen=Date.now();
- await page.locator('#networkRelayCheck').click();
+ relay.health={firmwareVersion:'0.1.22',wifiConnected:true,lastCloudContact:Date.now()};relay.lastSeen=Date.now();
  await page.waitForFunction(()=>document.getElementById('networkRelayStatus').textContent.includes('Relay online'));
+ assert.equal(await page.locator('#networkRelayDialog').getByText(/press.*BOOT/i).count(),0);
  await page.locator('#networkRelayClose').click();
  await page.locator('#nearbyDevicesPanel').evaluate(e=>e.open=true);
  await page.locator('#relayDiscoverSensors').click();

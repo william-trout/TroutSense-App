@@ -492,13 +492,13 @@ async function findNetworkRelays(){
  await ensureNetworkRelayAccount();
  const result=await demoCloud.networkRelays(),select=$('networkRelayList');
  const previous=select.value;select.replaceChildren(new Option('Select a relay',''));
- for(const r of result.relays??[]){if(/^[0-9A-F]{12}$/i.test(r.relayId))select.add(new Option(r.name,r.relayId));}
+ for(const r of result.relays??[]){if(/^[0-9A-F]{12}$/i.test(r.relayId)){const option=new Option(r.name,r.relayId);option.dataset.claimMode=r.claimMode??'legacy';select.add(option);}}
  if([...select.options].some(o=>o.value===previous&&previous))select.value=previous;
  else if(select.options.length===2)select.selectedIndex=1;
- pairStatus(select.options.length>1?'Select the relay and enter its ownership code.':'No unclaimed relay found. Confirm the phone and relay are on Wi-Fi, then search again. If they use different internet addresses, use the alternative setup link.');
+ pairStatus(select.options.length>1?'Select the relay and enter its ownership code.':'No unclaimed relay found. Confirm both devices are on Wi-Fi and search again. If setup timed out, unplug and reconnect the unclaimed relay. If they use different internet addresses, use the alternative setup link.');
 }
 $('networkRelayFind').onclick=()=>networkRelayAction(findNetworkRelays);
-async function waitForRelayButton(id,code,owner){
+async function waitForRelayConfirmation(id,code,owner){
  const {requestId}=await demoCloud.requestRelayButton(id,code);let confirmed=false;
  $('networkRelayCancel').hidden=false;pairStatus('Waiting for the relay to receive the claim request…');
  const deadline=Date.now()+120000;
@@ -510,7 +510,7 @@ async function waitForRelayButton(id,code,owner){
    if(networkRelayCancelled)throw Error('Claim cancelled.');
    if(status==='confirmed'){confirmed=true;return requestId;}
    if(status==='expired')throw Error('Confirmation timed out. Try again.');
-   if(status==='ready')pairStatus('Briefly press and release BOOT on the selected relay to confirm. Do not hold it down.');
+   if(status==='ready')pairStatus('The relay is confirming automatically. Keep it powered on.');
    await new Promise(r=>setTimeout(r,1500));
   }
   throw Error('Confirmation timed out. Try again.');
@@ -525,7 +525,8 @@ $('networkRelayForm').onsubmit=e=>{e.preventDefault();void networkRelayAction(as
  const owner=demoCloud.active;
  if(match)await demoCloud.networkClaim(id,code,match[2].toLowerCase());
  else{
-  const buttonClaim=await waitForRelayButton(id,code,owner);
+  if($('networkRelayList').selectedOptions[0]?.dataset.claimMode!=='automatic')throw Error('Update this relay to firmware 0.1.22 or newer for automatic registration, or use its alternative setup link.');
+  const buttonClaim=await waitForRelayConfirmation(id,code,owner);
   $('networkRelayCancel').hidden=true;
   if(networkRelayCancelled){try{await demoCloud.cancelRelayButton(buttonClaim);}catch{}throw Error('Claim cancelled.');}
   await demoCloud.networkButtonClaim(id,code,buttonClaim);
@@ -533,15 +534,24 @@ $('networkRelayForm').onsubmit=e=>{e.preventDefault();void networkRelayAction(as
  if(owner!==demoCloud.active)throw Error('Cloud account changed.');
  networkRelayPending={id,owner};$('networkRelayCode').value='';$('networkRelaySetupId').value='';
  if(/^#relay-setup=/i.test(location.hash))history.replaceState(null,'',location.pathname+location.search);
- pairStatus('Relay registered. Waiting for the relay to confirm its Cloud connection.');$('networkRelayCheck').hidden=false;
+ pairStatus('Relay registered. Waiting for the relay to confirm its Cloud connection.');$('networkRelayCheck').hidden=true;
  remoteViewer=true;await refreshRemoteCloud();
+ // Cloud registration can precede the first device health report by a few seconds.
+ // Check automatically, retaining a manual retry only if the device is slow.
+ const checkUntil=Date.now()+30000;
+ while(Date.now()<checkUntil&&networkRelayPending){
+  if(await checkNetworkRelayConnection())return;
+  await new Promise(r=>setTimeout(r,2000));
+ }
+ $('networkRelayCheck').hidden=!networkRelayPending;
 });};
-$('networkRelayCheck').onclick=()=>networkRelayAction(async()=>{
+async function checkNetworkRelayConnection(){
  const pending=networkRelayPending;if(!pending||pending.owner!==demoCloud.active)throw Error('Connect to the same Cloud account first.');
  await demoCloud.refreshRelays();const r=demoCloud.relayState(pending.id);
- if(!r?.health?.wifiConnected||!r.lastSeen||Date.now()-Number(new Date(r.lastSeen))>120000){pairStatus('Waiting for the relay to report. Keep it powered and connected to Wi-Fi.');return;}
- pairStatus('Relay online · Firmware '+r.health.firmwareVersion);networkRelayPending=null;$('networkRelayCheck').hidden=true;await refreshRemoteCloud();
-});
+ if(!r?.health?.wifiConnected||!r.lastSeen||Date.now()-Number(new Date(r.lastSeen))>120000){pairStatus('Waiting for the relay to report. Keep it powered and connected to Wi-Fi.');return false;}
+ pairStatus('Relay online · Firmware '+r.health.firmwareVersion);networkRelayPending=null;$('networkRelayCheck').hidden=true;await refreshRemoteCloud();return true;
+}
+$('networkRelayCheck').onclick=()=>networkRelayAction(checkNetworkRelayConnection);
 let discoveryBusy=false,relaySensorTarget=null,relaySensorBusy=false;
 const relaySensorAuth=sensorAuthorization({url:deployment.cloudUrl,account:()=>demoCloud?.active,accountRequest:(action,body)=>demoCloud.sensorOwnership(action,body)});
 const sensorBytes=hex=>Uint8Array.from(hex.match(/../g)??[],x=>parseInt(x,16));
