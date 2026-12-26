@@ -62,7 +62,7 @@ try{
  assert.equal(Buffer.concat([d.update(Buffer.from(cipher,'hex')),d.final()]).toString(),'CLOUD '+token+' '+origin);
  await page.locator('#hotspotCheck').click();
  await page.waitForFunction(()=>document.getElementById('hotspotStatus').textContent.includes('Waiting for a fresh'));
- relay.health={firmwareVersion:'0.1.14',lastCloudContact:Date.now(),wifiConnected:true};
+ relay.health={firmwareVersion:'0.1.15',lastCloudContact:Date.now(),wifiConnected:true};
  relay.lastSeen=Date.now();
  await page.locator('#hotspotCheck').click();
  await page.waitForFunction(()=>document.getElementById('hotspotStatus').textContent.includes('Relay online'));

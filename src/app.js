@@ -478,8 +478,8 @@ $('hotspotCheck').onclick=()=>hotspotAction(async()=>{
  await demoCloud.refreshRelays();
  const relay=demoCloud.relayState(pending.id),health=relay?.health;
  const last=Number(new Date(health?.lastCloudContact??relay?.lastSeen??0));
- if(!relay||!health||!Number.isFinite(last)||last<pending.after||health.firmwareVersion!=='0.1.14'){
-  hotspotNotice('Waiting for a fresh firmware 0.1.14 Cloud health report. Make sure the relay joined your network, then check again.');return;
+ if(!relay||!health||!Number.isFinite(last)||last<pending.after||!['0.1.14','0.1.15'].includes(health.firmwareVersion)){
+  hotspotNotice('Waiting for a fresh hotspot-test firmware Cloud health report. Make sure the relay joined your network, then check again.');return;
  }
  writeHotspotPending(null);hotspotClear();
  hotspotNotice('Relay online · Firmware '+health.firmwareVersion+' · Cloud contact '+new Date(last).toLocaleString());

@@ -56,3 +56,6 @@ device credential and interrupt readings until completion; confirm deliberately.
 This is a custom onboarding flow, not a certified Matter or Wi-Fi Easy
 Connect implementation. Physical Android/iOS, ESP32 Wi-Fi, power loss and
 Cloud verification remain required before release.
+
+## Factory reset (0.1.15 / PWA 0.1.159)
+Blank relays advertise immediately without a previously programmed ownership code. Use USB Flasher 0.5.11, Show Factory Hotspot Password, to join its randomly protected initial AP and initialize a new Cloud-issued code in the local portal. It then restarts into the normal code-protected setup. The temporary password is independent of the previous owner. Cloud release is still required for transfers, and sensor transfer must be tested separately.
