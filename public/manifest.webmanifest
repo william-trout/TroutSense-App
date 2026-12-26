@@ -1,6 +1,6 @@
 {
-  "name": "Tank Monitor PWA",
-  "short_name": "Tank Monitor PWA",
+  "name": "Tank Monitor PWA · Hotspot Test",
+  "short_name": "Tank Monitor PWA · Hotspot Test",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -21,3 +21,4 @@
     }
   ]
 }
+

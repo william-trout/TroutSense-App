@@ -26,6 +26,7 @@ import {fields,defaults,decodeDetector,encodeDetector} from './detector.js';
 import * as realTransport from './ble.js';
 import {bluetoothAction,bluetoothBusy,bluetoothScope,configureBluetoothSessions} from './bluetooth-session.js';
 import {ownershipCode} from './relay-secure.js';
+import {hotspotPassword,verifyHotspotTicket,buildHotspotPackage} from './relay-hotspot.js';
 import {hex,unhex,imageState,newer,validateManifest,verifyImage,MODEL} from './smp.js';
 import {requestFirmwareRestart,reconnectFirmware,verifyAndConfirmFirmware,firmwareDecision} from './firmware-update.js';
 import {createDemo,DEMO_INTERVAL,DEMO_MINUTES_PER_STEP} from './demo.js';
@@ -70,7 +71,7 @@ for(const links of document.querySelectorAll('[data-recovery-links]')){
 }
 const cloudEnvironment=deployment.environment==='staging'?'Staging':'Production';
 installModalScrollLock();
-const appTitle=Capacitor.isNativePlatform()?'Tank Monitor':'Tank Monitor PWA';
+const appTitle=Capacitor.isNativePlatform()?'Tank Monitor':'Tank Monitor PWA · Hotspot Test';
 document.querySelector('header h1').textContent=appTitle;
 document.title=appTitle;
 setupPwaInstall({native:Capacitor.isNativePlatform(),demo:demoMode});
@@ -385,12 +386,107 @@ const history=new Map();
 function renderRelays(){
  updateDashboardPanels();
  const root=$('relays'),near=$('relayDevices');root.replaceChildren();near.replaceChildren();
- if(!relays.length&&!cloudView?.relays.length)root.append(el('p','No relays configured. Start Bluetooth Scan to find a relay.','muted'));
+ $('addRelayHotspot').hidden=!realAccountMode;
+ if(!relays.length&&!cloudView?.relays.length)root.append(el('p',realAccountMode?'No relays configured. Add a relay by Wi-Fi or use Bluetooth discovery on supported devices.':'No relays configured. Start Bluetooth Scan to find a relay.','muted'));
  for(const r of relays){if(cloudView?.relays.some(c=>c.relayId===r.id))continue;const card=el('article',null,'tank');card.append(el('strong',r.name),el('p','Assigned Tanks: '+(tanks.filter(t=>r.tankIds.includes(t.id)).map(t=>t.name).join(', ')||'None')),el('p',demoMode?(r.provisioned?(demo.relayOnline?'Online · Simulated Wi-Fi':'Offline · Simulated Wi-Fi'):'Not Provisioned · Simulated'):(r.wifiIp?'Wi-Fi Verified · '+r.wifiIp:'Not Provisioned')+' · Phone Monitoring Continues','muted'));card.append(el('p',demoMode?(demoCloud.registered(r.id)?(demoCloud.owned(r.id)?'Cloud: Registered':'Cloud: Registered · Sign In to View'):'Cloud: Not Registered'):pendingRelayCloudStatus(r,{available:realAccountMode,signedIn:!!demoCloud?.signedIn,owned:!!demoCloud?.owned(r.id),monitoring:!!cloudMonitor?.available}),'muted'));const actions=el('div',null,'actions');actions.append(button('Setup',()=>openRelay(r.id)));if(demoMode&&demoCloud.owned(r.id)){const h=demoCloud.relayState(r.id)?.health;if(h)card.append(el('small','Firmware: '+h.firmwareVersion+' · Last Cloud Contact: '+demoAge(h.lastCloudContact??demoCloud.relayState(r.id)?.lastSeen),'tank-meta'));}if(canViewRelayHealth(r.id))actions.append(button('Health',()=>openRelayHealth(r.id)));card.append(actions);root.append(card);}
  for(const r of cloudView?.relays??[]){if(relayReleaseQueues[demoCloud?.active]?.some(op=>op.id===r.relayId))continue;const card=el('article',null,'tank');card.append(el('strong',r.name??'My Relay'),el('p','Assigned Tanks: '+(cloudView.tanks.filter(t=>r.tankIds.includes(t.id)).map(t=>t.name).join(', ')||'None')),el('p',r.lastSeen?'Last Cloud Contact: '+new Date(r.lastSeen).toLocaleString():'Cloud: Registered · Waiting for first relay contact','muted'));const actions=el('div',null,'actions');actions.append(button('Setup',()=>relays.some(local=>local.id===r.relayId)?openRelay(r.relayId):openCloudRelay(r)),button('Health',()=>openRelayHealth(r.relayId)));card.append(actions);root.append(card);}
  for(const [id,d] of nearbyRelays){const card=el('article',null,'tank scan-device'),r=relays.find(x=>x.id===id),shared=!demoMode&&cloudView?.relays.find(x=>x.relayId===id);card.append(el('strong',relayName(id)),el('small',(demoMode?'Virtual Relay':'Relay')+' · '+(d.rssi??'—')+' dBm','tank-meta'));if(shared||r)card.append(el('p','Already Defined As '+(shared?.name??r?.name??'My Relay'),'assigned'));else if(!demoMode&&demoCloud?.account?.relayIds?.includes(id))card.append(el('p','Already Registered to Your Cloud Account','assigned'));else card.append(button('Add Relay',()=>openRelay(id)));near.append(card);}
  renderCloud();
 }
+// Independent Wi-Fi provisioning wizard: only the phone talks to the account API.
+// The relay receives its own scoped credential, authenticated and encrypted to
+// the fresh setup challenge. No existing tank assignments are changed here.
+const hotspotPendingKey='troutsense.hotspot.pending';
+let hotspotBusy=false;
+function readHotspotPending(){try{return JSON.parse(sessionStorage.getItem(hotspotPendingKey)||'null');}catch{return null;}}
+function writeHotspotPending(row){try{if(row)sessionStorage.setItem(hotspotPendingKey,JSON.stringify(row));else sessionStorage.removeItem(hotspotPendingKey);}catch{}}
+function hotspotNotice(message){$('hotspotStatus').textContent=message;}
+function hotspotAccountFields(){
+ $('hotspotAccountFields').hidden=!!demoCloud?.signedIn;
+ $('hotspotAccountStatus').textContent=demoCloud?.signedIn?'Signed in as '+demoCloud.account.name:'Connect to your Cloud account to register the relay.';
+}
+function hotspotClear(){
+ for(const id of ['hotspotCode','hotspotTicket','hotspotPasswordValue','hotspotBundle','hotspotUsername','hotspotEmail','hotspotAccountPassword'])$(id).value='';
+ for(const id of ['hotspotPasswordLabel','hotspotCopyPassword','hotspotBundleLabel','hotspotCopyBundle'])$(id).hidden=true;
+}
+function openHotspot(){
+ if(!realAccountMode||hotspotBusy)return;
+ hotspotClear();hotspotAccountFields();
+ hotspotNotice(readHotspotPending()?'A previous setup is pending. Reconnect to normal internet access and check Cloud contact, or start again.':'');
+ $('relayHotspotDialog').showModal();
+}
+async function hotspotAction(task){
+ if(hotspotBusy||cloudAccountBusy||relaySetupBusy||cloudSaveBusy||remoteWriteBusy)return;
+ hotspotBusy=true;relaySetupBusy=true;
+ const controls=[...$('relayHotspotDialog').querySelectorAll('button,input,textarea')],previous=controls.map(c=>c.disabled);
+ controls.forEach(c=>c.disabled=true);
+ try{await task();}catch(error){hotspotNotice(error.message??String(error));}
+ finally{hotspotBusy=false;relaySetupBusy=false;controls.forEach((c,i)=>c.disabled=previous[i]);}
+}
+async function copyHotspot(id){
+ const value=$(id).value;if(!value)return;
+ try{await navigator.clipboard.writeText(value);hotspotNotice('Copied.');}
+ catch{$(id).focus();$(id).select();hotspotNotice('Select and copy the displayed text.');}
+}
+$('addRelayHotspot').onclick=openHotspot;
+$('hotspotPassword').onclick=()=>hotspotAction(async()=>{
+ $('hotspotPasswordValue').value=await hotspotPassword($('hotspotCode').value);
+ $('hotspotPasswordLabel').hidden=$('hotspotCopyPassword').hidden=false;
+ hotspotNotice('Join the relay setup Wi-Fi using this password.');
+});
+$('hotspotCopyPassword').onclick=()=>copyHotspot('hotspotPasswordValue');
+$('hotspotCopyBundle').onclick=()=>copyHotspot('hotspotBundle');
+$('hotspotCode').oninput=()=>{
+ $('hotspotPasswordValue').value=$('hotspotBundle').value='';
+ for(const id of ['hotspotPasswordLabel','hotspotCopyPassword','hotspotBundleLabel','hotspotCopyBundle'])$(id).hidden=true;
+};
+$('hotspotTicket').oninput=()=>{$('hotspotBundle').value='';$('hotspotBundleLabel').hidden=$('hotspotCopyBundle').hidden=true;};
+$('hotspotPrepare').onclick=()=>hotspotAction(async()=>{
+ const code=ownershipCode($('hotspotCode').value),ticket=$('hotspotTicket').value;
+ const {id}=await verifyHotspotTicket(ticket,code);
+ hotspotNotice('Relay ownership verified. Connecting to Cloud…');
+ if(!demoCloud.signedIn){
+  const user=$('hotspotUsername').value.trim(),password=$('hotspotAccountPassword').value,email=$('hotspotEmail').value.trim();
+  if(!validUsername(user)||!validLoginPassword(password))throw Error('Enter a valid Cloud username and password.');
+  if(email&&!validEmail(email))throw Error(EMAIL_RULE);
+  if(remoteRefresh)await remoteRefresh;
+  await demoCloud.connectRelayAccount(deployment.cloudUrl,user,password,email);
+  accountConfigSync=null;cloudFormAccount=null;remoteViewer=true;
+  $('hotspotAccountPassword').value='';
+  hotspotAccountFields();renderCloud();
+ }
+ const owner=demoCloud.active;
+ await demoCloud.refreshRelays();
+ const already=demoCloud.owned(id),prior=already?demoCloud.relayState(id):null;
+ if(prior?.lastSeen&&!confirm('This relay has previously reported to Cloud. Reconfiguring its credential will interrupt it until the new hotspot setup finishes. Continue?')){hotspotNotice('Cancelled. Existing relay unchanged.');return;}
+ if(!already)await demoCloud.claim(id,code,undefined,false,true);
+ if(owner!==demoCloud.active||!demoCloud.owned(id))throw Error('Cloud account changed. Restart setup.');
+ const after=Date.now();
+ try{
+  const token=await demoCloud.physicalCredential(id,code);
+  if(owner!==demoCloud.active)throw Error('Cloud account changed. Restart setup.');
+  $('hotspotBundle').value=await buildHotspotPackage(ticket,code,deployment.cloudUrl,token);
+  writeHotspotPending({id,owner,after});
+ }finally{demoCloud.forgetPhysicalCredential(id);}
+ $('hotspotBundleLabel').hidden=$('hotspotCopyBundle').hidden=false;
+ hotspotNotice('Cloud registration prepared. Copy the encrypted setup package and complete setup on the relay hotspot.');
+ remoteViewer=true;void refreshRemoteCloud();
+});
+$('hotspotCheck').onclick=()=>hotspotAction(async()=>{
+ const pending=readHotspotPending();
+ if(!pending||!demoCloud?.signedIn||pending.owner!==demoCloud.active)throw Error('Prepare a setup package first and return using the same Cloud account.');
+ await demoCloud.refreshRelays();
+ const relay=demoCloud.relayState(pending.id),health=relay?.health;
+ const last=Number(new Date(health?.lastCloudContact??relay?.lastSeen??0));
+ if(!relay||!health||!Number.isFinite(last)||last<pending.after||health.firmwareVersion!=='0.1.14'){
+  hotspotNotice('Waiting for a fresh firmware 0.1.14 Cloud health report. Make sure the relay joined your network, then check again.');return;
+ }
+ writeHotspotPending(null);hotspotClear();
+ hotspotNotice('Relay online · Firmware '+health.firmwareVersion+' · Cloud contact '+new Date(last).toLocaleString());
+ remoteViewer=true;await refreshRemoteCloud();
+});
+$('hotspotClose').onclick=()=>{if(!hotspotBusy){hotspotClear();$('relayHotspotDialog').close();}};
+$('relayHotspotDialog').addEventListener('cancel',event=>{event.preventDefault();$('hotspotClose').click();});
 function openRelay(id,{sample=false}={}){
  if(liveDemo&&demoCloud?.signedIn&&existingVirtualRelayIds().length&&!demoCloud.owned(id)){if(remoteViewer){$('demoSettings').open=true;$('resumeVirtualRelay').closest('details').open=true;updateResumeRelayControls();}throw Error('An existing virtual relay is registered. Resume it in Demo Settings → Cloud API Activity; no ownership code is needed.');}
  remoteRelayEdit=null;const shared=cloudView?.relays.find(r=>r.relayId===id),local=relays.some(r=>r.id===id);if(shared&&!local&&(!demoMode||!nearbyRelays.has(id)))return openCloudRelay(shared);if(!demoMode&&!local&&demoCloud?.account?.relayIds?.includes(id))throw Error('This relay is already registered to your Cloud account. Wait for Cloud settings to load and open My Relays.');$('relayLiveHelp').textContent='Connect to Cloud first. Then choose local 2.4 GHz Wi-Fi.';

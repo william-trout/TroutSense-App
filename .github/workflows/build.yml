@@ -1,7 +1,7 @@
 name: App build and tests
 on:
   push:
-    branches: [main, sensor-ownership]
+    branches: [main, sensor-ownership, feature/ios-relay-support]
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,11 +27,13 @@ jobs:
       - run: node browser-tests/cloud-account.mjs
       - run: node browser-tests/cloud-notification-save.mjs
       - run: node browser-tests/dashboard-panels.mjs
+      - run: node browser-tests/relay-hotspot.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: tank-monitor-web
           path: dist/
   android:
+    if: github.ref != 'refs/heads/feature/ios-relay-support'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

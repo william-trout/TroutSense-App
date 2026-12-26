@@ -10,9 +10,9 @@ try{
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('http://127.0.0.1:4173/');
  const manifest=await (await page.request.get('http://127.0.0.1:4173/manifest.webmanifest')).json();
- assert.equal(manifest.name,'Tank Monitor PWA');assert.equal(manifest.short_name,'Tank Monitor PWA');
- assert.equal(await page.title(),'Tank Monitor PWA');
- assert.equal(await page.locator('meta[name=application-name]').getAttribute('content'),'Tank Monitor PWA');
+ assert.equal(manifest.name,'Tank Monitor PWA · Hotspot Test');assert.equal(manifest.short_name,'Tank Monitor PWA · Hotspot Test');
+ assert.equal(await page.title(),'Tank Monitor PWA · Hotspot Test');
+ assert.equal(await page.locator('meta[name=application-name]').getAttribute('content'),'Tank Monitor PWA · Hotspot Test');
  await page.getByText('Demo',{exact:true}).and(page.locator('summary')).click();
  await page.locator('#demoToggle').click();
  await page.waitForURL(u=>u.searchParams.get('demo')==='1'&&u.searchParams.get('demoApi')==='mock');assert.equal(await page.locator('#demoSettings').getAttribute('open'),null);await page.locator('#demoSettings > summary').click();
