@@ -56,8 +56,27 @@ export async function factoryHotspotPassword(value){
  const id=factoryRelayId(value);
  return toHex(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode('TroutSense setup WiFi v2|'+id))).slice(0,10));
 }
+export function parseFactoryDiscovery(value){
+ const lines=String(value??'').trim().split(/\r?\n/);
+ if(lines.length===1)return {current:'',networks:[]};
+ if(lines.length!==2||lines.join('\n').length>2400)throw Error('Invalid network list. Search again or enter the name manually.');
+ const match=lines[1].match(/^NETS\.((?:[a-f0-9]{2}){0,32})\.(.*)$/);
+ if(!match)throw Error('Invalid network list. Search again or enter the name manually.');
+ const decode=hex=>hex?new TextDecoder('utf-8',{fatal:true}).decode(fromHex(hex)):'';
+ let current='';try{current=decode(match[1]);}catch{}
+ const rows=match[2]?match[2].split(','):[];
+ if(rows.length>20)throw Error('Invalid network list.');
+ const networks=[];
+ for(const row of rows){
+  const m=row.match(/^((?:[a-f0-9]{2}){1,32}):(-?\d{1,3}):([01])$/);
+  if(!m||Number(m[2])< -128||Number(m[2])>0)throw Error('Invalid network list.');
+  let ssid;try{ssid=decode(m[1]);}catch{continue;}
+  if(ssid&&!ssid.includes('\0')&&!networks.some(n=>n.ssid===ssid))networks.push({ssid,rssi:Number(m[2]),secured:m[3]==='1'});
+ }
+ return {current,networks};
+}
 export function factoryTicket(value){
- const m=String(value??'').trim().match(/^TS2\.([A-F0-9]{12})\.([a-f0-9]{32})\.(04[a-f0-9]{128})$/);
+ const m=String(value??'').trim().split(/\r?\n/)[0].match(/^TS2\.([A-F0-9]{12})\.([a-f0-9]{32})\.(04[a-f0-9]{128})$/);
  if(!m)throw Error('Copy the complete factory setup challenge from the relay hotspot.');
  return {id:factoryRelayId(m[1]),nonce:m[2],pub:m[3]};
 }

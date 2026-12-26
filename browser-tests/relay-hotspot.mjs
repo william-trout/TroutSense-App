@@ -48,8 +48,10 @@ try{
  await page.locator('#factoryPassword').click();
  await page.waitForFunction(()=>!document.getElementById('factoryPasswordLabel').hidden);
  assert.equal(await page.locator('#factoryPasswordValue').inputValue(),createHash('sha256').update('TroutSense setup WiFi v2|'+id).digest('hex').slice(0,20));
- await page.locator('#factoryTicket').fill(challenge);
- await page.locator('#factorySsid').fill('My WiFi');
+ await page.locator('#factoryTicket').fill(challenge+'\nNETS.4f6c64204e6574.4d792057694669:-30:1,4f70656e:-75:0');
+ assert.equal(await page.locator('#factoryCurrentNetwork').textContent(),'Old Net');
+ await page.locator('#factoryNetworkChoice').selectOption('My WiFi');
+ assert.equal(await page.locator('#factorySsid').inputValue(),'My WiFi');
  await page.locator('#factoryWifiPassword').fill('test-password');
  await page.locator('#factoryBuildWifi').click();
  await page.waitForFunction(()=>!document.getElementById('factoryWifiBundleLabel').hidden);
@@ -74,7 +76,7 @@ try{
  assert.equal(decrypt(await page.locator('#hotspotBundle').inputValue(),'claim'),'OWN BCDFGHJK CLOUD '+token+' '+origin);
  await page.locator('#hotspotCheck').click();
  await page.waitForFunction(()=>document.getElementById('hotspotStatus').textContent.includes('Waiting for a fresh'));
- relay.health={firmwareVersion:'0.1.16',lastCloudContact:Date.now(),wifiConnected:true};
+ relay.health={firmwareVersion:'0.1.17',lastCloudContact:Date.now(),wifiConnected:true};
  relay.lastSeen=Date.now();
  await page.locator('#hotspotCheck').click();
  await page.waitForFunction(()=>document.getElementById('hotspotStatus').textContent.includes('Relay online'));

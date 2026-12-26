@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {pbkdf2Sync,createHmac,createDecipheriv,createECDH,createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {hotspotPassword,verifyHotspotTicket,buildHotspotPackage,parseHotspotTicket,factoryHotspotPassword,factorySession,factoryWifiPackage,verifyFactoryWifi,factoryClaimPackage} from '../src/relay-hotspot.js';
+import {hotspotPassword,verifyHotspotTicket,buildHotspotPackage,parseHotspotTicket,factoryHotspotPassword,factoryTicket,parseFactoryDiscovery,factorySession,factoryWifiPackage,verifyFactoryWifi,factoryClaimPackage} from '../src/relay-hotspot.js';
 const code='BCDF-GHJK',id='AABBCCDDEEFF',nonce='0123456789abcdef0123456789abcdef';
 const key=pbkdf2Sync(code.replace('-',''),'TroutSense relay hotspot v1',120000,32,'sha256');
 const hmac=message=>createHmac('sha256',key).update(message).digest();
@@ -57,4 +57,15 @@ test('factory setup derives a public discovery password and encrypts both phases
  const proof='TSW2.'+nonce+'.'+createHmac('sha256',k).update('TroutSense WiFi connected v2|'+id+'|'+nonce).digest('hex');
  assert.deepEqual(await verifyFactoryWifi(session,proof),{id});
  assert.equal(decrypt(await factoryClaimPackage(session,proof,code,origin,token),'claim'),'OWN BCDFGHJK CLOUD '+token+' '+origin);
+});
+
+test('factory discovery shows saved and available networks while retaining the challenge',async()=>{
+ const device=createECDH('prime256v1');device.generateKeys();
+ const challenge='TS2.'+id+'.'+nonce+'.'+device.getPublicKey('hex');
+ const value=challenge+'\nNETS.4d792057694669.4d792057694669:-30:1,4f70656e:-75:0';
+ assert.deepEqual(parseFactoryDiscovery(value),{current:'My WiFi',networks:[{ssid:'My WiFi',rssi:-30,secured:true},{ssid:'Open',rssi:-75,secured:false}]});
+ assert.deepEqual(parseFactoryDiscovery(challenge),{current:'',networks:[]});
+ assert.deepEqual(factoryTicket(value),factoryTicket(challenge));
+ assert.equal((await factorySession(value,id)).id,id);
+ assert.throws(()=>parseFactoryDiscovery(challenge+'\nNETS..bad'),/Invalid network list/);
 });
