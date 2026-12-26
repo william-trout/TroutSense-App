@@ -5,7 +5,7 @@ import {sensorAuthorization,commandProof} from '../src/sensor-auth.js';
 const mac='123456789ABC',domain=Buffer.from('TS-SENSOR-GRANT-1');
 const keys=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
 const storage=()=>{const m=new Map();return {getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)};};
-function hardware(){
+function hardware(factoryCapable=true){
  let privateKey,publicKey,challenge,active,key,last,stage,pending;
  function reboot(){privateKey=createECDH('prime256v1');publicKey=privateKey.generateKeys();challenge=randomBytes(16);active=Buffer.alloc(16);key=null;last=0;stage=Buffer.alloc(0);pending=null;}
  reboot();
@@ -19,7 +19,7 @@ function hardware(){
    active=challenge;challenge=randomBytes(16);last=0;
   }else if(b[0]===2&&stage.length===39){
    pending=Buffer.from(stage);
-   if(pending[0]===0x30){assert(check(0x30,Buffer.alloc(0)));key=null;active=Buffer.alloc(16);last=0;}
+   if(pending[0]===0x30||(factoryCapable&&pending[0]===0x31)){assert(check(pending[0],Buffer.alloc(0)));key=null;active=Buffer.alloc(16);last=0;}
   }
  }};
  function check(target,payload){
@@ -58,4 +58,22 @@ test('proof is bound to operation, payload, nonce and counter',async()=>{
  const key='11'.repeat(32),nonce='22'.repeat(16),b=Uint8Array.of(10);
  const a=await commandProof(key,nonce,1,0x15,b);
  for(const p of [[key,nonce,2,0x15,b],[key,'33'.repeat(16),1,0x15,b],[key,nonce,1,0x12,b],[key,nonce,1,0x15,Uint8Array.of(11)]])assert.notDeepEqual(await commandProof(...p),a);
+});
+
+test('factory release requires acknowledgement and a new sensor public key after reboot',async()=>{
+ const hw=hardware(),store=storage();let released=false;
+ const fetcher=async(url,opts)=>{
+  const p=JSON.parse(opts.body);if(url.endsWith('/release')){released=true;return Response.json({ok:true});}
+  const msg=Buffer.concat([domain,Buffer.from(mac,'hex'),Buffer.from(p.challenge,'hex'),Buffer.from(p.sensorPublic,'hex'),Buffer.from(p.clientPublic,'hex')]);
+  return Response.json({signature:sign('sha256',msg,{key:keys.privateKey,dsaEncoding:'ieee-p1363'}).toString('hex')});
+ };
+ const auth=sensorAuthorization({url:'https://test.invalid',storage:store,fetcher});
+ await auth.connect(hw.io,mac,{claim:true,code:'TEST-CODE'});
+ await auth.factoryReset(mac,hw.io);
+ await assert.rejects(auth.release(mac),/clear its authorization/);
+ await assert.rejects(auth.confirmFactoryReset(mac,hw.io),/not confirmed/);assert.equal(released,false);
+ hw.reboot();await auth.confirmFactoryReset(mac,hw.io);await auth.release(mac);assert.equal(released,true);
+ const legacy=hardware(false),legacyAuth=sensorAuthorization({url:'https://test.invalid',storage:storage(),fetcher});
+ await legacyAuth.connect(legacy.io,mac,{claim:true,code:'TEST-CODE'});
+ await assert.rejects(legacyAuth.factoryReset(mac,legacy.io),/did not acknowledge/);
 });

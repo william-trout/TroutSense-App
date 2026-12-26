@@ -13,6 +13,8 @@ test('calibration instructions are collapsible; both distances remain on the sam
 });
 test('relay release completes on the server before discarding local registration',()=>{
  const handler=app.slice(app.indexOf("$('removeRelay').onclick="),app.indexOf('function tankGraphic'));
- assert.match(handler,/await demoCloud\.releaseRelay\(id,prior\.claimedAt\);\s*relays=relays\.filter/);
+ assert.match(handler,/const release=await demoCloud\.releaseRelay\(id,prior\.claimedAt\);/);
+ assert.ok(handler.indexOf('if(release.pending)')<handler.indexOf('relays=relays.filter'));
+ assert.match(handler,/Factory reset pending|factory reset pending/);
  assert.match(handler,/Sign in to the relay’s Cloud account before removing it/);
 });
