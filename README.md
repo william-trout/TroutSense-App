@@ -10,3 +10,16 @@ See docs/FIRMWARE.md and docs/BUILD.md for compatibility, outstanding changes an
 
 ## Demonstration mode (v0.1.1)
 Tap **Demo mode** in the header to simulate three RV tanks without a sensor or cloud connection. The fresh tank drains; gray and black fill, then reverse to clear alerts. Demo-only clock advances ten minutes every five seconds. Pause, advance one reading, reset or exit. Simulated readings and alerts are memory-only and never use BLE, email, notification or cloud ingestion paths.
+
+
+### Network-first relay preview (0.1.162)
+
+The dedicated Cloud-linked PWA preview at https://troutsense-preview.pages.dev/ builds exclusively from `feature/network-first-relay`; the public Android APK and main branch are unchanged.
+
+1. With the relay 0.1.18 test firmware, join its setup hotspot. Obtain the relay-specific Wi-Fi password from the USB flasher's factory-hotspot command if this is an initial flash. No account or ownership code is required at this stage.
+2. Select a Wi-Fi network on the relay's local setup page, enter its password and copy the Relay Setup ID. Rejoin your normal network. The relay saves Wi-Fi across restarts.
+3. In the preview PWA, select Add Relay, create or sign in to a Cloud account, and enter the Relay Setup ID and printed ownership code. No second hotspot connection is required.
+4. With a relay present, discover and claim nearby sensors via the relay; sensor 0.1.20 is required for confirmed factory reset on removal. Without a relay, the Android direct-BLE workflow remains optional, with optional Cloud sync.
+5. Wait for hardware confirmation when removing a relay or sensor before reusing its ownership code. An offline device cannot be confirmed reset.
+
+This branch is a hardware-test preview, not a released APK or production firmware.
