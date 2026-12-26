@@ -37,7 +37,7 @@ try{
    const body=req.postDataJSON();assert.equal(body.relayId,id);assert.equal(body.ownershipCode,'BCDFGHJK');assert.equal(body.physical,true);assert.equal(body.buttonClaim,'a'.repeat(32));assert.equal(body.pairingCode,undefined);
    account.relayIds=[id];relay={relayId:id,name:'My Relay',claimedAt:Date.now(),tankIds:[],health:null,lastSeen:null};
    data={account,claim:{relayId:id,networkPaired:true}};
-  }else if(path==='/relays/'+id+'/nearby'&&m==='GET')data={sensors:++nearbyCalls===1?[]:[{sensorMac:'AA:BB:CC:DD:EE:FF',rssi:-35,observedAt:Date.now()}]};
+  }else if(path==='/relays/'+id+'/nearby'&&m==='GET')data={observedAt:Date.now(),sensors:++nearbyCalls===1?[]:[{sensorMac:'AA:BB:CC:DD:EE:FF',rssi:-35,observedAt:Date.now()}]};
   else if(path==='/relays'&&m==='GET')data={relays:relay?[relay]:[]};
   else if(path==='/configuration'&&m==='GET'){if(configUnavailable){await route.fulfill({status:503,headers,json:{error:{message:'Tank configuration temporarily unavailable'}}});return;}data={revision,tanks:configTanks};}
   else if(path==='/configuration'&&m==='PUT'){configTanks=req.postDataJSON().tanks;revision++;data={ok:true,revision};}
@@ -97,6 +97,7 @@ try{
  assert.equal(await page.locator('#relayDiscoveryLabel').isVisible(),false);
  assert.match(await page.locator('#relayDiscoveryHelp').innerText(),/Using Bluetooth on My Relay/);
  await page.locator('#relayDiscoverSensors').click();
+ await page.waitForFunction(()=>document.getElementById('relayDiscoverStatus').textContent.includes('Relay scan received; waiting for a sensor'));
  await page.waitForFunction(()=>document.getElementById('relayDiscoveryResults').textContent.includes('AA:BB:CC:DD:EE:FF'));
  assert.ok(requests.includes('GET /relays/'+id+'/nearby'));
  await page.locator('#relayDiscoveryResults').getByRole('button',{name:'Set Up Tank'}).click();

@@ -27,6 +27,7 @@ import * as realTransport from './ble.js';
 import {bluetoothAction,bluetoothBusy,bluetoothScope,configureBluetoothSessions} from './bluetooth-session.js';
 import {ownershipCode} from './relay-secure.js';
 import {sensorAuthorization} from './sensor-auth.js';
+import {relayDiscoveryMessage} from './relay-discovery.js';
 import {hotspotPassword,verifyHotspotTicket,buildHotspotPackage,factoryHotspotPassword,factoryTicket,parseFactoryDiscovery,factorySession,factoryWifiPackage,verifyFactoryWifi,factoryClaimPackage} from './relay-hotspot.js';
 import {hex,unhex,imageState,newer,validateManifest,verifyImage,MODEL} from './smp.js';
 import {requestFirmwareRestart,reconnectFirmware,verifyAndConfirmFirmware,firmwareDecision} from './firmware-update.js';
@@ -733,25 +734,29 @@ $('relayDiscoverSensors').onclick=()=>run(async()=>{
  if(!id||!owner||!demoCloud.owned(id))throw Error('Connect to Cloud and register a relay first.');
  discoveryBusy=true;$('relayDiscoverSensors').disabled=true;$('relayDiscoveryChoice').disabled=true;
  const statusEl=$('relayDiscoverStatus'),root=$('relayDiscoveryResults');
- relayDiscoveryData=null;root.replaceChildren();statusEl.textContent='Searching for nearby sensors through your relay…';
+ relayDiscoveryData=null;root.replaceChildren();
+ const started=Date.now(),deadline=started+75000;
+ let data=null,lastError=null;
+ const current=()=>owner===demoCloud?.active&&demoCloud?.signedIn&&$('relayDiscoveryChoice').value===id;
+ const tick=()=>{if(current())statusEl.textContent=relayDiscoveryMessage(data,{elapsed:Math.floor((Date.now()-started)/1000),error:lastError});};
+ tick();const timer=setInterval(tick,1000);
  try{
-  // The relay publishes its continuous Bluetooth scan every 30 seconds.
-  // Give a newly powered sensor time to show up instead of returning an empty
-  // list immediately; never start the phone's Bluetooth scanner here.
-  const deadline=Date.now()+35000;
-  let data;
+  // A sensor can sleep for 30 seconds and the relay uploads its discovery list
+  // every 30 seconds. Wait across both cycles, with bounded network requests.
   do{
-   assertSensorAccount(owner);
-   data=await demoCloud.nearbySensors(id);
-   assertSensorAccount(owner);
-   if(data.sensors?.length||Date.now()>=deadline)break;
-   await new Promise(r=>setTimeout(r,2000));
-  }while(true);
-  if($('relayDiscoveryChoice').value!==id)return;
-  relayDiscoveryData={id,owner,sensors:data.sensors??[]};
+   assertSensorAccount(owner);if(!current())return;
+   const abort=new AbortController(),timeout=setTimeout(()=>abort.abort(),Math.min(8000,Math.max(1,deadline-Date.now())));
+   try{data=await demoCloud.nearbySensors(id,{signal:abort.signal});lastError=null;}
+   catch(error){if(error.status===401||error.status===403)throw error;lastError=error.message??String(error);}
+   finally{clearTimeout(timeout);}
+   assertSensorAccount(owner);if(!current())return;
+   if(data?.sensors?.length||Date.now()>=deadline)break;
+   tick();await new Promise(r=>setTimeout(r,Math.min(2000,Math.max(0,deadline-Date.now()))));
+  }while(Date.now()<deadline);
+  relayDiscoveryData={id,owner,sensors:data?.sensors??[]};
   renderRelayDiscoveryResults();
-  statusEl.textContent=data.sensors?.length?data.sensors.length+' nearby sensor(s)':'No nearby sensors reported. Keep the sensor powered and within range of the relay, then search again.';
- }catch(e){statusEl.textContent=e.message??String(e);}finally{discoveryBusy=false;renderRelayDiscovery();}
+  statusEl.textContent=relayDiscoveryMessage(data,{done:true,error:lastError});
+ }catch(e){if(current())statusEl.textContent=e.message??String(e);}finally{clearInterval(timer);discoveryBusy=false;renderRelayDiscovery();}
 });
 $('hotspotFactory').onchange=()=>{hotspotClear();hotspotNotice('');};
 $('factoryPassword').onclick=()=>hotspotAction(async()=>{

@@ -23,8 +23,8 @@ export class DemoCloud {
  get online(){return this.#api.online;}
  set online(value){this.#api.online=!!value;}
  get activity(){return this.#api.activity.slice();}
- #request(method,path,body=null,{url=this.#account?.url,bearer=this.#session,now}={}){
-  const result=this.#api.request({url,method,path:API_PREFIX+path,body,bearer,now});
+ #request(method,path,body=null,{url=this.#account?.url,bearer=this.#session,now,signal}={}){
+  const result=this.#api.request({url,method,path:API_PREFIX+path,body,bearer,now,...(signal?{signal}:{})});
   return result instanceof Promise?result.then(receive):receive(result);
  }
   #adopt(data){++this.#relayRefresh;this.#session=data.sessionToken;this.#account=data.account;this.#events=[];this.#eventsLoaded=false;this.#alertStates={};this.#relayState.clear();this.#config.clear();for(const id of data.account.relayIds)this.#registered.set(id,{url:data.account.url,owner:data.account.id});}
@@ -56,7 +56,7 @@ export class DemoCloud {
  relayButtonStatus(requestId){return this.#request('POST','/relay-discovery',{action:'status',requestId});}
  cancelRelayButton(requestId){return this.#request('POST','/relay-discovery',{action:'cancel',requestId});}
  networkButtonClaim(id,code,buttonClaim){return map(this.#request('POST','/relay-claims',{relayId:id,ownershipCode:code,physical:true,buttonClaim}),x=>{this.#account=x.account;this.#adoptClaim(x.claim);return x.claim;});}
- nearbySensors(id){return this.#request('GET','/relays/'+id+'/nearby');}
+ nearbySensors(id,{signal}={}){return this.#request('GET','/relays/'+id+'/nearby',null,{signal});}
  sensorExchange(id,body){return this.#request('POST','/relays/'+id+'/sensor-exchange',body);}
  sensorExchangeState(id){return this.#request('GET','/relays/'+id+'/sensor-exchange');}
  sensorOwnership(action,body){return this.#request('POST','/sensor-ownership/'+action,body);}
