@@ -52,7 +52,7 @@ test('factory setup derives a public discovery password and encrypts both phases
  const shared=dev.computeSecret(Buffer.from(session.client,'hex'));
  const k=createHmac('sha256',shared).update('TroutSense setup v2|'+id+'|'+nonce).digest();
  function decrypt(text,phase){const [prefix,n,pub,i,t,c]=text.split('.');assert.equal(prefix,'TS2');assert.equal(n,nonce);assert.equal(pub,session.client);const d=createDecipheriv('aes-256-gcm',k,Buffer.from(i,'hex'));d.setAAD(Buffer.from(id+'|'+nonce+'|'+phase));d.setAuthTag(Buffer.from(t,'hex'));return Buffer.concat([d.update(Buffer.from(c,'hex')),d.final()]).toString();}
- const wifi=await factoryWifiPackage(session,'My WiFi','test-password');assert.equal(decrypt(wifi,'wifi'),'WIFI 4d792057694669 746573742d70617373776f7264');assert.throws(()=>decrypt(wifi,'claim'));
+ const wifi=await factoryWifiPackage(session,'My WiFi','test-password');assert.equal(decrypt(wifi,'wifi'),'WIFI 4d792057694669 746573742d70617373776f7264');assert.throws(()=>decrypt(wifi,'claim'));assert.equal(decrypt(await factoryWifiPackage(session,'','',true),'wifi'),'RESUME');
  await assert.rejects(factoryClaimPackage(session,'bad',code,origin,token),/connection proof/);
  const proof='TSW2.'+nonce+'.'+createHmac('sha256',k).update('TroutSense WiFi connected v2|'+id+'|'+nonce).digest('hex');
  assert.deepEqual(await verifyFactoryWifi(session,proof),{id});

@@ -74,7 +74,8 @@ async function factoryEnvelope(session,phase,clear,iv=crypto.getRandomValues(new
  const sealed=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode(session.id+'|'+session.nonce+'|'+phase),tagLength:128},aes,enc.encode(clear)));
  return ['TS2',session.nonce,session.client,toHex(iv),toHex(sealed.slice(-16)),toHex(sealed.slice(0,-16))].join('.');
 }
-export async function factoryWifiPackage(session,ssid,pwd){
+export async function factoryWifiPackage(session,ssid,pwd,resume=false){
+ if(resume)return factoryEnvelope(session,'wifi','RESUME');
  const s=enc.encode(ssid),p=enc.encode(pwd);
  if(!s.length||s.length>32||s.includes(0)||p.length>63||p.includes(0)||(p.length&&p.length<8))throw Error('Enter a 1–32 byte Wi-Fi network name and a valid password (8–63 bytes, or blank for an open network).');
  return factoryEnvelope(session,'wifi','WIFI '+toHex(s)+' '+(p.length?toHex(p):'-'));
