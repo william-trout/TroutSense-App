@@ -59,3 +59,6 @@ Cloud verification remain required before release.
 
 ## Factory reset (0.1.15 / PWA 0.1.159)
 Blank relays advertise immediately without a previously programmed ownership code. Use USB Flasher 0.5.11, Show Factory Hotspot Password, to join its randomly protected initial AP and initialize a new Cloud-issued code in the local portal. It then restarts into the normal code-protected setup. The temporary password is independent of the previous owner. Cloud release is still required for transfers, and sensor transfer must be tested separately.
+
+## Factory setup revision 0.1.160 / 0.1.16
+No factory ownership code or USB password is required. The MAC-derived AP password is public setup convenience, not authentication. The app sends the Wi-Fi credentials inside an ephemeral ECDH/AES-GCM package. After an authenticated Wi-Fi-connected proof, the app claims the device through the existing account API and sends a second encrypted package containing the user-supplied code and relay-only token. This preview still needs production review against active local impersonation; no unique manufacturing secret is available. Existing initialized devices may reuse the released printed code using the legacy protected setup route.

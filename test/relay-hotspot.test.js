@@ -1,8 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {pbkdf2Sync,createHmac,createDecipheriv} from 'node:crypto';
+import {pbkdf2Sync,createHmac,createDecipheriv,createECDH,createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {hotspotPassword,verifyHotspotTicket,buildHotspotPackage,parseHotspotTicket} from '../src/relay-hotspot.js';
+import {hotspotPassword,verifyHotspotTicket,buildHotspotPackage,parseHotspotTicket,factoryHotspotPassword,factorySession,factoryWifiPackage,verifyFactoryWifi,factoryClaimPackage} from '../src/relay-hotspot.js';
 const code='BCDF-GHJK',id='AABBCCDDEEFF',nonce='0123456789abcdef0123456789abcdef';
 const key=pbkdf2Sync(code.replace('-',''),'TroutSense relay hotspot v1',120000,32,'sha256');
 const hmac=message=>createHmac('sha256',key).update(message).digest();
@@ -42,4 +42,19 @@ test('hotspot app registers only after verifying ownership and never invokes Blu
  assert.doesNotMatch(wizard,/realBle\.|navigator\.bluetooth|saveRelaySettings\(/);
  assert.match(wizard,/last<pending.after/);
  assert.match(wizard,/forgetPhysicalCredential\(id\)/);
+});
+
+test('factory setup derives a public discovery password and encrypts both phases; proof required before claim',async()=>{
+ const dev=createECDH('prime256v1');dev.generateKeys();
+ const challenge='TS2.'+id+'.'+nonce+'.'+dev.getPublicKey('hex');
+ assert.equal(await factoryHotspotPassword('TroutSense-Setup-'+id),createHash('sha256').update('TroutSense setup WiFi v2|'+id).digest('hex').slice(0,20));
+ const session=await factorySession(challenge,id);
+ const shared=dev.computeSecret(Buffer.from(session.client,'hex'));
+ const k=createHmac('sha256',shared).update('TroutSense setup v2|'+id+'|'+nonce).digest();
+ function decrypt(text,phase){const [prefix,n,pub,i,t,c]=text.split('.');assert.equal(prefix,'TS2');assert.equal(n,nonce);assert.equal(pub,session.client);const d=createDecipheriv('aes-256-gcm',k,Buffer.from(i,'hex'));d.setAAD(Buffer.from(id+'|'+nonce+'|'+phase));d.setAuthTag(Buffer.from(t,'hex'));return Buffer.concat([d.update(Buffer.from(c,'hex')),d.final()]).toString();}
+ const wifi=await factoryWifiPackage(session,'My WiFi','test-password');assert.equal(decrypt(wifi,'wifi'),'WIFI 4d792057694669 746573742d70617373776f7264');assert.throws(()=>decrypt(wifi,'claim'));
+ await assert.rejects(factoryClaimPackage(session,'bad',code,origin,token),/connection proof/);
+ const proof='TSW2.'+nonce+'.'+createHmac('sha256',k).update('TroutSense WiFi connected v2|'+id+'|'+nonce).digest('hex');
+ assert.deepEqual(await verifyFactoryWifi(session,proof),{id});
+ assert.equal(decrypt(await factoryClaimPackage(session,proof,code,origin,token),'claim'),'OWN BCDFGHJK CLOUD '+token+' '+origin);
 });

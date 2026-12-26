@@ -42,7 +42,8 @@ try{
  await page.goto(base);
  await page.locator('#myRelaysPanel > summary').click();
  await page.locator('#addRelayHotspot').click();
- await page.locator('#hotspotCode').fill(code);
+ await page.locator('#hotspotFactory').uncheck();
+ await page.locator('#hotspotLegacyCode').fill(code);
  await page.locator('#hotspotPassword').click();
  await page.waitForFunction(()=>!document.getElementById('hotspotPasswordLabel').hidden);
  assert.equal(await page.locator('#hotspotPasswordValue').inputValue(),mac('TroutSense hotspot WiFi v1').subarray(0,10).toString('hex'));

@@ -46,3 +46,47 @@ export async function buildHotspotPackage(ticket,code,origin,token,iv=crypto.get
   return ['TSB1',nonce,toHex(iv),toHex(sealed.slice(-16)),toHex(sealed.slice(0,-16))].join('.');
  }finally{key.fill(0);encryptionKey?.fill(0);}
 }
+
+export function factoryRelayId(value){
+ const id=String(value??'').trim().replace(/^TroutSense-Setup-/i,'').replaceAll(':','').replaceAll('-','').toUpperCase();
+ if(!/^[A-F0-9]{12}$/.test(id)||/^02/.test(id)||id==='000000000000')throw Error('Enter the full relay ID from its TroutSense-Setup Wi-Fi network.');
+ return id;
+}
+export async function factoryHotspotPassword(value){
+ const id=factoryRelayId(value);
+ return toHex(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode('TroutSense setup WiFi v2|'+id))).slice(0,10));
+}
+export function factoryTicket(value){
+ const m=String(value??'').trim().match(/^TS2\.([A-F0-9]{12})\.([a-f0-9]{32})\.(04[a-f0-9]{128})$/);
+ if(!m)throw Error('Copy the complete factory setup challenge from the relay hotspot.');
+ return {id:factoryRelayId(m[1]),nonce:m[2],pub:m[3]};
+}
+export async function factorySession(value,expectedId){
+ const {id,nonce,pub}=factoryTicket(value);
+ if(id!==factoryRelayId(expectedId))throw Error('The challenge is for a different relay.');
+ const peer=await crypto.subtle.importKey('raw',fromHex(pub),{name:'ECDH',namedCurve:'P-256'},false,[]);
+ const pair=await crypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},true,['deriveBits']);
+ const secret=new Uint8Array(await crypto.subtle.deriveBits({name:'ECDH',public:peer},pair.privateKey,256));
+ try{return {id,nonce,pub,client:toHex(new Uint8Array(await crypto.subtle.exportKey('raw',pair.publicKey))),key:await mac(secret,'TroutSense setup v2|'+id+'|'+nonce)};}finally{secret.fill(0);}
+}
+async function factoryEnvelope(session,phase,clear,iv=crypto.getRandomValues(new Uint8Array(12))){
+ const aes=await crypto.subtle.importKey('raw',session.key,'AES-GCM',false,['encrypt']);
+ const sealed=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode(session.id+'|'+session.nonce+'|'+phase),tagLength:128},aes,enc.encode(clear)));
+ return ['TS2',session.nonce,session.client,toHex(iv),toHex(sealed.slice(-16)),toHex(sealed.slice(0,-16))].join('.');
+}
+export async function factoryWifiPackage(session,ssid,pwd){
+ const s=enc.encode(ssid),p=enc.encode(pwd);
+ if(!s.length||s.length>32||s.includes(0)||p.length>63||p.includes(0)||(p.length&&p.length<8))throw Error('Enter a 1–32 byte Wi-Fi network name and a valid password (8–63 bytes, or blank for an open network).');
+ return factoryEnvelope(session,'wifi','WIFI '+toHex(s)+' '+(p.length?toHex(p):'-'));
+}
+export async function verifyFactoryWifi(session,proof){
+ if(!session)throw Error('Prepare the encrypted Wi-Fi package first.');
+ const expected='TSW2.'+session.nonce+'.'+toHex(await mac(session.key,'TroutSense WiFi connected v2|'+session.id+'|'+session.nonce));
+ if(String(proof??'').trim()!==expected)throw Error('Join the relay Wi-Fi, wait for its network connection, then copy the matching connection proof.');
+ return {id:session.id};
+}
+export async function factoryClaimPackage(session,proof,code,origin,token){
+ await verifyFactoryWifi(session,proof);
+ if(!ORIGINS.has(origin)||!/^[a-f0-9]{64}$/.test(token))throw Error('Invalid relay-only Cloud credential.');
+ return factoryEnvelope(session,'claim','OWN '+ownershipCode(code)+' CLOUD '+token+' '+origin);
+}

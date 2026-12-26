@@ -26,7 +26,7 @@ import {fields,defaults,decodeDetector,encodeDetector} from './detector.js';
 import * as realTransport from './ble.js';
 import {bluetoothAction,bluetoothBusy,bluetoothScope,configureBluetoothSessions} from './bluetooth-session.js';
 import {ownershipCode} from './relay-secure.js';
-import {hotspotPassword,verifyHotspotTicket,buildHotspotPackage} from './relay-hotspot.js';
+import {hotspotPassword,verifyHotspotTicket,buildHotspotPackage,factoryHotspotPassword,factorySession,factoryWifiPackage,verifyFactoryWifi,factoryClaimPackage} from './relay-hotspot.js';
 import {hex,unhex,imageState,newer,validateManifest,verifyImage,MODEL} from './smp.js';
 import {requestFirmwareRestart,reconnectFirmware,verifyAndConfirmFirmware,firmwareDecision} from './firmware-update.js';
 import {createDemo,DEMO_INTERVAL,DEMO_MINUTES_PER_STEP} from './demo.js';
@@ -397,7 +397,10 @@ function renderRelays(){
 // The relay receives its own scoped credential, authenticated and encrypted to
 // the fresh setup challenge. No existing tank assignments are changed here.
 const hotspotPendingKey='troutsense.hotspot.pending';
-let hotspotBusy=false;
+let hotspotBusy=false,factorySessionState=null;
+function clearFactorySession(){factorySessionState?.key.fill(0);factorySessionState=null;}
+function factoryMode(){return $('hotspotFactory').checked;}
+function renderFactoryMode(){$('factoryFields').hidden=!factoryMode();$('factoryOwnershipLabel').hidden=!factoryMode();$('legacyFields').hidden=factoryMode();}
 function readHotspotPending(){try{return JSON.parse(sessionStorage.getItem(hotspotPendingKey)||'null');}catch{return null;}}
 function writeHotspotPending(row){try{if(row)sessionStorage.setItem(hotspotPendingKey,JSON.stringify(row));else sessionStorage.removeItem(hotspotPendingKey);}catch{}}
 function hotspotNotice(message){$('hotspotStatus').textContent=message;}
@@ -406,8 +409,10 @@ function hotspotAccountFields(){
  $('hotspotAccountStatus').textContent=demoCloud?.signedIn?'Signed in as '+demoCloud.account.name:'Connect to your Cloud account to register the relay.';
 }
 function hotspotClear(){
- for(const id of ['hotspotCode','hotspotTicket','hotspotPasswordValue','hotspotBundle','hotspotUsername','hotspotEmail','hotspotAccountPassword'])$(id).value='';
- for(const id of ['hotspotPasswordLabel','hotspotCopyPassword','hotspotBundleLabel','hotspotCopyBundle'])$(id).hidden=true;
+ clearFactorySession();
+ for(const id of ['factoryId','factoryTicket','factorySsid','factoryWifiPassword','factoryPasswordValue','factoryWifiBundle','factoryProof','hotspotLegacyCode','hotspotCode','hotspotTicket','hotspotPasswordValue','hotspotBundle','hotspotUsername','hotspotEmail','hotspotAccountPassword'])$(id).value='';
+ for(const id of ['factoryPasswordLabel','factoryCopyPassword','factoryWifiBundleLabel','factoryCopyWifi','hotspotPasswordLabel','hotspotCopyPassword','hotspotBundleLabel','hotspotCopyBundle'])$(id).hidden=true;
+ renderFactoryMode();
 }
 function openHotspot(){
  if(!realAccountMode||hotspotBusy)return;
@@ -429,22 +434,37 @@ async function copyHotspot(id){
  catch{$(id).focus();$(id).select();hotspotNotice('Select and copy the displayed text.');}
 }
 $('addRelayHotspot').onclick=openHotspot;
+$('hotspotFactory').onchange=()=>{hotspotClear();hotspotNotice('');};
+$('factoryPassword').onclick=()=>hotspotAction(async()=>{
+ $('factoryPasswordValue').value=await factoryHotspotPassword($('factoryId').value);
+ $('factoryPasswordLabel').hidden=$('factoryCopyPassword').hidden=false;
+});
+$('factoryCopyPassword').onclick=()=>copyHotspot('factoryPasswordValue');
+$('factoryCopyWifi').onclick=()=>copyHotspot('factoryWifiBundle');
+$('factoryId').oninput=$('factoryTicket').oninput=()=>{clearFactorySession();$('factoryWifiBundle').value=$('factoryProof').value='';$('factoryWifiBundleLabel').hidden=$('factoryCopyWifi').hidden=true;};
+$('factoryBuildWifi').onclick=()=>hotspotAction(async()=>{
+ if(!factorySessionState)factorySessionState=await factorySession($('factoryTicket').value,$('factoryId').value);
+ $('factoryWifiBundle').value=await factoryWifiPackage(factorySessionState,$('factorySsid').value,$('factoryWifiPassword').value);
+ $('factoryWifiPassword').value='';$('factoryProof').value='';
+ $('factoryWifiBundleLabel').hidden=$('factoryCopyWifi').hidden=false;
+ hotspotNotice('Copy the encrypted Wi-Fi package to the relay portal. No ownership code or Cloud registration is needed yet.');
+});
 $('hotspotPassword').onclick=()=>hotspotAction(async()=>{
- $('hotspotPasswordValue').value=await hotspotPassword($('hotspotCode').value);
+ $('hotspotPasswordValue').value=await hotspotPassword($('hotspotLegacyCode').value);
  $('hotspotPasswordLabel').hidden=$('hotspotCopyPassword').hidden=false;
  hotspotNotice('Join the relay setup Wi-Fi using this password.');
 });
 $('hotspotCopyPassword').onclick=()=>copyHotspot('hotspotPasswordValue');
 $('hotspotCopyBundle').onclick=()=>copyHotspot('hotspotBundle');
-$('hotspotCode').oninput=()=>{
+$('hotspotLegacyCode').oninput=()=>{
  $('hotspotPasswordValue').value=$('hotspotBundle').value='';
  for(const id of ['hotspotPasswordLabel','hotspotCopyPassword','hotspotBundleLabel','hotspotCopyBundle'])$(id).hidden=true;
 };
 $('hotspotTicket').oninput=()=>{$('hotspotBundle').value='';$('hotspotBundleLabel').hidden=$('hotspotCopyBundle').hidden=true;};
 $('hotspotPrepare').onclick=()=>hotspotAction(async()=>{
- const code=ownershipCode($('hotspotCode').value),ticket=$('hotspotTicket').value;
- const {id}=await verifyHotspotTicket(ticket,code);
- hotspotNotice('Relay ownership verified. Connecting to Cloud…');
+ const initial=factoryMode(),code=ownershipCode($(initial?'hotspotCode':'hotspotLegacyCode').value),ticket=$('hotspotTicket').value,proof=$('factoryProof').value;
+ const {id}=initial?await verifyFactoryWifi(factorySessionState,proof):await verifyHotspotTicket(ticket,code);
+ hotspotNotice(initial?'Relay Wi-Fi connection verified. Connecting to Cloud…':'Relay ownership verified. Connecting to Cloud…');
  if(!demoCloud.signedIn){
   const user=$('hotspotUsername').value.trim(),password=$('hotspotAccountPassword').value,email=$('hotspotEmail').value.trim();
   if(!validUsername(user)||!validLoginPassword(password))throw Error('Enter a valid Cloud username and password.');
@@ -465,7 +485,7 @@ $('hotspotPrepare').onclick=()=>hotspotAction(async()=>{
  try{
   const token=await demoCloud.physicalCredential(id,code);
   if(owner!==demoCloud.active)throw Error('Cloud account changed. Restart setup.');
-  $('hotspotBundle').value=await buildHotspotPackage(ticket,code,deployment.cloudUrl,token);
+  $('hotspotBundle').value=initial?await factoryClaimPackage(factorySessionState,proof,code,deployment.cloudUrl,token):await buildHotspotPackage(ticket,code,deployment.cloudUrl,token);
   writeHotspotPending({id,owner,after});
  }finally{demoCloud.forgetPhysicalCredential(id);}
  $('hotspotBundleLabel').hidden=$('hotspotCopyBundle').hidden=false;
@@ -478,7 +498,7 @@ $('hotspotCheck').onclick=()=>hotspotAction(async()=>{
  await demoCloud.refreshRelays();
  const relay=demoCloud.relayState(pending.id),health=relay?.health;
  const last=Number(new Date(health?.lastCloudContact??relay?.lastSeen??0));
- if(!relay||!health||!Number.isFinite(last)||last<pending.after||!['0.1.14','0.1.15'].includes(health.firmwareVersion)){
+ if(!relay||!health||!Number.isFinite(last)||last<pending.after||!['0.1.14','0.1.15','0.1.16'].includes(health.firmwareVersion)){
   hotspotNotice('Waiting for a fresh hotspot-test firmware Cloud health report. Make sure the relay joined your network, then check again.');return;
  }
  writeHotspotPending(null);hotspotClear();
