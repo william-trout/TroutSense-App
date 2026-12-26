@@ -51,6 +51,11 @@ export class DemoCloud {
   this.#adopt(data);await this.#remember();this.#adoptClaim(data.claim);this.#emailVerification=data.emailVerification??null;return this.account;
  }
  networkClaim(id,code,pairingCode){return map(this.#request('POST','/relay-claims',{relayId:id,ownershipCode:code,physical:true,pairingCode}),x=>{this.#account=x.account;this.#adoptClaim(x.claim);return x.claim;});}
+ networkRelays(){return this.#request('GET','/relay-discovery');}
+ requestRelayButton(id,code){return this.#request('POST','/relay-discovery',{action:'request',relayId:id,ownershipCode:code});}
+ relayButtonStatus(requestId){return this.#request('POST','/relay-discovery',{action:'status',requestId});}
+ cancelRelayButton(requestId){return this.#request('POST','/relay-discovery',{action:'cancel',requestId});}
+ networkButtonClaim(id,code,buttonClaim){return map(this.#request('POST','/relay-claims',{relayId:id,ownershipCode:code,physical:true,buttonClaim}),x=>{this.#account=x.account;this.#adoptClaim(x.claim);return x.claim;});}
  nearbySensors(id){return this.#request('GET','/relays/'+id+'/nearby');}
  sensorExchange(id,body){return this.#request('POST','/relays/'+id+'/sensor-exchange',body);}
  sensorExchangeState(id){return this.#request('GET','/relays/'+id+'/sensor-exchange');}

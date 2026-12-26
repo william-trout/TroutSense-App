@@ -449,49 +449,94 @@ async function copyHotspot(id){
  try{await navigator.clipboard.writeText(value);hotspotNotice('Copied.');}
  catch{$(id).focus();$(id).select();hotspotNotice('Select and copy the displayed text.');}
 }
-let networkRelayBusy=false,networkRelayPending=null;
+let networkRelayBusy=false,networkRelayPending=null,networkRelayCancelled=false;
+const pairStatus=s=>{$('networkRelayStatus').textContent=s;};
 function networkRelayAccount(){
  $('networkRelayAccountFields').hidden=!!demoCloud?.signedIn;
  $('networkRelayAccountStatus').textContent=demoCloud?.signedIn?'Signed in as '+demoCloud.account.name:'Enter your existing Cloud account or create one.';
+ $('networkRelayFind').textContent=demoCloud?.signedIn?'Find Relays':'Connect to Cloud & Find Relays';
 }
 function openNetworkRelay(){
  if(!realAccountMode||networkRelayBusy)return;
  for(const id of ['networkRelaySetupId','networkRelayCode','networkRelayUser','networkRelayPassword','networkRelayEmail'])$(id).value='';
- $('networkRelayStatus').textContent='';$('networkRelayCheck').hidden=!networkRelayPending;
+ $('networkRelayList').replaceChildren(new Option('Search for relays',''));
+ $('networkRelayManual').open=false;
+ const linked=location.hash.match(/^#relay-setup=([0-9a-f]{12}-[0-9a-f]{16})$/i);
+ if(linked){$('networkRelaySetupId').value=linked[1];$('networkRelayManual').open=true;history.replaceState(null,'',location.pathname+location.search);}
+ pairStatus('');$('networkRelayCheck').hidden=!networkRelayPending;
  networkRelayAccount();$('networkRelayDialog').showModal();
+ if(demoCloud?.signedIn&&!linked)void networkRelayAction(findNetworkRelays);
 }
 $('addRelayHotspot').onclick=openNetworkRelay;
 $('networkRelayLegacy').onclick=()=>{$('networkRelayDialog').close();openHotspot();};
 $('networkRelayClose').onclick=()=>{if(!networkRelayBusy)$('networkRelayDialog').close();};
-$('networkRelayDialog').addEventListener('cancel',e=>{if(networkRelayBusy)e.preventDefault();});
+$('networkRelayCancel').onclick=()=>{networkRelayCancelled=true;pairStatus('Cancelling claim…');};
+$('networkRelayDialog').addEventListener('cancel',e=>{if(networkRelayBusy){e.preventDefault();if(!$('networkRelayCancel').hidden)networkRelayCancelled=true;}});
 async function networkRelayAction(fn){
  if(networkRelayBusy||relaySetupBusy||cloudAccountBusy)return;
- networkRelayBusy=relaySetupBusy=true;const controls=[...$('networkRelayDialog').querySelectorAll('input,button')];const previous=controls.map(x=>x.disabled);controls.forEach(x=>x.disabled=true);
- try{await fn();}catch(e){$('networkRelayStatus').textContent=e.message??String(e);}finally{networkRelayBusy=relaySetupBusy=false;controls.forEach((x,i)=>x.disabled=previous[i]);}
+ networkRelayBusy=relaySetupBusy=true;networkRelayCancelled=false;
+ const controls=[...$('networkRelayDialog').querySelectorAll('input,button,select')].filter(x=>x.id!=='networkRelayCancel');const previous=controls.map(x=>x.disabled);controls.forEach(x=>x.disabled=true);
+ try{await fn();}catch(e){pairStatus(e.message??String(e));}finally{networkRelayBusy=relaySetupBusy=false;controls.forEach((x,i)=>x.disabled=previous[i]);$('networkRelayCancel').hidden=true;}
+}
+async function ensureNetworkRelayAccount(){
+ if(demoCloud.signedIn)return;
+ const user=$('networkRelayUser').value.trim(),password=$('networkRelayPassword').value,email=$('networkRelayEmail').value.trim();
+ if(!validUsername(user)||!validLoginPassword(password))throw Error('Enter a valid Cloud username and password.');
+ if(email&&!validEmail(email))throw Error(EMAIL_RULE);
+ if(remoteRefresh)await remoteRefresh;
+ await demoCloud.connectRelayAccount(deployment.cloudUrl,user,password,email);
+ $('networkRelayPassword').value='';accountConfigSync=null;cloudFormAccount=null;remoteViewer=true;networkRelayAccount();renderCloud();
+}
+async function findNetworkRelays(){
+ pairStatus('Searching for available relays…');
+ await ensureNetworkRelayAccount();
+ const result=await demoCloud.networkRelays(),select=$('networkRelayList');
+ const previous=select.value;select.replaceChildren(new Option('Select a relay',''));
+ for(const r of result.relays??[]){if(/^[0-9A-F]{12}$/i.test(r.relayId))select.add(new Option(r.name,r.relayId));}
+ if([...select.options].some(o=>o.value===previous&&previous))select.value=previous;
+ else if(select.options.length===2)select.selectedIndex=1;
+ pairStatus(select.options.length>1?'Select the relay and enter its ownership code.':'No unclaimed relay found. Confirm the phone and relay are on Wi-Fi, then search again. If they use different internet addresses, use the alternative setup link.');
+}
+$('networkRelayFind').onclick=()=>networkRelayAction(findNetworkRelays);
+async function waitForRelayButton(id,code,owner){
+ const {requestId}=await demoCloud.requestRelayButton(id,code);let confirmed=false;
+ $('networkRelayCancel').hidden=false;pairStatus('Waiting for the relay to receive the claim request…');
+ const deadline=Date.now()+120000;
+ try{
+  while(Date.now()<deadline){
+   if(networkRelayCancelled)throw Error('Claim cancelled.');
+   if(demoCloud.active!==owner)throw Error('Cloud account changed.');
+   const {status}=await demoCloud.relayButtonStatus(requestId);
+   if(status==='confirmed'){confirmed=true;return requestId;}
+   if(status==='expired')throw Error('Confirmation timed out. Try again.');
+   if(status==='ready')pairStatus('Briefly press and release BOOT on the selected relay to confirm. Do not hold it down.');
+   await new Promise(r=>setTimeout(r,1500));
+  }
+  throw Error('Confirmation timed out. Try again.');
+ }finally{if(!confirmed&&demoCloud.active===owner)try{await demoCloud.cancelRelayButton(requestId);}catch{}}
 }
 $('networkRelayForm').onsubmit=e=>{e.preventDefault();void networkRelayAction(async()=>{
- const match=$('networkRelaySetupId').value.trim().match(/^([0-9a-f]{12})-([0-9a-f]{16})$/i);if(!match)throw Error('Enter the Relay Setup ID shown on the relay Wi-Fi page.');
- const id=match[1].toUpperCase(),code=ownershipCode($('networkRelayCode').value);
- if(!demoCloud.signedIn){
-  const user=$('networkRelayUser').value.trim(),password=$('networkRelayPassword').value,email=$('networkRelayEmail').value.trim();
-  if(!validUsername(user)||!validLoginPassword(password))throw Error('Enter a valid Cloud username and password.');
-  if(email&&!validEmail(email))throw Error(EMAIL_RULE);
-  if(remoteRefresh)await remoteRefresh;
-  await demoCloud.connectRelayAccount(deployment.cloudUrl,user,password,email);
-  $('networkRelayPassword').value='';accountConfigSync=null;cloudFormAccount=null;remoteViewer=true;networkRelayAccount();renderCloud();
- }
+ const raw=$('networkRelaySetupId').value.trim(),match=raw.match(/^([0-9a-f]{12})-([0-9a-f]{16})$/i);
+ if(raw&&!match)throw Error('Invalid Relay Setup ID. Use Find Relays or enter the complete setup ID.');
+ const id=match?match[1].toUpperCase():$('networkRelayList').value,code=ownershipCode($('networkRelayCode').value);
+ if(!id)throw Error('Find and select a relay first.');
+ await ensureNetworkRelayAccount();
  const owner=demoCloud.active;
- await demoCloud.networkClaim(id,code,match[2].toLowerCase());
+ if(match)await demoCloud.networkClaim(id,code,match[2].toLowerCase());
+ else{
+  const buttonClaim=await waitForRelayButton(id,code,owner);
+  await demoCloud.networkButtonClaim(id,code,buttonClaim);
+ }
  if(owner!==demoCloud.active)throw Error('Cloud account changed.');
  networkRelayPending={id,owner};$('networkRelayCode').value='';$('networkRelaySetupId').value='';
- $('networkRelayStatus').textContent='Relay registered. Waiting for the relay to confirm its Cloud connection.';$('networkRelayCheck').hidden=false;
+ pairStatus('Relay registered. Waiting for the relay to confirm its Cloud connection.');$('networkRelayCheck').hidden=false;
  remoteViewer=true;await refreshRemoteCloud();
 });};
 $('networkRelayCheck').onclick=()=>networkRelayAction(async()=>{
  const pending=networkRelayPending;if(!pending||pending.owner!==demoCloud.active)throw Error('Connect to the same Cloud account first.');
  await demoCloud.refreshRelays();const r=demoCloud.relayState(pending.id);
- if(!r?.health?.wifiConnected||!r.lastSeen||Date.now()-Number(new Date(r.lastSeen))>120000){$('networkRelayStatus').textContent='Waiting for the relay to report. Keep it powered and connected to Wi-Fi.';return;}
- $('networkRelayStatus').textContent='Relay online · Firmware '+r.health.firmwareVersion;networkRelayPending=null;$('networkRelayCheck').hidden=true;await refreshRemoteCloud();
+ if(!r?.health?.wifiConnected||!r.lastSeen||Date.now()-Number(new Date(r.lastSeen))>120000){pairStatus('Waiting for the relay to report. Keep it powered and connected to Wi-Fi.');return;}
+ pairStatus('Relay online · Firmware '+r.health.firmwareVersion);networkRelayPending=null;$('networkRelayCheck').hidden=true;await refreshRemoteCloud();
 });
 let discoveryBusy=false,relaySensorTarget=null,relaySensorBusy=false;
 const relaySensorAuth=sensorAuthorization({url:deployment.cloudUrl,account:()=>demoCloud?.active,accountRequest:(action,body)=>demoCloud.sensorOwnership(action,body)});

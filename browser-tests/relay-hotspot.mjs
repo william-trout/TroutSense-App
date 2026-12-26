@@ -10,7 +10,7 @@ const mac=s=>createHmac('sha256',key).update(s).digest();
 const ticket='TS1.'+id+'.'+nonce+'.'+mac('TroutSense hotspot ticket v1|'+id+'|'+nonce).toString('hex');
 const origin='https://tank-monitor.trout-william-p.workers.dev',token='a'.repeat(64);
 const account={id:'hotspot-test',name:'hotspot-test',url:origin,email:'test@example.test',relayIds:[],alerts:{enablePush:false,enableEmail:false}};
-let relay=null,browser,configTanks=[],revision=1,job=null,jobCount=0;
+let relay=null,browser,configTanks=[],revision=1,job=null,jobCount=0,buttonStatus=0;
 const sensorMac='AA:BB:CC:DD:EE:FF',sensor=createECDH('prime256v1');sensor.generateKeys();
 const sensorNonce='12'.repeat(16),sensorStatus=active=>'01'+sensorNonce+sensor.getPublicKey('hex')+(active?sensorNonce:'00'.repeat(16))+'00000000';
 try{
@@ -26,8 +26,14 @@ try{
   requests.push(m+' '+path);
   let data;
   if(path==='/relay-account'&&m==='POST')data={sessionToken:'session',account};
+  else if(path==='/relay-discovery'&&m==='GET')data={relays:[{relayId:id,name:'TroutSense Relay · 1234'}]};
+  else if(path==='/relay-discovery'&&m==='POST'){
+   const b=req.postDataJSON();if(b.action==='request'){assert.equal(b.relayId,id);assert.equal(b.ownershipCode,'BCDFGHJK');data={requestId:'a'.repeat(32)};}
+   else if(b.action==='status')data={status:++buttonStatus===1?'ready':'confirmed'};
+   else data={status:'cancelled'};
+  }
   else if(path==='/relay-claims'&&m==='POST'){
-   const body=req.postDataJSON();assert.equal(body.relayId,id);assert.equal(body.ownershipCode,'BCDFGHJK');assert.equal(body.physical,true);assert.equal(body.pairingCode,'0123456789abcdef');
+   const body=req.postDataJSON();assert.equal(body.relayId,id);assert.equal(body.ownershipCode,'BCDFGHJK');assert.equal(body.physical,true);assert.equal(body.buttonClaim,'a'.repeat(32));assert.equal(body.pairingCode,undefined);
    account.relayIds=[id];relay={relayId:id,name:'My Relay',tankIds:[],health:null,lastSeen:null};
    data={account,claim:{relayId:id,networkPaired:true}};
   }else if(path==='/relays/'+id+'/nearby'&&m==='GET')data={sensors:[{sensorMac:'AA:BB:CC:DD:EE:FF',rssi:-35,observedAt:Date.now()}]};
@@ -51,11 +57,13 @@ try{
  await page.goto(base);
  await page.locator('#myRelaysPanel > summary').click();
  await page.locator('#addRelayHotspot').click();
- await page.locator('#networkRelaySetupId').fill(id+'-0123456789abcdef');
- await page.locator('#networkRelayCode').fill(code);
  await page.locator('#networkRelayUser').fill('hotspot-test');
  await page.locator('#networkRelayPassword').fill('test-only');
+ await page.locator('#networkRelayFind').click();
+ await page.waitForFunction(()=>document.getElementById('networkRelayList').value==="1CDBD4401234");
+ await page.locator('#networkRelayCode').fill(code);
  await page.locator('#networkRelayConnect').click();
+ await page.waitForFunction(()=>document.getElementById('networkRelayStatus').textContent.includes('press and release BOOT'));
  await page.waitForFunction(()=>document.getElementById('networkRelayStatus').textContent.includes('Waiting for the relay'));
  assert.ok(requests.includes('POST /relay-claims'));
  relay.health={firmwareVersion:'0.1.18',wifiConnected:true,lastCloudContact:Date.now()};relay.lastSeen=Date.now();
