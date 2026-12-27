@@ -156,7 +156,7 @@ function selectSensorRelay(mac){
  const chosen=$('relayDiscoveryChoice').value;if(available.some(r=>r.relayId===chosen))return chosen;
  throw Error('Select a relay under Nearby Devices or assign the tank to a relay.');
 }
-const relayBle=sessionTransport(createRelayTransport({cloud:demoCloud,selectRelay:selectSensorRelay,resolveMac:id=>knownMac(id,sensorNames)||(/^(?:[0-9A-F]{2}:){5}[0-9A-F]{2}$/i.test(id??'')?id:null)}));
+const relayBle=sessionTransport(createRelayTransport({cloud:demoCloud,selectRelay:selectSensorRelay,resolveMac:id=>knownMac(id,sensorNames)||(/^(?:[0-9A-F]{2}:){5}[0-9A-F]{2}$/i.test(id??'')?id:null),confirmRecovery:()=>confirm('The previous relay command finished, but its session was not closed. If no other phone is using this relay for a sensor operation, select OK to release the old session and reconnect.')}));
 let initialCoveragePending=realAccountMode,initialCoverageCheck=null;
 let remoteViewer=realAccountMode,cloudView=null,remoteRefresh=null,remoteTankEdit=null,remoteAlertEdit=null,remoteRelayEdit=null,remoteWriteBusy=false;
 let liveAssignmentBaseline=new Map();
@@ -3039,8 +3039,8 @@ async function fwRun(fn){
  if(fwBusy||bluetoothBusy()){fwStatus('Bluetooth is finishing a previous operation. Try again shortly.');return;}fwBusy=true;fwControls();
  startFirmwareProgress(/Restart|Retry/.test(firmwareActionTitle)?'verify':'check');
  const timer=setInterval(()=>paintOperationProgress($('fwOperationProgress'),fwOperation),250);
- try{await fn();if(!fwOperationCancelled&&(fwOperationMode==='check'||fwOperationVerified))fwOperation?.complete();}
- catch(e){fwCandidate=null;fwStatus((e.message??String(e))+(fwCanReset?' Use Restart to Apply Update without uploading again.':fwCanConfirm?' Use Retry Verification to retry the automatic check.':' Check for Updates before retrying, or Close to return to MyTanks.'));}
+ try{await fn();if(fwOperationCancelled)fwOperation?.stop('Cancelled');else if(fwOperationMode==='check'||fwOperationVerified)fwOperation?.complete();else fwOperation?.stop('Not completed');}
+ catch(e){fwCandidate=null;fwOperation?.stop(e.name==='AbortError'?'Cancelled':'Failed');fwStatus((e.message??String(e))+(fwCanReset?' Use Restart to Apply Update without uploading again.':fwCanConfirm?' Use Retry Verification to retry the automatic check.':' Check for Updates before retrying, or Close to return to MyTanks.'));}
  finally{clearInterval(timer);paintOperationProgress($('fwOperationProgress'),fwOperation);fwUploadAbort=null;fwBusy=false;fwControls();$('fwSessionCancel').hidden=true;updateScanButton();if(fwCloseAfter){fwCloseAfter=false;if($('fwDialog').open)$('fwDialog').close();}}
 }
 $('fwNativeTarget').onchange=()=>{if(fwBusy)return;const id=$('fwNativeTarget').value;try{applyFirmwareSelection(id?((relayMode()||ble.native)?{id,name:displaySensorName(id)}:fwWebTargets.find(d=>d.id===id)):null);}catch(e){fwStatus(e.message);}};

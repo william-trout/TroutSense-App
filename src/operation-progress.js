@@ -24,22 +24,24 @@ export function operationEstimate({operation='',device='sensor',throughRelay=fal
  return [Math.ceil(connection),action,post];
 }
 export function createOperationProgress(estimate,{now=Date.now,startedAt=now()}={}){
- let durations=estimate.slice(),phase=0,phaseAt=startedAt,fraction=null,finished=false,value=0;
+ let durations=estimate.slice(),phase=0,phaseAt=startedAt,fraction=null,finished=false,value=0,stopped=null;
  const total=()=>durations.reduce((sum,n)=>sum+n,0);
  const before=()=>durations.slice(0,phase).reduce((sum,n)=>sum+n,0);
- const setPhase=(next)=>{if(finished||next<=phase)return;phase=clamp(next,0,2);phaseAt=now();fraction=null;};
+ const setPhase=(next)=>{if(finished||stopped||next<=phase)return;phase=clamp(next,0,2);phaseAt=now();fraction=null;};
  return {
   phase:setPhase,
   // Use measured progress where available, never imply completion before the
   // real phase changes. Estimates hold just short of the phase boundary.
-  fraction(f){if(!finished&&Number.isFinite(f))fraction=clamp(f,0,1);},
-  complete(){finished=true;phase=2;value=100;},
+  fraction(f){if(!finished&&!stopped&&Number.isFinite(f))fraction=clamp(f,0,1);},
+  complete(){if(!stopped){finished=true;phase=2;value=100;}},
+  stop(label='Failed'){if(!finished&&!stopped){const p=this.snapshot();stopped={...p,phaseLabel:label,terminal:true};}},
   snapshot(){
+   if(stopped)return {...stopped};
    const elapsed=Math.max(0,Math.floor((now()-startedAt)/1000));
    const guessed=clamp((now()-phaseAt)/1000/durations[phase],0,.95);
    const portion=fraction===null?guessed:Math.min(.95,Math.max(guessed,fraction*.95));
    value=finished?100:Math.min(99,Math.max(value,100*(before()+durations[phase]*portion)/total()));
-   return {phase,phaseLabel:finished?'Complete':PHASE_LABELS[phase],value,elapsed,expected:total(),boundaries:[100*durations[0]/total(),100*(durations[0]+durations[1])/total()]};
+   return {phase,terminal:finished,phaseLabel:finished?'Complete':PHASE_LABELS[phase],value,elapsed,expected:total(),boundaries:[100*durations[0]/total(),100*(durations[0]+durations[1])/total()]};
   }
  };
 }
@@ -50,5 +52,5 @@ export function paintOperationProgress(root,model){
  const track=root.querySelector('.operation-track');track.style.setProperty('--phase-one',p.boundaries[0]+'%');track.style.setProperty('--phase-two',p.boundaries[1]+'%');
  root.querySelector('.operation-phase').textContent=p.phaseLabel;
  root.querySelector('.operation-time').textContent='Expected time required: '+p.expected+' seconds';
- root.querySelector('.operation-elapsed').textContent='Elapsed: '+p.elapsed+' seconds'+(p.elapsed>p.expected&&p.value<100?' · taking longer than expected':'');
+ root.querySelector('.operation-elapsed').textContent='Elapsed: '+p.elapsed+' second'+(p.elapsed===1?'':'s')+(p.elapsed>p.expected&&!p.terminal?' · taking longer than expected':'');
 }

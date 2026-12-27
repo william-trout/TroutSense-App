@@ -16,7 +16,7 @@ export async function bluetoothAction(title,device,task,{expectedSeconds=null,op
   report(message,timing){if(!signal.aborted&&typeof message==='string'){if(timing?.phase==='action'||timing?.phase==='measurement')progress.phase(1);scope.update?.(message,timing);}},
   waiting(ms){scope.connected=false;scope.report('Waiting for '+device+' to connect…',{phase:'connection',deadline:Date.now()+ms});},
   ready(){scope.check();scope.connected=true;progress.phase(1);scope.report('Connected. Performing '+title.toLowerCase()+'…',{phase:'action',startedAt:Date.now()});},
-  finishing(){if(signal.aborted)return;progress.phase(2);scope.report('Finishing up…',{phase:'post'});},
+  finishing(){if(signal.aborted||!scope.connected)return;progress.phase(2);scope.report('Finishing up…',{phase:'post'});},
   guard(fn){return async(...args)=>{scope.check();const result=await fn(...args);scope.check();return result;};},
   onCancel(fn){const callback=()=>{try{Promise.resolve(fn()).catch(()=>{});}catch{}};signal.addEventListener('abort',callback,{once:true});if(signal.aborted)callback();return ()=>signal.removeEventListener('abort',callback);}
  };

@@ -81,3 +81,45 @@ test('new sensor connects through relay and restores old settings without restor
  assert.equal(applied.windowSeconds,3);
  assert.equal(applied.advertising,true);
 });
+
+
+function busyRelay(job,{acceptRecovery=true}={}){
+ const actions=[];let current=job,confirmations=0;
+ const cloud={active:'owner',signedIn:true,async sensorExchange(_,b){
+  actions.push(b);
+  if(b.action==='control-open'&&!b.recoverJobId)throw Object.assign(Error('busy'),{status:409,code:'RELAY_BUSY'});
+  current={id:'new-job',state:'done',result:{ok:true}};return {jobId:current.id};
+ },async sensorExchangeState(){return {job:current};}};
+ const commands=relayCommands({cloud,relayId:'relay',mac:'AA:BB:CC:DD:EE:FF',confirmRecovery:()=>{confirmations++;return acceptRecovery;}});
+ return {commands,actions,confirmations:()=>confirmations};
+}
+test('recover a previous completed relay session only after explicit approval',async()=>{
+ const job={id:'old-job',state:'done',result:{ok:true}};
+ const denied=busyRelay(job,{acceptRecovery:false});
+ await assert.rejects(denied.commands.command('control-open'),/not been closed/);
+ await denied.commands.close();assert.equal(denied.actions.length,1);
+ const approved=busyRelay(job);
+ await approved.commands.command('control-open');
+ assert.equal(approved.confirmations(),1);assert.equal(approved.actions[1].recoverJobId,job.id);
+ await approved.commands.close();
+ assert.deepEqual(approved.actions.map(a=>a.action),['control-open','control-open','close']);
+});
+test('a genuinely pending upload is never released by a new session',async()=>{
+ const h=busyRelay({id:'upload',state:'pending',action:'control-upload',expiresAt:Date.now()+60000});
+ await assert.rejects(h.commands.command('control-open'),/Firmware transfer in progress.*seconds/);
+ await h.commands.close();assert.equal(h.confirmations(),0);assert.equal(h.actions.length,1);
+});
+test('a completed failure is recovered without prompting',async()=>{
+ const h=busyRelay({id:'failed',state:'done',result:{ok:false,code:'DOWNLOAD_FAILED'}});
+ await h.commands.command('control-open');assert.equal(h.confirmations(),0);
+ assert.equal(h.actions[1].recoverJobId,'failed');await h.commands.close();
+});
+test('cleanup waits for a delayed open and shares the close request',async()=>{
+ let resolveOpen,actions=[];
+ const cloud={active:'owner',signedIn:true,sensorExchange(_,b){actions.push(b.action);if(b.action==='control-open')return new Promise(r=>resolveOpen=r);return Promise.resolve({jobId:'closed'});}};
+ const commands=relayCommands({cloud,relayId:'relay',mac:'AA:BB:CC:DD:EE:FF'});
+ const p=commands.command('control-open');await Promise.resolve();
+ const a=commands.close(),b=commands.close();assert.equal(a,b);assert.deepEqual(actions,['control-open']);
+ resolveOpen({jobId:'opened'});await assert.rejects(p,{name:'AbortError'});await a;
+ assert.deepEqual(actions,['control-open','close']);
+});

@@ -24,3 +24,10 @@ test('fast completion advances phases immediately rather than waiting for guesse
  t+=1000;p.phase(1);assert.equal(p.snapshot().phase,1);
  t+=2000;p.phase(2);p.complete();assert.equal(p.snapshot().value,100);assert.equal(p.snapshot().elapsed,3);
 });
+test('failed connection freezes the single bar and labels failure instead of Finishing',()=>{
+ let t=0;const p=createOperationProgress([53,45,15],{now:()=>t});
+ t=1000;p.stop('Failed');const failed=p.snapshot();
+ assert.equal(failed.phase,0);assert.equal(failed.phaseLabel,'Failed');
+ assert.equal(failed.expected,113);assert(failed.value<2);assert.equal(failed.elapsed,1);
+ t=20000;p.phase(2);p.complete();assert.deepEqual(p.snapshot(),failed);
+});

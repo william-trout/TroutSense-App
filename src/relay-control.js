@@ -10,16 +10,55 @@ const charId=uuid=>parseInt(uuid.slice(-2),16);
 const cancelError=()=>new DOMException('Relay operation cancelled.','AbortError');
 const uniqueSession=()=>hex(crypto.getRandomValues(new Uint8Array(16)));
 const deadlines={'control-open':210000,'control-capture':95000,'control-upload':1800000,'relay-health':65000,'relay-restart':65000};
-export function relayCommands({cloud,relayId,mac,scope=bluetoothScope(),report=()=>{},cancelled=()=>false}) {
+export function relayCommands({cloud,relayId,mac,scope=bluetoothScope(),report=()=>{},cancelled=()=>false,confirmRecovery=()=>false}) {
  const owner=cloud.active,session=uniqueSession();
- let closing=false,started=false;
+ let closing=false,started=false,closePromise=null,pendingPost=null;
  const check=()=>{scope?.check();if(cancelled())throw cancelError();if(!cloud.signedIn||cloud.active!==owner)throw Error('Sign in to the relay account.');};
- const post=(action,payload,signal)=>cloud.sensorExchange(relayId,{sensorMac:mac,session,action,payload},{signal});
- const close=async()=>{if(closing||!started||cloud.active!==owner)return;closing=true;try{await withRelayRequestTimeout(signal=>cloud.sensorExchange(relayId,{sensorMac:mac,session,action:'close',chunks:[]},{signal}),4000);}catch{}};
+ const post=(action,payload,recoverJobId)=>{
+  const body={sensorMac:mac,session,action,payload,...(recoverJobId?{recoverJobId}:{})};
+  const request=withRelayRequestTimeout(signal=>cloud.sensorExchange(relayId,body,{signal}));
+  pendingPost=request;return request.finally(()=>{if(pendingPost===request)pendingPost=null;});
+ };
+ // Share cleanup between Cancel and finally. Wait for an in-flight POST
+ // before closing, so a delayed open cannot leave an orphaned lease.
+ const close=()=>{
+  if(closePromise)return closePromise;if(!started||cloud.active!==owner)return Promise.resolve();
+  closing=true;closePromise=(async()=>{
+   try{await pendingPost;}catch{}
+   for(let i=0;i<2&&cloud.active===owner;i++){
+    try{await withRelayRequestTimeout(signal=>cloud.sensorExchange(relayId,{sensorMac:mac,session,action:'close',chunks:[]},{signal}),4000);return;}
+    catch(e){if(e.status===409||e.status===403||e.status===401)return;}
+   }
+  })();return closePromise;
+ };
  const notify=(m,p)=>{if(!scope?.signal.aborted){scope?.report(m);report(m,p);}};
  async function command(action,payload={},onProgress){
   check();if(closing)throw cancelError();started=true;
-  const {jobId}=await withRelayRequestTimeout(signal=>post(action,payload,signal));
+  let reply;
+  try{reply=await post(action,payload);}
+  catch(e){
+   if(action!=='control-open'||e.code!=='RELAY_BUSY')throw e;
+   // The Cloud reports whether work is pending or the earlier command ended.
+   // Only the owner can explicitly recover a completed session; never cancel
+   // pending work or retry a firmware transfer automatically.
+   started=false;check();
+   const {job}=await withRelayRequestTimeout(signal=>cloud.sensorExchangeState(relayId,{signal}));
+   check();
+   if(job?.state==='done'){
+    if(job.result?.ok!==false&&!await confirmRecovery(job))throw Error('A previous relay session has not been closed. Retry when no other device is using the sensor.');
+    check();if(closing)throw cancelError();started=true;
+    notify('Releasing previous relay session and connecting…');
+    reply=await post(action,payload,job.id);
+   }else if(!job||job.state==='expired'){
+    started=true;reply=await post(action,payload);
+   }else{
+    const remaining=Number.isFinite(job.expiresAt)?Math.max(1,Math.ceil((job.expiresAt-Date.now())/1000)):null;
+    const detail=job.result?.message|| (job.action==='control-upload'?'Firmware transfer in progress.':'Relay operation in progress.');
+    throw Error(detail+' Wait for the previous operation to finish'+(remaining?' (session expires in up to '+remaining+' seconds)':'')+'.');
+   }
+  }
+  check();if(closing)throw cancelError();
+  const {jobId}=reply;
   if(!jobId)throw Error('Cloud did not return a relay job ID.');
   const end=Date.now()+(deadlines[action]??35000);let last='',errors=0;
   while(Date.now()<end){
@@ -87,10 +126,10 @@ class RelaySmp{
   }finally{signal?.removeEventListener('abort',abort);}
  }
 }
-export function createRelayTransport({cloud,selectRelay,resolveMac}){
+export function createRelayTransport({cloud,selectRelay,resolveMac,confirmRecovery}){
  async function session(id,fn,report=()=>{},cancelled=()=>false){
   const mac=resolveMac(id);if(!mac)throw Error('Select a registered sensor.');
-  const relayId=selectRelay(mac),scope=bluetoothScope(),commands=relayCommands({cloud,relayId,mac,scope,report,cancelled});
+  const relayId=selectRelay(mac),scope=bluetoothScope(),commands=relayCommands({cloud,relayId,mac,scope,report,cancelled,confirmRecovery});
   const off=scope?.onCancel(()=>commands.close());
   const read=async ch=>view(unhex(await commands.command('control-read',{characteristic:charId(ch)})));
   const write=(ch,d)=>commands.command('control-write',{characteristic:charId(ch),value:hex(d)});
@@ -99,7 +138,7 @@ export function createRelayTransport({cloud,selectRelay,resolveMac}){
   const applyTankRange=async(mm,report=()=>{})=>{const before=await io.readCfg();return applyDetectorIO(io,tankRangeConfig(before.activeConfig,mm),before,()=>report('Applying radar range and waiting for calibration…'));};
   const power={...powerTransport(read,write,GATT.power,GATT.powerRange),applyDetector,applyTankRange};
   try{scope?.waiting(210000);report('Waiting for relay-to-sensor connection…');await commands.command('control-open');scope?.ready();return await fn(io,power);}
-  finally{scope?.finishing();off?.();await commands.close();}
+  finally{if(scope?.connected)scope.finishing();off?.();await commands.close();}
  }
  // A diagnostic batch is one self-contained relay job. GET returns the
  // accumulated results, including after the browser is suspended or reloaded.
