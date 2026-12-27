@@ -76,7 +76,12 @@ try{
  await page.waitForFunction(()=>document.getElementById('networkRelayStatus').textContent.includes('confirming automatically'));
  await page.waitForFunction(()=>document.getElementById('networkRelayStatus').textContent.includes('Waiting for the relay'));
  assert.ok(requests.includes('POST /relay-claims'));
- relay.health={firmwareVersion:'0.1.22',wifiConnected:true,lastCloudContact:Date.now()};relay.lastSeen=Date.now();
+ // A stale registry may contain an old connected report while factory reset is pending.
+ relay.releasePending=true;relay.health={firmwareVersion:'0.1.21',wifiConnected:true,observedAt:Date.now()-60000,lastCloudContact:Date.now()};relay.lastSeen=Date.now();
+ await page.waitForFunction(()=>document.getElementById('networkRelayStatus').textContent.includes('Cloud reset still pending'));
+ assert.doesNotMatch(await page.locator('#networkRelayStatus').innerText(),/Relay online/);
+ relay.releasePending=false;
+ relay.health={firmwareVersion:'0.1.22',wifiConnected:true,observedAt:Date.now(),lastCloudContact:Date.now()};relay.lastSeen=Date.now();
  await page.waitForFunction(()=>document.getElementById('networkRelayStatus').textContent.includes('Relay online'));
  assert.equal(await page.locator('#networkRelayDialog').getByText(/press.*BOOT/i).count(),0);
  await page.locator('#networkRelayClose').click();

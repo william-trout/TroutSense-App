@@ -443,7 +443,7 @@ function renderRelays(){
  $('refreshRelayRegistry').hidden=!realAccountMode||!demoCloud?.signedIn;
  if(!relays.length&&!cloudView?.relays.length)root.append(el('p',realAccountMode?'No relays configured. Add a relay by Wi-Fi or use Bluetooth discovery on supported devices.':'No relays configured. Start Bluetooth Scan to find a relay.','muted'));
  for(const r of relays){if(cloudView?.relays.some(c=>c.relayId===r.id))continue;const card=el('article',null,'tank');card.append(el('strong',r.name),el('p','Assigned Tanks: '+(tanks.filter(t=>r.tankIds.includes(t.id)).map(t=>t.name).join(', ')||'None')),el('p',demoMode?(r.provisioned?(demo.relayOnline?'Online · Simulated Wi-Fi':'Offline · Simulated Wi-Fi'):'Not Provisioned · Simulated'):(r.wifiIp?'Wi-Fi Verified · '+r.wifiIp:'Not Provisioned')+' · Phone Monitoring Continues','muted'));card.append(el('p',demoMode?(demoCloud.registered(r.id)?(demoCloud.owned(r.id)?'Cloud: Registered':'Cloud: Registered · Sign In to View'):'Cloud: Not Registered'):pendingRelayCloudStatus(r,{available:realAccountMode,signedIn:!!demoCloud?.signedIn,owned:!!demoCloud?.owned(r.id),monitoring:!!cloudMonitor?.available}),'muted'));const actions=el('div',null,'actions');actions.append(button('Setup',()=>openRelay(r.id)));if(demoMode&&demoCloud.owned(r.id)){const h=demoCloud.relayState(r.id)?.health;if(h)card.append(el('small','Firmware: '+h.firmwareVersion+' · Last Cloud Contact: '+demoAge(h.lastCloudContact??demoCloud.relayState(r.id)?.lastSeen),'tank-meta'));}if(canViewRelayHealth(r.id))actions.append(button('Health',()=>openRelayHealth(r.id)));card.append(actions);root.append(card);}
- for(const r of cloudView?.relays??[]){const card=el('article',null,'tank');card.append(el('strong',r.name??'My Relay'),el('p','Assigned Tanks: '+(cloudView.tanks.filter(t=>r.tankIds.includes(t.id)).map(t=>t.name).join(', ')||'None')),el('p',r.releasePending?'Factory reset pending — keep relay powered':r.lastSeen?'Last Cloud Contact: '+new Date(r.lastSeen).toLocaleString():'Cloud: Registered · Waiting for first relay contact','muted'));const actions=el('div',null,'actions');actions.append(button('Setup',()=>relays.some(local=>local.id===r.relayId)?openRelay(r.relayId):openCloudRelay(r)),button('Health',()=>openRelayHealth(r.relayId)));card.append(actions);root.append(card);}
+ for(const r of cloudView?.relays??[]){const card=el('article',null,'tank');card.append(el('strong',r.name??'My Relay'),el('p','Assigned Tanks: '+(cloudView.tanks.filter(t=>r.tankIds.includes(t.id)).map(t=>t.name).join(', ')||'None')),el('p',r.releasePending?'Factory reset pending. If already reset, select Reconnect Relay.':r.lastSeen?'Last Cloud Contact: '+new Date(r.lastSeen).toLocaleString():'Cloud: Registered · Waiting for first relay contact','muted'));const actions=el('div',null,'actions');actions.append(button('Setup',()=>relays.some(local=>local.id===r.relayId)?openRelay(r.relayId):openCloudRelay(r)),button('Health',()=>openRelayHealth(r.relayId)));if(realAccountMode&&demoCloud?.signedIn&&demoCloud.owned(r.relayId)&&(r.releasePending||!r.lastSeen||Date.now()-Number(new Date(r.lastSeen))>15*60000))actions.append(button('Reconnect Relay',()=>openNetworkRelay()));card.append(actions);root.append(card);}
  for(const [id,d] of nearbyRelays){const card=el('article',null,'tank scan-device'),r=relays.find(x=>x.id===id),shared=!demoMode&&cloudView?.relays.find(x=>x.relayId===id);card.append(el('strong',relayName(id)),el('small',(demoMode?'Virtual Relay':'Relay')+' · '+(d.rssi??'—')+' dBm','tank-meta'));if(shared||r)card.append(el('p','Already Defined As '+(shared?.name??r?.name??'My Relay'),'assigned'));else if(!demoMode&&demoCloud?.account?.relayIds?.includes(id))card.append(el('p','Already Registered to Your Cloud Account','assigned'));else card.append(button('Add Relay',()=>openRelay(id)));near.append(card);}
  renderCloud();
 }
@@ -574,7 +574,7 @@ $('networkRelayForm').onsubmit=e=>{e.preventDefault();void networkRelayAction(as
  const id=match?match[1].toUpperCase():$('networkRelayList').value,code=ownershipCode($('networkRelayCode').value);
  if(!id)throw Error('Find and select a relay first.');
  await ensureNetworkRelayAccount();
- const owner=demoCloud.active;
+ const owner=demoCloud.active,claimStartedAt=Date.now();
  if(match)await demoCloud.networkClaim(id,code,match[2].toLowerCase());
  else{
   if($('networkRelayList').selectedOptions[0]?.dataset.claimMode!=='automatic')throw Error('Update this relay to firmware 0.1.22 or newer for automatic registration, or use its alternative setup link.');
@@ -586,7 +586,7 @@ $('networkRelayForm').onsubmit=e=>{e.preventDefault();void networkRelayAction(as
  if(owner!==demoCloud.active)throw Error('Cloud account changed.');
  // A successful new claim supersedes legacy removal intents for this ID.
  clearLegacyRelayRelease(owner,id);
- networkRelayPending={id,owner};$('networkRelayCode').value='';$('networkRelaySetupId').value='';
+ networkRelayPending={id,owner,startedAt:claimStartedAt};$('networkRelayCode').value='';$('networkRelaySetupId').value='';
  if(/^#relay-setup=/i.test(location.hash))history.replaceState(null,'',location.pathname+location.search);
  pairStatus('Relay registered. Waiting for the relay to confirm its Cloud connection.');$('networkRelayCheck').hidden=true;
  remoteViewer=true;void refreshRemoteCloud();
@@ -602,7 +602,8 @@ $('networkRelayForm').onsubmit=e=>{e.preventDefault();void networkRelayAction(as
 async function checkNetworkRelayConnection(){
  const pending=networkRelayPending;if(!pending||pending.owner!==demoCloud.active)throw Error('Connect to the same Cloud account first.');
  const registry=await refreshCloudRelayRegistry(pending.owner);const r=registry?.find(row=>row.relayId===pending.id);
- if(!r?.health?.wifiConnected||!r.lastSeen||Date.now()-Number(new Date(r.lastSeen))>120000){pairStatus('Waiting for the relay to report. Keep it powered and connected to Wi-Fi.');return false;}
+ if(r?.releasePending){pairStatus('Cloud reset still pending. Reconnect the relay using its original ownership code; do not remove it again.');return false;}
+ if(!r?.health?.wifiConnected||!r.lastSeen||Number(new Date(r.lastSeen))<pending.startedAt-5000||Date.now()-Number(new Date(r.lastSeen))>120000){pairStatus('Waiting for the relay to report. Keep it powered and connected to Wi-Fi.');return false;}
  $('myRelaysPanel').open=true;
  pairStatus('Relay online · Firmware '+r.health.firmwareVersion);networkRelayPending=null;$('networkRelayCheck').hidden=true;
  void refreshAfterPending(()=>remoteRefresh,refreshRemoteCloud);return true;
@@ -2228,9 +2229,12 @@ function renderRelayHealth(){
  $('relayReadLegacyDiagnostics').disabled=relaySetupBusy;
  const row=(label,value)=>root.append(el('p',label+': '+value,'relay-health-row'));
  const assigned=remoteViewer&&(cloudOwner||cloudView?.relays.some(r=>r.relayId===healthRelayId))?(cloudView?.tanks??[]).filter(t=>cloudView?.relays.find(r=>r.relayId===healthRelayId)?.tankIds.includes(t.id)):tanks.filter(t=>relays.find(r=>r.id===healthRelayId)?.tankIds.includes(t.id));
+ const pendingRelease=cloudView?.relays.find(r=>r.relayId===healthRelayId)?.releasePending;
+ if(pendingRelease)root.append(el('p','Factory reset pending. If the relay has already been reset, close Health and select Reconnect Relay. Do not reset it again.','warn'));
  if(h){
+  const stale=!snap.local&&Date.now()-h.observedAt>15*60000;if(stale)root.append(el('p','Relay offline or not reporting. The values below are from its last report, not its current state.','warn'));
   row(snap.local?'Firmware':'Last Reported Firmware',h.firmwareVersion);row('Uptime',Math.floor(h.uptimeSeconds/60)+' min');row('Wi-Fi Network',h.network||(!snap.local?'Not included in cloud report':'Not configured'));
-  row('Wi-Fi',h.wifiConnected?'Connected · '+h.wifiRssi+' dBm':'Disconnected');
+  row(stale?'Last Reported Wi-Fi':'Wi-Fi',h.wifiConnected?'Connected · '+h.wifiRssi+' dBm':'Disconnected');
   row('Last Cloud Contact',demoAge(h.lastCloudContact??snap.lastSeen));row('Last Reading Upload',demoAge(h.lastUpload));row('Queued Readings',String(h.queuedReadings));
   row('Health Report',demoAge(h.observedAt)+((demoMode?demo.now:Date.now())-h.observedAt>(demoMode?35:15)*60000?' · Stale':''));
   if(h.lastHttpStatus!==undefined)row('Last HTTP Status',h.lastHttpStatus);
@@ -2325,6 +2329,7 @@ async function localRelayHealthCommand(restart=false,repair=false,legacy=false){
  relaySetupBusy=true;const states=controls.map(c=>c.disabled);for(const c of controls)c.disabled=true;
  try{
   if(relayMode()){
+   if(cloudView?.relays.find(r=>r.relayId===id)?.releasePending){out.textContent='Factory reset pending. If already reset, close Health and select Reconnect Relay.';return;}
    if(!demoCloud?.signedIn||!demoCloud.owned(id)){if(restart||repair||legacy)throw Error('Sign in as the relay owner.');await refreshRemoteCloud();out.textContent='Showing latest Cloud report. Sign in as the relay owner to request live health.';return;}
    if(!restart&&!repair&&!legacy&&captureTransportBusy()){await refreshRemoteCloud();out.textContent='Showing latest Cloud report while sensor operation is in progress.';return;}
    if(repair){out.textContent='The relay reconnects automatically. If it is offline, check power and Wi-Fi. Use local setup or USB recovery if necessary; no phone Bluetooth is used.';return;}
