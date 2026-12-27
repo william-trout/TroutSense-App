@@ -445,9 +445,9 @@ try{
  await page.locator('#tanks').getByText('REAL TANK',{exact:true}).waitFor();
  assert.equal(await page.locator('#tanks article').count(),1);
  assert.ok(await page.locator('#relays').getByText('REAL RELAY',{exact:true}).count());
- // Live relay setup: password eye and failed Bluetooth pairing must retain
+ // Live relay setup: password eye and blocked phone Bluetooth (registered relay) must retain
  // the entered Wi-Fi password in the open dialog but clear it on cancel.
- await page.evaluate(()=>{Object.defineProperty(navigator,'bluetooth',{configurable:true,value:{requestDevice:async()=>{throw Error('Unable to connect to device');}}});});
+ await page.evaluate(()=>{window.relayPhoneBtCalls=0;Object.defineProperty(navigator,'bluetooth',{configurable:true,value:{requestDevice:async()=>{window.relayPhoneBtCalls++;throw Error('Unable to connect to device');}}});});
  await page.locator('#myRelaysPanel').evaluate(e=>e.open=true);
  await page.locator('#relays').getByRole('button',{name:'Setup',exact:true}).click();
  const cors={'access-control-allow-origin':new URL(base).origin,'access-control-allow-headers':'content-type,authorization','access-control-allow-methods':'GET,POST,PUT,DELETE,OPTIONS'};
@@ -483,7 +483,8 @@ try{
  assert.equal(await page.locator('#relayShowWifiPassword').getAttribute('aria-label'),'Hide Wi-Fi Password');
  await page.locator('#relayShowWifiPassword').click();
  await page.locator('#provisionRelay').click();
- await page.locator('#relaySubmitStatus').getByText(/Unable to connect to device/).waitFor();
+ await page.locator('#relaySubmitStatus').getByText(/Phone Bluetooth is not used/).waitFor();
+ assert.equal(await page.evaluate(()=>window.relayPhoneBtCalls),0);
  assert.equal(cloudPaths.some(p=>p.endsWith('/relay-claims')),false);
  assert.equal(await page.locator('#relayLocalCode').inputValue(),'2345-6789');
  assert.equal(await page.locator('#relayWifiPassword').inputValue(),'test-secret-password');
