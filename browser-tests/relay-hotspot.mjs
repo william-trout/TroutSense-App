@@ -125,8 +125,10 @@ try{
  // A relay owns the entire diagnostic capture, and reloading the PWA
  // during that job restores the open dialog and all distinct readings.
  relay.health={firmwareVersion:'0.1.27',wifiConnected:true,lastCloudContact:Date.now()};
- await page.locator('#myTanksPanel').evaluate(e=>e.open=true);
- await page.getByRole('button',{name:'Sensor Diagnostics',exact:true}).first().click();
+ await page.locator('#diagTarget').evaluate(e=>e.closest('details').open=true);
+ await page.waitForFunction(mac=>Array.from(document.getElementById('diagTarget').options).some(o=>o.value===mac),sensorMac);
+ await page.locator('#diagTarget').selectOption(sensorMac);
+ await page.locator('#openDiag').click();
  await page.waitForFunction(()=>document.getElementById('historyCount').textContent==='1 of 10 readings');
  assert.equal(await page.locator('#bluetoothSessionDialog').isVisible(),false);
  assert.equal(diagnosticStarts,1);
