@@ -190,9 +190,8 @@ try{
  assert.match(await page.locator('#relayLocalDiagnosticResult').innerText(),/Firmware .*Simulated/);
  await page.locator('#relayHealthClose').click();
  // A virtual connection uses the existing diagnostics dialog.
- await page.locator('summary').filter({hasText:/^Sensor Diagnostics$/}).click();
- await page.locator('#diagTarget').selectOption('demo-sensor-1');
- await page.locator('#openDiag').click();
+ await first.getByRole('button',{name:'Setup',exact:true}).click();
+ await page.locator('#tankDiagnostics').click();
  await page.getByText('10 of 10 readings',{exact:true}).waitFor();
  await page.getByText('Detector Settings',{exact:true}).and(page.locator('summary')).click();
  await page.locator('#cfgRead').click();
@@ -226,7 +225,7 @@ try{
  assert.match(await page.locator('#demoEvents').innerText(),/\+60 min · CLOUD DELIVERY · Fresh Water/);
  assert.doesNotMatch(await page.locator('#demoEvents').innerText(),/ · (?:ALERT|REPEAT) · Fresh Water/);
  assert.match(await page.locator('#demoEvents').innerText(),/CLOUD DELIVERY · Fresh Water.*Email \+ Notification/);
- assert.equal(await page.locator('#firmwareUpdates').isHidden(),true);
+ assert.equal(await page.locator('#firmwareUpdates').count(),0);
  await page.locator('#cloudDetails > summary').click();
  assert.equal(await page.locator('#cloudDetails').getByRole('button',{name:'Sign Out',exact:true}).count(),0);
  await page.locator('#cloudAccountSettings').getByRole('button',{name:'Sign Out',exact:true}).click();

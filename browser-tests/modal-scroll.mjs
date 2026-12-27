@@ -63,9 +63,11 @@ try{
  let catalog={...manifest,model:MODEL,version:'0.1.7'},downloads=0;
  await page.route('**/firmware/manifest.json',route=>route.fulfill({json:catalog}));
  await page.route('**/firmware/*.bin',route=>{downloads++;return route.abort();});
+ await page.addInitScript(()=>{if(location.search.includes('demo=1'))return;localStorage.setItem('tanks',JSON.stringify([{id:'firmware-test',name:'Firmware Test',fullMm:40,emptyMm:254,alert:{enabled:false},radarMinutes:15}]));localStorage.setItem('tankSensorMacs',JSON.stringify({'firmware-test':'02:00:00:00:AA:01'}));localStorage.setItem('aliases',JSON.stringify({'firmware-test':'test-sensor'}));});
  await page.goto(base);
- await page.getByText('Sensor Diagnostics',{exact:true}).and(page.locator('summary')).click();
- await page.locator('#firmwareUpdates > summary').click();await page.locator('#openFirmware').click();await waitLock(true);
+ await page.locator('#myTanksPanel').evaluate(e=>e.open=true);
+ await page.locator('#tanks article').filter({hasText:'Firmware Test'}).getByRole('button',{name:'Setup',exact:true}).click();
+ await page.locator('#tankFirmware').click();await waitLock(true);
  await assertModalWheel('#fwDialog');
  await page.locator('#fwSelect').click();
  await page.locator('#fwCheck').click();
