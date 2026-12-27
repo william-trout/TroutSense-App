@@ -2329,7 +2329,7 @@ $('relayLocalInstall').onclick=()=>run(()=>{
  if(!confirm('Install relay firmware '+relayManifest.version+' via Local Wi-Fi?'))return;
  demo.relay.startUpdate({version:relayManifest.version},demo.now);deliverDemoRelay();drawDemo();renderRelayHealth();
 });
-const relayStatusMeaning=code=>({WAIT_WINDOW:'Waiting for sensor Bluetooth announcement',CONNECTING:'Connecting',CONNECTED:'Sensor connected',AUTHORIZING:'Authorizing',READY:'Authorized',READ:'Reading settings',WRITE:'Writing settings',MEASURE:'Requesting a fresh measurement',CURVE:'Reading curve',DOWNLOAD:'Downloading firmware',UPLOAD:'Uploading firmware',VERIFY:'Verifying firmware',COMPLETE:'Completed',CANCELLED:'Cancelled',BLE_TIMEOUT:'Sensor connection timed out',BLE_DISCONNECTED:'Sensor disconnected',SERVICE_MISSING:'Missing sensor service',AUTH_FAILED:'Sensor authorization failed',READ_FAILED:'Sensor response invalid',WRITE_FAILED:'Sensor write failed',MEASURE_TIMEOUT:'No fresh measurement',SMP_FAILED:'Firmware protocol failed',DOWNLOAD_FAILED:'Download or checksum failed',CLOUD_FAILED:'Cloud communication failed',INVALID_REQUEST:'Unsupported operation',BUSY:'Relay busy',RESTARTING:'Restarting',HEALTH:'Health refreshed',BOOT:'Powered on',SCAN_EMPTY:'No nearby sensors detected',SCAN_FOUND:'Nearby sensors detected',SCAN_FAILED:'Scan report failed',INTERNAL:'Operation failed'})[code]??code;
+const relayStatusMeaning=code=>({WAIT_WINDOW:'Waiting for sensor Bluetooth announcement',CONNECTING:'Connecting',CONNECTED:'Sensor connected',AUTHORIZING:'Authorizing',READY:'Authorized',READ:'Reading settings',WRITE:'Writing settings',MEASURE:'Requesting a fresh measurement',CURVE:'Reading curve',DOWNLOAD:'Downloading firmware',UPLOAD:'Uploading firmware',VERIFY:'Verifying firmware',COMPLETE:'Completed',CANCELLED:'Cancelled',BLE_TIMEOUT:'Sensor connection timed out',BLE_DISCONNECTED:'Sensor disconnected',SERVICE_MISSING:'Missing sensor service',AUTH_FAILED:'Sensor authorization failed',READ_FAILED:'Sensor response invalid',WRITE_FAILED:'Sensor write failed',MEASURE_TIMEOUT:'No fresh measurement',SMP_FAILED:'Firmware protocol failed',DOWNLOAD_FAILED:'Download or checksum failed',DOWNLOAD_MANIFEST:'Invalid firmware manifest',DOWNLOAD_HTTP:'HTTPS download could not start or server rejected it',DOWNLOAD_LENGTH:'Firmware length mismatch',DOWNLOAD_ENCODING:'Unsupported firmware encoding',DOWNLOAD_STORAGE:'Relay firmware storage failed',DOWNLOAD_DIGEST:'Firmware SHA-256 mismatch',DOWNLOAD_TIMEOUT:'Firmware download timed out',DOWNLOAD_TRANSFER:'Firmware data transfer failed',CLOUD_FAILED:'Cloud communication failed',INVALID_REQUEST:'Unsupported operation',BUSY:'Relay busy',RESTARTING:'Restarting',HEALTH:'Health refreshed',BOOT:'Powered on',SCAN_EMPTY:'No nearby sensors detected',SCAN_FOUND:'Nearby sensors detected',SCAN_FAILED:'Scan report failed',INTERNAL:'Operation failed'})[code]??code;
 async function refreshLiveRelayHealth(id,report=()=>{}){
  const before=relayHealthSnapshot(id).health?.observedAt??0;
  await refreshAfterPending(()=>remoteRefresh,refreshRemoteCloud);
@@ -2969,7 +2969,7 @@ function setColorChoice(key){const selected=Object.hasOwn(TANK_COLORS,key)?key:'
 for(const [key,value] of Object.entries(TANK_COLORS)){const b=el('button',null,'tank-color-choice'),swatch=el('span',null,'tank-color-swatch'),name=el('span',key[0].toUpperCase()+key.slice(1));b.type='button';b.dataset.color=key;b.setAttribute('aria-pressed','false');b.onclick=()=>{colorEdited=true;setColorChoice(key);};swatch.style.backgroundColor=value;swatch.setAttribute('aria-hidden','true');b.append(swatch,name);$('tankColorChoices').append(b);}
 $('tankForm').elements.name.addEventListener('input',e=>{if(!colorEdited)setColorChoice(defaultTankColor(e.target.value));});
 
-let fwOperation=null,fwOperationStartedAt=0,fwOperationMode='check',fwOperationVerified=false,fwOperationCancelled=false;
+let fwOperation=null,fwOperationStartedAt=0,fwOperationMode='check',fwOperationVerified=false,fwOperationCancelled=false,fwPreparingDownload=false;
 let fwId='',fwName='',fwExpected='',fwExpectedMac='',fwCandidate=null,fwBusy=false,fwInstalling=false,fwWakeLock=null,fwCanReset=false,fwCanConfirm=false,fwUploadAbort=null,fwDecision=null,fwCloseAfter=false,fwOpenEpoch=0,fwWebTargets=[];
 async function keepFirmwareAwake(){if(!fwInstalling||document.hidden||!navigator.wakeLock||fwWakeLock&&!fwWakeLock.released)return;try{const lock=await navigator.wakeLock.request('screen');if(!fwInstalling||document.hidden){await lock.release();return;}fwWakeLock=lock;}catch{/* Screen wake lock is optional; the warning remains visible. */}}
 document.addEventListener('visibilitychange',()=>{if(fwInstalling&&!document.hidden)void keepFirmwareAwake();});
@@ -2985,13 +2985,13 @@ function startFirmwareProgress(mode='check'){
 function fwProgress(p){if(p>0){fwOperation?.fraction(p/100);paintOperationProgress($('fwOperationProgress'),fwOperation);}}
 function fwFinishing(){fwOperation?.phase(2);paintOperationProgress($('fwOperationProgress'),fwOperation);}
 function showFirmwareProgress(){$('fwProgressPanel').scrollIntoView({block:'nearest'});}
-$('fwStopUpload').onclick=()=>{if(!fwUploadAbort||fwUploadAbort.signal.aborted)return;if(confirm('Stop uploading? The currently installed firmware will remain in place.')){fwUploadAbort.abort();fwStatus('Stopping upload…');fwControls();}};
+$('fwStopUpload').onclick=()=>{if(!fwUploadAbort||fwUploadAbort.signal.aborted)return;if(confirm((fwPreparingDownload?'Stop downloading?':'Stop uploading?')+' The currently installed firmware will remain in place.')){fwUploadAbort.abort();fwStatus(fwPreparingDownload?'Stopping download…':'Stopping upload…');fwControls();}};
 const pendingFw=()=>load('pilotFirmwarePending',{});
 const currentPending=()=>pendingRecord(fwId,sensorNames,pendingFw());
 function fwControls(){
  const deciding=!!fwDecision;
  $('fwDialog').classList.toggle('fw-busy',fwBusy&&!deciding);
- $('fwStopUpload').hidden=!fwUploadAbort;$('fwStopUpload').disabled=!!fwUploadAbort?.signal.aborted;$('fwSessionCancel').hidden=!bluetoothScope()||!!fwUploadAbort||deciding;
+ $('fwStopUpload').textContent=fwPreparingDownload?'Cancel Download':'Stop Upload';$('fwStopUpload').hidden=!fwUploadAbort;$('fwStopUpload').disabled=!!fwUploadAbort?.signal.aborted;$('fwSessionCancel').hidden=!bluetoothScope()||!!fwUploadAbort||deciding;
  for(const id of ['fwSelect','fwNativeTarget','fwManifestFile','fwBinFile','fwLocalToggle','fwOwnershipCode'])$(id).disabled=fwBusy;
  $('fwClose').disabled=fwBusy&&!deciding;$('fwClose').textContent=deciding?'Cancel':'Close';
  $('fwCheck').disabled=fwBusy||!fwId;$('fwLocal').disabled=fwBusy||!fwId;
@@ -3134,11 +3134,27 @@ async function inspectFirmware(local){
  fwStatus('Connected. Preparing firmware upload…');fwProgress(0);showFirmwareProgress();
  $('fwLocalFiles').hidden=true;$('fwLocalToggle').setAttribute('aria-expanded','false');
  if(!relayMode()&&!realBle.sensorOwned(knownMac(fwId,sensorNames))&&!realBle.hasSensorMigration(knownMac(fwId,sensorNames)))throw Error('Sensor ownership must be verified before installing firmware.');
+ // For a compatible relay, close this inspection session before the
+ // HTTPS download. If the exact inactive image already exists, no download
+ // or even second connection is necessary.
+ if(relayMode()){
+  const relayId=selectSensorRelay(knownMac(fwId,sensorNames)),version=relayHealthSnapshot(relayId).health?.firmwareVersion;
+  const cached=info.inactive?.bootable&&info.inactive.hash instanceof Uint8Array&&hex(info.inactive.hash)===candidate.m.imageHash;
+  if(version&&!newer('0.1.30',version)&&!cached)return {prepare:candidate};
+ }
  const resetError=await uploadFirmware(s,powerIO,candidate);
  return {restart:true,resetError};
  });
  // firmwareSession has disconnected before the post-restart connection.
- if(result?.restart)await verifyRestart(result.resetError);
+ if(result?.prepare){
+  fwPreparingDownload=true;fwUploadAbort=new AbortController();fwControls();showFirmwareProgress();
+  fwStatus('Preparing firmware on the relay. Sensor disconnected to conserve battery…');
+  try{await relayBle.prepareFirmware(fwId,result.prepare.image,{signal:fwUploadAbort.signal,onStatus:fwStatus});}
+  finally{fwPreparingDownload=false;fwUploadAbort=null;fwControls();}
+  fwStatus('Relay download verified. Reconnecting to the sensor for upload…');
+  const resetError=await sensorFirmwareSession((s,read,requestMeasurement,powerIO)=>uploadFirmware(s,powerIO,result.prepare));
+  await verifyRestart(resetError);
+ }else if(result?.restart)await verifyRestart(result.resetError);
 }
 async function uploadFirmware(s,powerIO,c){
  const previousPower=await powerIO.readPower();if(previousPower&&!savedPower(knownMac(fwId,sensorNames)))rememberPower(knownMac(fwId,sensorNames),previousPower);

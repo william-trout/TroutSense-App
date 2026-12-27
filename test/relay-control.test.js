@@ -123,3 +123,12 @@ test('cleanup waits for a delayed open and shares the close request',async()=>{
  resolveOpen({jobId:'opened'});await assert.rejects(p,{name:'AbortError'});await a;
  assert.deepEqual(actions,['control-open','close']);
 });
+
+test('new relay prepares an approved sensor image without opening a BLE control session',async()=>{
+ const {cloud,actions}=mockCloud(),transport=createRelayTransport({cloud,selectRelay:()=> 'AABBCCDDEEFF',resolveMac:x=>x});
+ const relayManifest={version:'0.1.21',size:332063,sha256:'a'.repeat(64),imageHash:'b'.repeat(64)};
+ const url='https://william-trout.github.io/TroutSense-App/firmware/xm126_bthome_tank.signed.bin';
+ await transport.prepareFirmware('AA:BB:CC:DD:EE:FF',{relayManifest,url});
+ assert.deepEqual(actions.map(a=>a.action),['control-download','close']);
+ assert.deepEqual(actions[0].payload,{...relayManifest,url});
+});

@@ -9,7 +9,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const charId=uuid=>parseInt(uuid.slice(-2),16);
 const cancelError=()=>new DOMException('Relay operation cancelled.','AbortError');
 const uniqueSession=()=>hex(crypto.getRandomValues(new Uint8Array(16)));
-const deadlines={'control-open':210000,'control-capture':95000,'control-upload':1800000,'relay-health':65000,'relay-restart':65000};
+const deadlines={'control-open':210000,'control-capture':95000,'control-upload':1800000,'control-download':360000,'relay-health':65000,'relay-restart':65000};
 export function relayCommands({cloud,relayId,mac,scope=bluetoothScope(),report=()=>{},cancelled=()=>false,confirmRecovery=()=>false}) {
  const owner=cloud.active,session=uniqueSession();
  let closing=false,started=false,closePromise=null,pendingPost=null;
@@ -190,6 +190,18 @@ export function createRelayTransport({cloud,selectRelay,resolveMac,confirmRecove
   }
  }
  return {
+  // Prepare the signed file on the relay while the sensor is disconnected.
+  // The relay independently verifies the exact length and SHA before upload.
+  async prepareFirmware(id,artifact,{signal,onStatus=()=>{}}={}){
+   const mac=resolveMac(id);if(!mac)throw Error('Select a registered sensor.');
+   const m=artifact.relayManifest;if(!m||!artifact.url)throw Error('Relay firmware requires an approved catalog image.');
+   const commands=relayCommands({cloud,relayId:selectRelay(mac),mac,report:onStatus,cancelled:()=>!!signal?.aborted});
+   const abort=()=>{void commands.close();};signal?.addEventListener('abort',abort,{once:true});
+   try{if(signal?.aborted)throw cancelError();
+    await commands.command('control-download',{version:m.version,size:m.size,sha256:m.sha256,imageHash:m.imageHash,url:artifact.url});
+    if(signal?.aborted)throw cancelError();
+   }finally{signal?.removeEventListener('abort',abort);await commands.close();}
+  },
   diagnosticCapture,
   capture:(id,{count=10,includeCurve=false,includeTelemetry=false,publish=false,onBatch=()=>{},cancelled=()=>false,onStatus=()=>{}}={})=>session(id,async(io)=>{let n=0;for(;n<count&&!cancelled();n++){const data=await io.command('control-capture',{curve:includeCurve,telemetry:includeTelemetry,publish});if(cancelled())break;onBatch(decodeRelayCapture(data),n+1);}return {count:n,stopped:cancelled(),timedOut:false};},onStatus,cancelled),
   readPowerSettings:(id,report)=>session(id,(_,power)=>power.readPower(),report),
