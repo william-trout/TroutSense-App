@@ -12,7 +12,7 @@ See docs/FIRMWARE.md and docs/BUILD.md for compatibility, outstanding changes an
 Tap **Demo mode** in the header to simulate three RV tanks without a sensor or cloud connection. The fresh tank drains; gray and black fill, then reverse to clear alerts. Demo-only clock advances ten minutes every five seconds. Pause, advance one reading, reset or exit. Simulated readings and alerts are memory-only and never use BLE, email, notification or cloud ingestion paths.
 
 
-### Network-first relay preview (0.1.162)
+### Network-first relay preview (0.1.175)
 
 The dedicated Cloud-linked PWA preview at https://troutsense-preview.pages.dev/ builds exclusively from `feature/network-first-relay`; the public Android APK and main branch are unchanged.
 
@@ -21,5 +21,7 @@ The dedicated Cloud-linked PWA preview at https://troutsense-preview.pages.dev/ 
 3. In the preview PWA, select Add Relay, create or sign in to a Cloud account, and enter the Relay Setup ID and printed ownership code. No second hotspot connection is required.
 4. With a relay present, discover and claim nearby sensors via the relay; sensor 0.1.20 is required for confirmed factory reset on removal. Without a relay, the Android direct-BLE workflow remains optional, with optional Cloud sync.
 5. Wait for hardware confirmation when removing a relay or sensor before reusing its ownership code. An offline device cannot be confirmed reset.
+
+The low-power Bluetooth pilot pairs sensor 0.1.21 with relay 0.1.28. The sensor announces availability every 2 seconds by default, sleeping between radio events rather than running repeated connection windows. Radar readings still default to every 15 minutes; legacy sensors retain their window and quiet-time settings. Install the relay update first, then the sensor update, and read Power Settings to verify the new Bluetooth Connection Interval. Hardware connection latency and battery savings still need measurement.
 
 This branch is a hardware-test preview, not a released APK or production firmware.
