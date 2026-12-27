@@ -33,7 +33,7 @@ export function relaySessionCommands({cloud,relayId,mac,session,owner,cancelled=
     await sleep(1500);continue;
    }
    check();
-   if(recovering){report(action==='open'?'Waiting for the sensor’s Bluetooth connection window…':'Sensor connected. Verifying ownership…');recovering=false;}
+   if(recovering){report(action==='open'?'Waiting for the sensor’s Bluetooth announcement…':'Sensor connected. Verifying ownership…');recovering=false;}
    failures=0;
    const {job}=result??{};
    if(job?.id===jobId&&job.state==='done'){

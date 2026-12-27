@@ -1,6 +1,6 @@
 import {AUTH_SERVICE,AUTH_STATUS,AUTH_CONTROL,sensorAuthorization} from './sensor-auth.js';
 import {tankRangeConfig} from './detector.js';
-import {powerTransport,legacyPower} from './power-settings.js';
+import {powerTransport,legacyPower,powerForSensor} from './power-settings.js';
 import {decodeAdvertisedVersion} from './device-versions.js';
 import {connectSensorWindow,SENSOR_CONNECT_WINDOW_MS} from './firmware-update.js';
 import {relayId} from './relay.js';
@@ -172,8 +172,8 @@ export async function restoreSensor(id,mac,power,emptyMm,onStatus=()=>{},detecto
   const transport=powerTransport(io.read,io.write,GATT.power,GATT.powerRange),current=await transport.readPower();
   let settings=null;
   if(power&&current){
-   if(!current.expanded&&!legacyPower(power))throw Error('Saved power settings require newer sensor firmware.');
-   settings={...await transport.writePower(power),expanded:current.expanded};
+   if(!current.expanded&&!legacyPower(powerForSensor(power,current)))throw Error('Saved power settings require newer sensor firmware.');
+   settings=await transport.writePower(power,current);
   }
   let radar=null;
   if(detectorConfig||emptyMm){
@@ -223,10 +223,10 @@ async function applyTankRangeIO(io,emptyMm,onStatus){
  return applyDetectorIO(io,s,before,()=>onStatus('Applying radar range and waiting for calibration…'));
 }
 export async function applyTankRange(id,emptyMm,onStatus=()=>{}){return diagSession(id,io=>applyTankRangeIO(io,emptyMm,onStatus),onStatus);}
-function firmwareDiagnostics(read,write,char){return {...powerTransport(read,write,char),applyDetector:async(config,onStatus)=>applyDetectorIO({read,write,requestMeasurement:measurementRequest(read,write)},config,await readCfg({read}),onStatus),applyTankRange:(emptyMm,onStatus)=>applyTankRangeIO({read,write,requestMeasurement:measurementRequest(read,write)},emptyMm,onStatus)};}
+function firmwareDiagnostics(read,write,char){return {...powerTransport(read,write,char,GATT.powerRange),applyDetector:async(config,onStatus)=>applyDetectorIO({read,write,requestMeasurement:measurementRequest(read,write)},config,await readCfg({read}),onStatus),applyTankRange:(emptyMm,onStatus)=>applyTankRangeIO({read,write,requestMeasurement:measurementRequest(read,write)},emptyMm,onStatus)};}
 
 export async function readPowerSettings(id,onStatus){return diagSession(id,io=>powerTransport(io.read,io.write,GATT.power,GATT.powerRange).readPower(),onStatus);}
-export async function writePowerSettings(id,p,onStatus){return diagSession(id,io=>powerTransport(io.read,io.write,GATT.power).writePower(p),onStatus);}
+export async function writePowerSettings(id,p,onStatus){return diagSession(id,io=>powerTransport(io.read,io.write,GATT.power,GATT.powerRange).writePower(p),onStatus);}
 
 // Only restore devices that were explicitly granted firmware-service access,
 // not devices previously granted diagnostic-only permissions.

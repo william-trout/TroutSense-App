@@ -37,7 +37,7 @@ test('on-demand verification never confirms cached data and bounds requests',asy
 test('Android window discovery precedes GATT and retries the next window without replaying an operation',async()=>{
  const {connectSensorWindow}=await import('../src/firmware-update.js');const c=clock();let scans=0,attempts=0,cleanups=0;const messages=[];
  const result=await connectSensorWindow(async ms=>{assert(ms<=15000);attempts++;if(attempts===1)throw Error('GATT failed');return 'connected';},async()=>{cleanups++;},{...c,timeout:120000,status:m=>messages.push(m),awaitWindow:async ms=>{assert(ms<=90000);scans++;await c.wait(35000);}});
- assert.equal(result,'connected');assert.equal(scans,2);assert.equal(attempts,2);assert.equal(cleanups,1);assert.equal(c.now(),70250);assert(messages.some(m=>m.includes('window detected')));
+ assert.equal(result,'connected');assert.equal(scans,2);assert.equal(attempts,2);assert.equal(cleanups,1);assert.equal(c.now(),70250);assert(messages.some(m=>m.includes('Sensor detected')));
 });
 test('no detected connectable window never starts GATT and stops at the bounded deadline',async()=>{
  const {connectSensorWindow}=await import('../src/firmware-update.js');const c=clock();let attempts=0;

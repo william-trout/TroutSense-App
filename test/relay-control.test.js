@@ -11,9 +11,9 @@ test('relay capture includes the actual sequence and matching telemetry',()=>{
  assert.equal(reading.filteredMm,105);assert.equal(reading.seq,42);assert.equal(reading.batteryPct,76);assert.equal(reading.telemetryFresh,true);
  assert.throws(()=>decodeRelayCapture(hex(b.subarray(0,339))),/Invalid relay curve count/);
 });
-function mockCloud(){
+function mockCloud(range=2){
  const actions=[];let job,power='010f051e';
- const cloud={active:'owner',signedIn:true,async sensorExchange(id,b){actions.push(b);job={id:String(actions.length),state:'done',result:{ok:true}};if(b.action==='control-write'&&b.payload.characteristic===21)power=b.payload.value;if(b.action==='control-read')job.result.data=b.payload.characteristic===21?power:'02';return {jobId:job.id};},async sensorExchangeState(){return {job};}};
+ const cloud={active:'owner',signedIn:true,async sensorExchange(id,b){actions.push(b);job={id:String(actions.length),state:'done',result:{ok:true}};if(b.action==='control-write'&&b.payload.characteristic===21)power=b.payload.value;if(b.action==='control-read')job.result.data=b.payload.characteristic===21?power:range.toString(16).padStart(2,'0');return {jobId:job.id};},async sensorExchangeState(){return {job};}};
  return {cloud,actions};
 }
 test('power read uses relay commands and closes without a Bluetooth chooser',async()=>{
@@ -26,10 +26,10 @@ test('power read uses relay commands and closes without a Bluetooth chooser',asy
 test('power write verifies the requested values through the relay, then closes',async()=>{
  const {cloud,actions}=mockCloud(),transport=createRelayTransport({cloud,selectRelay:()=> 'AABBCCDDEEFF',resolveMac:x=>x});
  const desired={radarMinutes:2,windowSeconds:3,quietSeconds:20};
- assert.deepEqual(await transport.writePowerSettings('AA:BB:CC:DD:EE:FF',desired),desired);
- assert.deepEqual(actions.map(x=>x.action),['control-open','control-write','control-read','close']);
- assert.deepEqual(actions[1].payload,{characteristic:21,value:'01020314'});
- assert.equal(actions[2].payload.characteristic,21);
+ assert.deepEqual(await transport.writePowerSettings('AA:BB:CC:DD:EE:FF',desired),{...desired,expanded:true});
+ assert.deepEqual(actions.map(x=>x.action),['control-open','control-read','control-write','control-read','close']);
+ assert.deepEqual(actions[1].payload,{characteristic:22});assert.deepEqual(actions[2].payload,{characteristic:21,value:'01020314'});
+ assert.equal(actions[3].payload.characteristic,21);
  assert.equal(new Set(actions.map(x=>x.session)).size,1);
 });
 test('restore saved power settings reads and verifies through one relay session',async()=>{
@@ -68,4 +68,16 @@ test('stop a recovered capture without replacing the job or discarding partial r
  const transport=createRelayTransport({cloud,selectRelay:()=> 'AABBCCDDEEFF',resolveMac:x=>x}),samples=[];
  const result=await transport.diagnosticCapture(mac,{resume:true,cancelled:()=>true,onBatch:b=>samples.push(b)});
  assert.equal(result.stopped,true);assert.equal(samples.length,1);assert.deepEqual(actions.map(x=>x.action),['cancel-diagnostic']);
+});
+
+test('new sensor connects through relay and restores old settings without restoring obsolete windows',async()=>{
+ const {cloud,actions}=mockCloud(3),transport=createRelayTransport({cloud,selectRelay:()=> 'AABBCCDDEEFF',resolveMac:x=>x});
+ const mac='AA:BB:CC:DD:EE:FF',saved={radarMinutes:5,windowSeconds:10,quietSeconds:60};
+ const result=await transport.restoreSensor(mac,mac,saved);
+ assert.deepEqual(result.settings,{radarMinutes:5,windowSeconds:2,quietSeconds:30,advertising:true,expanded:true});
+ assert.deepEqual(actions.find(x=>x.action==='control-write').payload,{characteristic:21,value:'0105021e'});
+ assert.equal(new Set(actions.map(x=>x.session)).size,1);
+ const applied=await transport.writePowerSettings(mac,{...result.settings,windowSeconds:3});
+ assert.equal(applied.windowSeconds,3);
+ assert.equal(applied.advertising,true);
 });

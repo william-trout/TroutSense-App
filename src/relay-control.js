@@ -2,7 +2,7 @@
 import {withRelayRequestTimeout} from './relay-session.js';
 import {bluetoothScope} from './bluetooth-session.js';
 import {GATT,view,hex,decodeSnapshot,decodeReadNowTelemetry,decodeCurvePage,configBytes,u32} from './protocol.js';
-import {powerTransport,legacyPower} from './power-settings.js';
+import {powerTransport,legacyPower,powerForSensor} from './power-settings.js';
 import {tankRangeConfig} from './detector.js';
 import {packet,decode,unhex} from './smp.js';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -159,7 +159,7 @@ export function createRelayTransport({cloud,selectRelay,resolveMac}){
   applyDetector:(id,s,report)=>session(id,(_,power)=>power.applyDetector(s,report)),
   applyTankRange:(id,mm,report)=>session(id,(_,power)=>power.applyTankRange(mm,report),report),
   restoreSensor:(id,mac,p,mm,report=()=>{},config)=>session(id,async(io,power)=>{
-   const current=await power.readPower();let settings=null,radar=null;if(p&&current){if(!current.expanded&&!legacyPower(p))throw Error('Saved power settings require newer sensor firmware.');settings={...await power.writePower(p),expanded:current.expanded};}
+   const current=await power.readPower();let settings=null,radar=null;if(p&&current){if(!current.expanded&&!legacyPower(powerForSensor(p,current)))throw Error('Saved power settings require newer sensor firmware.');settings=await power.writePower(p,current);}
    if(config||mm){const before=await io.readCfg();radar=await power.applyDetector(mm?tankRangeConfig(config??before.activeConfig,mm):config,()=>report('Restoring radar range…'));}
    return {settings,radar,authorized:true};
   },report),

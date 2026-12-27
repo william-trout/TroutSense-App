@@ -2,7 +2,7 @@ import {CloudMonitor} from './cloud-monitor.js';
 import {setupAppUpdates} from './app-updates.js';
 import {refreshAfterPending} from './foreground-refresh.js';
 import {newestReading,onDemandReading,nativeReadingConfig,pendingRelayCloudStatus} from './reading-policy.js';
-import {DEFAULT_POWER,validPower,samePower,legacyPower,validRadarMinutes,freshnessMinutes} from './power-settings.js';
+import {DEFAULT_POWER,DEFAULT_ADVERTISEMENT_POWER,ADVERTISEMENT_SECONDS,expectedConnectionSeconds,validPower,samePower,legacyPower,validRadarMinutes,freshnessMinutes} from './power-settings.js';
 import {validFirmwareVersion,fetchSensorCatalog,fetchRelayCatalog} from './device-versions.js';
 import {mergeBackgroundReadings} from './background-readings.js';
 import {mergeTankOperation,enqueueTankOperation} from './account-sync.js';
@@ -422,7 +422,7 @@ const dialogStatus=()=>{for(const e of document.querySelectorAll('.dialog-status
 let manualReadBusy=false;
 const captureTransportBusy=()=>manualReadBusy||diagBusy||bluetoothBusy();
 const requireCaptureTransportIdle=()=>{if(captureTransportBusy())throw Error('Bluetooth is finishing a previous operation. Try again shortly.');};
-let editingSensor='',diagTank=null,diagSensor='',diagSim=false,diagBusy=false,powerBusy=false,powerLoaded=false,powerMac='',powerExpanded=false,powerCurrentRadar=null;
+let editingSensor='',diagTank=null,diagSensor='',diagSim=false,diagBusy=false,powerBusy=false,powerLoaded=false,powerMac='',powerExpanded=false,powerAdvertising=false,powerCurrentRadar=null;
 // Apply defaults on startup and when a panel's configuration condition changes.
 // Telemetry/scan renders must never reopen a panel the user manually collapsed.
 const dashboardDefaults=new Map();
@@ -616,7 +616,7 @@ const sensorHex=bytes=>Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join(
 async function relaySensorSession(relayId,mac,fn,report,cancelled=()=>false){
  const session=sensorHex(crypto.getRandomValues(new Uint8Array(16))),owner=demoCloud.active;
  const {command,close}=relaySessionCommands({cloud:demoCloud,relayId,mac,session,owner,report,cancelled});
- report('Waiting for the sensor’s Bluetooth connection window…');
+ report('Waiting for the sensor’s Bluetooth announcement…');
  let initial=null,chunks=[];
  try{
   initial=await command('open');
@@ -1461,7 +1461,7 @@ function savedDetector(mac){return load('sensorDetectorSettings',{})[mac]??null;
 function rememberDetector(mac,config){if(!mac||!/^([0-9a-f]{48})$/i.test(config??''))return;const all=load('sensorDetectorSettings',{});all[mac]=config;save('sensorDetectorSettings',all);}
 function savedPower(mac){const p=load('sensorPowerSettings',{})[mac];return validPower(p)?p:null;}
 function rememberObservedPower(mac,p){if(!mac||!validPower(p))return;const all=load('sensorObservedPower',{});all[mac]={...p};save('sensorObservedPower',all);}
-function expectedSensorConnectionSeconds(id){const mac=knownMac(id,sensorNames)||id;const observed=load('sensorObservedPower',{})[mac];const p=validPower(observed)?observed:savedPower(mac)??DEFAULT_POWER;return p.windowSeconds+p.quietSeconds;}
+function expectedSensorConnectionSeconds(id){const mac=knownMac(id,sensorNames)||id;const observed=load('sensorObservedPower',{})[mac];const p=validPower(observed)?observed:savedPower(mac)??DEFAULT_POWER;return expectedConnectionSeconds(p);}
 function rememberPower(mac,p){if(!mac||!validPower(p))return;rememberObservedPower(mac,p);const all=load('sensorPowerSettings',{});all[mac]={...p};save('sensorPowerSettings',all);}
 // Store the observed cadence independently of the previous-power-settings backup.
 async function recordRadarForMac(mac,minutes){
@@ -1479,8 +1479,13 @@ async function recordRadarForMac(mac,minutes){
   }
  }
 }
-function showPower(p){$('powerRadar').value=p.radarMinutes;$('powerWindow').value=p.windowSeconds;$('powerQuiet').value=p.quietSeconds;}
-function powerControls(){$('captureEmptyDistance').disabled=powerBusy;for(const id of ['powerRadar','powerWindow','powerQuiet','powerApply','powerDefaults'])$(id).disabled=powerBusy||!powerLoaded;$('powerRead').disabled=powerBusy||!powerMac;$('powerRestore').disabled=powerBusy||!powerMac||(!savedPower(powerMac)&&!$('tankForm').elements.id.value&&!realBle.sensorOwned(powerMac));for(const [id,legacy] of [['powerRadar',[5,15,30]],['powerWindow',[5,10]],['powerQuiet',[30,60]]])for(const o of $(id).options)o.disabled=!powerExpanded&&!legacy.includes(Number(o.value));for(const id of ['cancel','removeTank','tankDiagnostics','tankFirmware'])$(id).disabled=powerBusy;$('tankForm').querySelector('button:not([type])').disabled=powerBusy;}
+function showPower(p){powerAdvertising=p.advertising===true;$('powerRadar').value=p.radarMinutes;$('powerWindow').value=p.windowSeconds;$('powerQuiet').value=p.quietSeconds;
+ $('powerWindowLabel').textContent=powerAdvertising?'Bluetooth Connection Interval':'Bluetooth Connection Window';
+ $('powerWindowImpact').textContent=powerAdvertising?'Shorter = faster connections and more battery use. The sensor sleeps between advertisements.':'Longer = more battery drain; shorter = less.';
+ $('powerQuietRow').hidden=powerAdvertising;$('powerQuietImpact').hidden=powerAdvertising;
+ for(const o of $('powerWindow').options){const n=Number(o.value);o.hidden=powerAdvertising&&!ADVERTISEMENT_SECONDS.includes(n);o.textContent=n+' seconds'+(n===(powerAdvertising?2:5)?' (default)':'');}
+}
+function powerControls(){$('captureEmptyDistance').disabled=powerBusy;for(const id of ['powerRadar','powerWindow','powerQuiet','powerApply','powerDefaults'])$(id).disabled=powerBusy||!powerLoaded;$('powerRead').disabled=powerBusy||!powerMac;$('powerRestore').disabled=powerBusy||!powerMac||(!savedPower(powerMac)&&!$('tankForm').elements.id.value&&!realBle.sensorOwned(powerMac));for(const [id,legacy] of [['powerRadar',[5,15,30]],['powerWindow',[5,10]],['powerQuiet',[30,60]]])for(const o of $(id).options)o.disabled=(!powerExpanded&&!legacy.includes(Number(o.value)))||(id==='powerWindow'&&powerAdvertising&&!ADVERTISEMENT_SECONDS.includes(Number(o.value)));for(const id of ['cancel','removeTank','tankDiagnostics','tankFirmware'])$(id).disabled=powerBusy;$('tankForm').querySelector('button:not([type])').disabled=powerBusy;}
 function resetPowerEditor(t){powerLoaded=false;powerExpanded=false;powerCurrentRadar=null;powerMac=t?.sensorMac||tankMacs[t?.id]||knownMac(editingSensor,sensorNames)||'';$('tankPowerSettings').open=false;showPower(DEFAULT_POWER);powerMessage(powerMac?'Read Current Settings to connect to the sensor and unlock its supported power settings.':'Discover this sensor nearby to read or change power settings.');powerControls();}
 async function powerOperation(action){
  requireCaptureTransportIdle();if(powerBusy||fwBusy||!powerMac)return;
@@ -1501,10 +1506,10 @@ async function powerOperation(action){
   const current=action==='read'?await ble.readPowerSettings(id,powerMessage):null;
   if(action==='read'&&!current){powerLoaded=false;powerMessage('Power settings require sensor firmware 0.1.15 or later.');return;}
   if(action==='read'){rememberObservedPower(powerMac,current);powerExpanded=current.expanded===true;showPower(current);if(!savedPower(powerMac))rememberPower(powerMac,current);powerLoaded=true;powerCurrentRadar=current.radarMinutes;await recordRadarForMac(powerMac,current.radarMinutes);powerMessage((savedPower(powerMac)&&!samePower(savedPower(powerMac),current)?'Sensor settings differ from your saved settings. Restore Sensor Settings if desired.':'Current settings read.')+(!powerExpanded?' Update sensor firmware to 0.1.16 for more choices.':''));return;}
-  const desired=action==='defaults'?DEFAULT_POWER:{radarMinutes:Number($('powerRadar').value),windowSeconds:Number($('powerWindow').value),quietSeconds:Number($('powerQuiet').value)};
+  const desired=action==='defaults'?(powerAdvertising?DEFAULT_ADVERTISEMENT_POWER:DEFAULT_POWER):{radarMinutes:Number($('powerRadar').value),windowSeconds:Number($('powerWindow').value),quietSeconds:powerAdvertising?30:Number($('powerQuiet').value),...(powerAdvertising?{advertising:true}:{})};
   if(!validPower(desired))throw Error('No valid saved settings.');if(!powerExpanded&&!legacyPower(desired))throw Error('Update sensor firmware to 0.1.16 for these settings.');
   // Apply and read back within one Bluetooth connection.
-  const verified=await ble.writePowerSettings(id,desired,powerMessage);showPower(verified);rememberPower(powerMac,verified);powerLoaded=true;powerCurrentRadar=verified.radarMinutes;try{await recordRadarForMac(powerMac,verified.radarMinutes);}catch(e){throw Error('Power settings verified on sensor, but Cloud sync needs attention: '+e.message);}powerMessage('Power settings saved and verified on sensor.');
+  const verified=await ble.writePowerSettings(id,desired,powerMessage);showPower(verified);rememberPower(powerMac,verified);powerLoaded=true;if(verified.expanded!==undefined)powerExpanded=verified.expanded===true;powerCurrentRadar=verified.radarMinutes;try{await recordRadarForMac(powerMac,verified.radarMinutes);}catch(e){throw Error('Power settings verified on sensor, but Cloud sync needs attention: '+e.message);}powerMessage('Power settings saved and verified on sensor.');
  }catch(e){powerMessage(e.message??String(e));}
  finally{powerBusy=false;powerControls();scanActive=ble.isScanning();autoAttempted=false;updateScanButton();void autoMonitor();}
 }
@@ -2304,7 +2309,7 @@ $('relayLocalInstall').onclick=()=>run(()=>{
  if(!confirm('Install relay firmware '+relayManifest.version+' via Local Wi-Fi?'))return;
  demo.relay.startUpdate({version:relayManifest.version},demo.now);deliverDemoRelay();drawDemo();renderRelayHealth();
 });
-const relayStatusMeaning=code=>({WAIT_WINDOW:'Waiting for sensor connection window',CONNECTING:'Connecting',CONNECTED:'Sensor connected',AUTHORIZING:'Authorizing',READY:'Authorized',READ:'Reading settings',WRITE:'Writing settings',MEASURE:'Requesting a fresh measurement',CURVE:'Reading curve',DOWNLOAD:'Downloading firmware',UPLOAD:'Uploading firmware',VERIFY:'Verifying firmware',COMPLETE:'Completed',CANCELLED:'Cancelled',BLE_TIMEOUT:'Sensor connection timed out',BLE_DISCONNECTED:'Sensor disconnected',SERVICE_MISSING:'Missing sensor service',AUTH_FAILED:'Sensor authorization failed',READ_FAILED:'Sensor response invalid',WRITE_FAILED:'Sensor write failed',MEASURE_TIMEOUT:'No fresh measurement',SMP_FAILED:'Firmware protocol failed',DOWNLOAD_FAILED:'Download or checksum failed',CLOUD_FAILED:'Cloud communication failed',INVALID_REQUEST:'Unsupported operation',BUSY:'Relay busy',RESTARTING:'Restarting',HEALTH:'Health refreshed',BOOT:'Powered on',SCAN_EMPTY:'No nearby sensors detected',SCAN_FOUND:'Nearby sensors detected',SCAN_FAILED:'Scan report failed',INTERNAL:'Operation failed'})[code]??code;
+const relayStatusMeaning=code=>({WAIT_WINDOW:'Waiting for sensor Bluetooth announcement',CONNECTING:'Connecting',CONNECTED:'Sensor connected',AUTHORIZING:'Authorizing',READY:'Authorized',READ:'Reading settings',WRITE:'Writing settings',MEASURE:'Requesting a fresh measurement',CURVE:'Reading curve',DOWNLOAD:'Downloading firmware',UPLOAD:'Uploading firmware',VERIFY:'Verifying firmware',COMPLETE:'Completed',CANCELLED:'Cancelled',BLE_TIMEOUT:'Sensor connection timed out',BLE_DISCONNECTED:'Sensor disconnected',SERVICE_MISSING:'Missing sensor service',AUTH_FAILED:'Sensor authorization failed',READ_FAILED:'Sensor response invalid',WRITE_FAILED:'Sensor write failed',MEASURE_TIMEOUT:'No fresh measurement',SMP_FAILED:'Firmware protocol failed',DOWNLOAD_FAILED:'Download or checksum failed',CLOUD_FAILED:'Cloud communication failed',INVALID_REQUEST:'Unsupported operation',BUSY:'Relay busy',RESTARTING:'Restarting',HEALTH:'Health refreshed',BOOT:'Powered on',SCAN_EMPTY:'No nearby sensors detected',SCAN_FOUND:'Nearby sensors detected',SCAN_FAILED:'Scan report failed',INTERNAL:'Operation failed'})[code]??code;
 async function refreshLiveRelayHealth(id,report=()=>{}){
  const before=relayHealthSnapshot(id).health?.observedAt??0;
  await refreshAfterPending(()=>remoteRefresh,refreshRemoteCloud);
@@ -3041,7 +3046,7 @@ async function finishFirmware(s,read,state,requestMeasurement,powerIO){
  describeFirmware(result.state);
  if(!result.confirmed){fwStatus('Firmware '+p.version+' is active, but two valid fresh radar readings were not received. No confirmation sent. Use Retry Verification to retry; no new upload is needed.'+rangeNotice);return;}
  let powerNotice='';
- if(validPower(p.power)){try{if(!powerIO)throw Error('Power settings transport unavailable.');const restored=await powerIO.writePower(p.power);if(!savedPower(knownMac(fwId,sensorNames)))rememberPower(knownMac(fwId,sensorNames),restored);powerNotice=' Previous power settings restored and verified.';try{await recordRadarForMac(knownMac(fwId,sensorNames),restored.radarMinutes);}catch(e){powerNotice+=' Cloud synchronization needs attention.';}}catch(e){powerNotice=' Power settings not restored automatically; use Restore Previous Power Settings in Tank Setup.';}}
+ if(validPower(p.power)){try{if(!powerIO)throw Error('Power settings transport unavailable.');const restored=await powerIO.writePower(p.power);rememberPower(knownMac(fwId,sensorNames),restored);powerNotice=' Previous power settings restored and verified.';try{await recordRadarForMac(knownMac(fwId,sensorNames),restored.radarMinutes);}catch(e){powerNotice+=' Cloud synchronization needs attention.';}}catch(e){powerNotice=' Power settings not restored automatically; use Restore Previous Power Settings in Tank Setup.';}}
  if(!validPower(p.power)&&powerIO){try{const actual=await powerIO.readPower();if(actual)await recordRadarForMac(knownMac(fwId,sensorNames),actual.radarMinutes);}catch(e){powerNotice+=' Read Power Settings in Tank Setup to synchronize reporting cadence.';}}
  forgetPendingFirmware();fwProgress(100);
  fwStatus('Firmware '+p.version+' installed and confirmed.'+(result.reading?' Radar readings verified ('+(result.reading.lastMm/25.4).toFixed(2)+' in).':'')+powerNotice+rangeNotice+' Update complete. Close to return to MyTanks.');

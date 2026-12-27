@@ -11,7 +11,7 @@ export async function connectSensorWindow(connect,cleanup,{timeout=SENSOR_CONNEC
  do{
   check();
   const remaining=deadline-now();
-  status('Waiting for sensor Bluetooth configuration window (up to '+Math.ceil(remaining/1000)+' s)…',{phase:'connection',deadline});
+  status('Waiting for sensor Bluetooth announcement (up to '+Math.ceil(remaining/1000)+' s)…',{phase:'connection',deadline});
   try{
    if(awaitWindow){
     if(remaining<=12000)break;
@@ -21,11 +21,11 @@ export async function connectSensorWindow(connect,cleanup,{timeout=SENSOR_CONNEC
      // Scanner throttling/registration errors permit a bounded direct fallback.
      // A real scan timeout is not a signal to connect blindly.
      if(!/scan failed|scan could not start|scanner unavailable|scan unavailable/i.test(e.message??'')||/permission/i.test(e.message??''))throw e;
-     status('Bluetooth window scan unavailable. Trying direct connection…',{phase:'connection',deadline});
+     status('Bluetooth scan unavailable. Trying direct connection…',{phase:'connection',deadline});
      return await connectOnce(Math.min(30000,Math.max(1000,deadline-now())));
     }
     check();
-    status('Sensor connection window detected. Connecting now…',{phase:'connection',deadline});
+    status('Sensor detected. Connecting now…',{phase:'connection',deadline});
     return await connectOnce(Math.min(15000,Math.max(1000,deadline-now())));
    }
    return await connectOnce(Math.min(30000,remaining));
@@ -38,7 +38,7 @@ export async function connectSensorWindow(connect,cleanup,{timeout=SENSOR_CONNEC
    await wait(Math.min(250,deadline-now()));
   }
  }while(now()<deadline);
- throw Error('Sensor connection timed out waiting for a configuration window'+(lastError?' ('+lastError+')':'')+'. Keep it powered and nearby.');
+ throw Error('Sensor connection timed out waiting for an advertisement'+(lastError?' ('+lastError+')':'')+'. Keep it powered and nearby.');
 }
 
 // A reset can drop GATT before the SMP response reaches the phone. Only a new
