@@ -137,10 +137,14 @@ try{
  await page.locator('#diagDialog').waitFor({state:'visible',timeout:20000});
  await page.waitForFunction(()=>document.getElementById('historyCount').textContent==='10 of 10 readings');
  assert.equal(diagnosticStarts,1);
+ console.log('Diagnostic capture reload regression passed: same job, all ten readings, no second capture.');
  await page.locator('#closeDiag').click();
  // A user with no registered relay discovers directly on supported phones.
  relay=null;account.relayIds=[];
- await page.locator('#refreshRelayRegistry').click();
+ // Reload or an automatic registry refresh can collapse the panel before
+ // the simulated removal. Invoke the registry refresh independently of
+ // its disclosure state; discovery visibility is the assertion here.
+ await page.locator('#refreshRelayRegistry').evaluate(e=>e.click());
  await page.locator('#nearbyDevicesPanel').evaluate(e=>e.open=true);
  await page.locator('#phoneSensorDiscovery').waitFor({state:'visible'});
  assert.equal(await page.locator('#relaySensorDiscovery').isVisible(),false);
