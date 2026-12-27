@@ -13,10 +13,10 @@ const policy=extract('function dashboardTanks()', 'function renderTanks()')+
  extract('function renderScanStatus()', 'function updateScanButton()')+
  extract('async function syncNativeMonitor()', 'let nativeReadingBusy=');
 const tank={id:'one',sensorMac:'AA:BB:CC:DD:EE:FF',name:'Black Tank',alert:{enabled:true}};
-function fixture({covered=true,local=[tank],remote=[tank],signedIn=true}={}){
+function fixture({covered=true,local=[tank],remote=[tank],signedIn=true,relayOnly=false}={}){
  const elements=new Map(),calls=[];
  const context=vm.createContext({
-  realAccountMode:true,demoMode:false,tanks:local,cloudView:{tanks:remote,relays:[{tankIds:covered?['one']:[],lastSeen:0}]},
+  relayMode:()=>relayOnly,realAccountMode:true,demoMode:false,tanks:local,cloudView:{tanks:remote,relays:[{tankIds:covered?['one']:[],lastSeen:0}]},
   demoCloud:{signedIn,active:'owner'},relays:[],tankCloudOwners:{},tankMacs:{one:tank.sensorMac},aliases:{},
   initialCoveragePending:false,installationEnabled:true,monitoringWanted:true,localNotificationEnabled:true,
   ble:{native:false,isScanning:()=>false,capabilities:()=>({direct:true})},scanStarting:false,scanStartedAt:0,rawSeen:new Set(),qualifiedSeen:new Set(),lastTelemetryAt:0,scanError:'',
@@ -50,4 +50,9 @@ test('app waits for first cloud coverage lookup before initiating automatic scan
  assert.equal(c.wantsMonitoring(),false);await c.syncNativeMonitor();assert.equal(calls.length,0);
  c.initialCoveragePending=false;assert.equal(c.wantsMonitoring(),true);
  await c.syncNativeMonitor();assert.equal(calls[0].length,1);
+});
+
+test('PWA with registered relay does not fall back to Bluetooth for unassigned tanks or stale relay',()=>{
+ const {context:c,elements:e}=fixture({covered:false,relayOnly:true});
+ assert.equal(c.wantsMonitoring(),false);c.renderScanStatus();assert.equal(e.get('dashboardBluetoothControls').hidden,true);
 });
