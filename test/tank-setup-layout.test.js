@@ -18,3 +18,10 @@ test('relay release completes on the server before discarding local registration
  assert.match(handler,/Factory reset pending|factory reset pending/);
  assert.match(handler,/Sign in to the relay’s Cloud account before removing it/);
 });
+
+test('authoritative relay refresh removes local cards of released relays without touching another account',()=>{
+ const refresh=app.slice(app.indexOf('async function refreshCloudRelayRegistry'),app.indexOf("$('refreshRelayRegistry').onclick"));
+ assert.match(refresh,/const knownIds=new Set\(demoCloud.account\?\.relayIds/);
+ assert.match(refresh,/ids.has\(r.id\)\|\|!\(r.cloudOwner===owner\|\|knownIds.has\(r.id\)\)/);
+ assert.match(refresh,/save\('relays',relays\)/);
+});

@@ -547,7 +547,7 @@ async function findNetworkRelays(){
  for(const r of result.relays??[]){if(/^[0-9A-F]{12}$/i.test(r.relayId)){const option=new Option(r.name,r.relayId);option.dataset.claimMode=r.claimMode??'legacy';select.add(option);}}
  if([...select.options].some(o=>o.value===previous&&previous))select.value=previous;
  else if(select.options.length===2)select.selectedIndex=1;
- pairStatus(select.options.length>1?'Select the relay and enter its ownership code.':'No unclaimed relay found. Confirm both devices are on Wi-Fi and search again. If setup timed out, unplug and reconnect the unclaimed relay. If they use different internet addresses, use the alternative setup link.');
+ pairStatus(select.options.length>1?'Select the relay and enter its ownership code.':'No available relay found. If it was removed, check for its TroutSense-Setup Wi-Fi hotspot and reconnect it to your home network first. If already connected, power-cycle the relay and search again. Both devices must be on the same network; the alternative setup link is also available.');
 }
 $('networkRelayFind').onclick=()=>networkRelayAction(findNetworkRelays);
 async function waitForRelayConfirmation(id,code,owner){
@@ -1296,7 +1296,7 @@ $('removeRelay').onclick=()=>run(async()=>{
    if(release.pending){clearRelaySecrets();$('relayDialog').close();await refreshRemoteCloud();status('Relay factory reset pending. Leave the relay powered and connected until the reset is confirmed.');return;}
    relays=relays.filter(r=>r.id!==id);save('relays',relays);
    clearRelaySecrets();$('relayDialog').close();await refreshRemoteCloud();renderRelays();renderTanks();
-   status('Relay released. Its original ownership code can be reused on this relay.');
+   status('Relay removed from your Cloud account. If still configured, keep it powered so it can clear its settings. To add it again, connect to its setup hotspot and use its original ownership code.');
   }finally{relaySetupBusy=false;}
   return;
  }
@@ -2566,10 +2566,20 @@ $('resumeVirtualRelay').onclick=()=>run(async()=>{
 // valid account, and a registered relay must be visible even if those APIs fail.
 async function refreshCloudRelayRegistry(owner=demoCloud?.active){
  if(!owner||!demoCloud?.signedIn||owner!==demoCloud.active)return null;
+ const knownIds=new Set(demoCloud.account?.relayIds??[]);
+ if(cloudView?.owner===owner)for(const r of cloudView.relays??[])knownIds.add(r.relayId);
  const registry=await demoCloud.refreshRelays();
  if(!Array.isArray(registry)||owner!==demoCloud.active||!demoCloud.signedIn)return null;
  const previous=cloudView?.owner===owner?cloudView:{owner,revision:null,tanks:[],readings:{},states:{}};
  cloudView={...previous,owner,relaySource:'account',relays:registry};
+ // A confirmed Cloud release must not leave a ghost local card on this or another phone.
+ if(realAccountMode&&!realTransport.native){
+  const ids=new Set(registry.map(r=>r.relayId));
+  const kept=relays.filter(r=>ids.has(r.id)||!(r.cloudOwner===owner||knownIds.has(r.id)));
+  let changed=kept.length!==relays.length;
+  for(const r of kept)if(ids.has(r.id)&&r.cloudOwner!==owner){r.cloudOwner=owner;changed=true;}
+  if(changed){relays=kept;save('relays',relays);}
+ }
  if(!realTransport.native){persistRelayPresence(registry.length>0);if(relayMode())void realBle.stop();}
  reconcileLegacyRelayReleases(owner,registry);
  renderRelays();
