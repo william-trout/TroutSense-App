@@ -99,7 +99,7 @@ export function createRelayTransport({cloud,selectRelay,resolveMac}){
   const applyTankRange=async(mm,report=()=>{})=>{const before=await io.readCfg();return applyDetectorIO(io,tankRangeConfig(before.activeConfig,mm),before,()=>report('Applying radar range and waiting for calibration…'));};
   const power={...powerTransport(read,write,GATT.power,GATT.powerRange),applyDetector,applyTankRange};
   try{scope?.waiting(210000);report('Waiting for relay-to-sensor connection…');await commands.command('control-open');scope?.ready();return await fn(io,power);}
-  finally{off?.();await commands.close();}
+  finally{scope?.finishing();off?.();await commands.close();}
  }
  // A diagnostic batch is one self-contained relay job. GET returns the
  // accumulated results, including after the browser is suspended or reloaded.
@@ -146,7 +146,7 @@ export function createRelayTransport({cloud,selectRelay,resolveMac}){
     return {count:n,stopped:false,timedOut:false};
    }
    if(job.state==='expired')return {count:n,stopped:false,timedOut:true};
-   onStatus(n?'Captured '+n+' of '+count+' readings. Relay is capturing the next reading…':(job.result?.message??'Waiting for relay-to-sensor connection…'));
+   onStatus(n?'Captured '+n+' of '+count+' readings. Relay is capturing the next reading…':(job.result?.message??'Waiting for relay-to-sensor connection…'),{phase:n||['READY','MEASURE','CURVE'].includes(job.result?.code)?'action':'connection'});
    job=null;await sleep(1000);
   }
  }
@@ -167,3 +167,4 @@ export function createRelayTransport({cloud,selectRelay,resolveMac}){
   firmwareSession:(id,fn,{onStatus=()=>{}}={})=>session(id,async(io,power)=>{const smp=new RelaySmp(io);try{return await fn(smp,async()=>decodeSnapshot(await io.read(GATT.snapshot)),io.requestMeasurement,power);}finally{smp.closed=true;}},onStatus)
  };
 }
+

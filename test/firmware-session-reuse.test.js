@@ -27,7 +27,7 @@ function harness(decision,available=true){
  const scope={signal:new AbortController().signal,check(){},setPresentationVisible(v){events.push(v?'resume-progress':'show-decision')}};
  const ctx=vm.createContext({relayMode:()=>false,
   fwId:'sensor',fwCandidate:null,fwCanConfirm:false,fwCanReset:false,fwDecision:null,
-  fwProgress(){},fwStatus(){},fwControls(){},showFirmwareProgress(){},showNoUpdates(){events.push('no-update')},
+  startFirmwareProgress(){},fwOperation:{phase(){}},fwOperationCancelled:false,fwProgress(){},fwStatus(){},fwControls(){},showFirmwareProgress(){},showNoUpdates(){events.push('no-update')},
   sensorFirmwareSession:async fn=>{events.push('connect');try{return await fn(session,null,null,{})}finally{events.push('disconnect')}},
   imageState:x=>x,describeFirmware:({active})=>({active,staged:null,matchesActive:false}),hex:()=> 'old',
   MODEL:'model',fetchSensorCatalog:async()=>({url:'https://test.invalid/',catalog:{available,schema:1,model:'model',version:'0.1.19',url:'firmware.bin'}}),
@@ -52,3 +52,4 @@ test('cancel or no available update disconnects without upload or reconnect',asy
  const no=harness(true,false);await no.run();
  assert.deepEqual(no.events,['connect','read-state','no-update','disconnect']);
 });
+

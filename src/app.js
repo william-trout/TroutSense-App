@@ -26,6 +26,7 @@ import {fields,defaults,decodeDetector,encodeDetector} from './detector.js';
 import * as realTransport from './ble.js';
 import {bluetoothAction,bluetoothBusy,bluetoothScope,configureBluetoothSessions} from './bluetooth-session.js';
 import {ownershipCode} from './relay-secure.js';
+import {createOperationProgress,operationEstimate,paintOperationProgress} from './operation-progress.js';
 import {installOwnershipInputMask} from './ownership-input.js';
 import {sensorAuthorization} from './sensor-auth.js';
 import {relayDiscoveryMessage} from './relay-discovery.js';
@@ -101,9 +102,12 @@ function sessionTransport(transport,simulated=false){
    const title=key==='capture'?(args[1]?.count===1?(manualReadBusy?'Read Now':'Capture Empty Distance'):'Capture Readings'):key==='writePowerSettings'?powerActionTitle:key==='applyTankRange'?radarActionTitle:key==='firmwareSession'?firmwareActionTitle:actionTitles[key];
    return bluetoothAction(title,key.startsWith('relay')?'relay':'sensor',async scope=>{
     if(simulated)scope.ready();
-    if(key==='capture'){const opts=args[1]??{},report=opts.onStatus;args[1]={...opts,onStatus:(m,t)=>{scope.report(m,t);if(!scope.signal.aborted)report?.(m,t);},cancelled:()=>scope.signal.aborted||opts.cancelled?.(),onBatch:(...b)=>{if(!scope.signal.aborted)opts.onBatch?.(...b);}};}
-    return value.apply(target,args);
-   },{expectedSeconds:key.startsWith('relay')?null:expectedSensorConnectionSeconds(args[0])});
+    const after=key==='capture'?args[1]?.onAfter:null;
+    if(key==='capture'){const opts=args[1]??{},report=opts.onStatus;args[1]={...opts,onStatus:(m,t)=>{scope.report(m,t);if(!scope.signal.aborted)report?.(m,t);},cancelled:()=>scope.signal.aborted||opts.cancelled?.(),onBatch:(...b)=>{if(!scope.signal.aborted){scope.progress?.fraction((b[1]??0)/(opts.count??10));opts.onBatch?.(...b);}}};}
+    const result=await value.apply(target,args);
+    if(after){scope.finishing?.();scope.check?.();await after(result);scope.check?.();}
+    return result;
+   },{expectedSeconds:key.startsWith('relay')?null:expectedSensorConnectionSeconds(args[0]),operation:key,throughRelay:!simulated&&relayMode(),count:args[1]?.count??1,curve:!!args[1]?.includeCurve});
   };
  }});
 }
@@ -374,13 +378,20 @@ function cloudReadingSource(r){return cloudEnvironment+' Cloud'+(r.onDemand?' ·
 
 async function enableCloudPush(cloud){if(installationEnabled)return registerCloudPush(cloud);}
 configureBluetoothSessions((scope,cancel)=>{
- const dialog=$('bluetoothSessionDialog'),message=$('bluetoothSessionStatus'),count=$('bluetoothSessionCountdown'),button=$('cancelBluetoothSession');
- $('bluetoothSessionTitle').textContent=scope.title;$('bluetoothSessionProgress').hidden=true;
- const expected=$('bluetoothSessionExpected');
- const tick=()=>{count.hidden=false;count.textContent='Connection time: '+Math.max(0,Math.floor((Date.now()-scope.startedAt)/1000))+' seconds';expected.hidden=scope.connected||!scope.expectedSeconds;expected.textContent=scope.expectedSeconds?'Expected maximum connection time: '+scope.expectedSeconds+' seconds (one Bluetooth cycle)':'';};
- scope.update=(text)=>{message.textContent=text.replace(/ \(up to \d+ s\)/,'');tick();};
- tick();
- button.onclick=cancel;dialog.oncancel=e=>{e.preventDefault();cancel();};
+ // Sensor firmware uses the same progress component in its existing dialog;
+ // keep it visible through upload, reboot, reconnection and verification.
+ if(scope.operation==='firmwareSession'&&fwBusy){
+  const root=$('fwOperationProgress'),button=$('fwSessionCancel');
+  root.hidden=false;button.hidden=!!fwUploadAbort||!!fwDecision;button.onclick=cancel;
+  scope.update=(message,timing)=>{if(timing?.phase==='action'&&fwOperationMode==='check')fwOperation?.phase(1);if(timing?.phase==='action'&&fwOperationMode==='verify')fwOperation?.phase(1);if(timing?.phase==='post'&&fwOperationMode==='check')fwOperation?.phase(2);if(!['complete','post'].includes(timing?.phase))$('fwState').textContent=message.replace(/ \(up to \d+ s\)/,'');paintOperationProgress(root,fwOperation);};
+  scope.setPresentationVisible=visible=>{scope.check();button.hidden=!visible||!!fwUploadAbort;};
+  return ()=>{button.hidden=true;};
+ }
+ const dialog=$('bluetoothSessionDialog'),message=$('bluetoothSessionStatus'),button=$('cancelBluetoothSession'),root=$('bluetoothSessionProgress');
+ $('bluetoothSessionTitle').textContent=scope.title;
+ const tick=()=>paintOperationProgress(root,scope.progress);
+ scope.update=text=>{message.textContent=text.replace(/ \(up to \d+ s\)/,'');tick();};
+ message.textContent='Connecting…';tick();button.onclick=cancel;dialog.oncancel=e=>{e.preventDefault();cancel();};
  dialog.showModal();const timer=setInterval(tick,250);
  scope.setPresentationVisible=visible=>{scope.check();if(visible&&!dialog.open)dialog.showModal();else if(!visible&&dialog.open)dialog.close();};
  return ()=>{clearInterval(timer);if(dialog.open)dialog.close();};
@@ -670,9 +681,10 @@ $('relaySensorForm').onsubmit=e=>{e.preventDefault();void run(async()=>{
  const checkCancelled=()=>{if(cancelled)throw new DOMException('Sensor connection cancelled.','AbortError');};
  $('relaySensorCancel').disabled=false;
  relaySensorCancelAction=()=>{if(committing)return;cancelled=true;$('relaySensorDialog').close();status('Sensor setup cancelled. The relay may need a moment to close its Bluetooth session.');};
- const started=Date.now(),tick=()=>{elapsed.textContent='Connection time: '+Math.floor((Date.now()-started)/1000)+' seconds';};
+ const progress=createOperationProgress(operationEstimate({operation:'claimSensor',throughRelay:true,connectionSeconds:expectedSensorConnectionSeconds(mac)}));
+ const tick=()=>paintOperationProgress(elapsed,progress);
  elapsed.hidden=false;tick();const timer=setInterval(tick,1000);
- const report=s=>{$('relaySensorStatus').textContent=s;};
+ const report=s=>{$('relaySensorStatus').textContent=s;if(s.startsWith('Sensor connected'))progress.phase(1);if(/Ownership verified|Tank saved/.test(s))progress.phase(2);tick();};
  let savedTank=null;
  try{
   let code;try{code=ownershipCode($('relaySensorCode').value);}catch{throw Error('Enter the eight-character sensor ownership code from its label.');}
@@ -702,7 +714,7 @@ $('relaySensorForm').onsubmit=e=>{e.preventDefault();void run(async()=>{
   checkCancelled();committing=true;$('relaySensorCancel').disabled=true;
   report('Tank saved. Confirming relay assignment…');
   await assignSensorToRelay(owner,relayId,savedTank);
-  $('relaySensorCode').value='';$('relaySensorDialog').close();status(savedTank.name+' is set up and assigned to the relay.');
+  progress.complete();tick();$('relaySensorCode').value='';$('relaySensorDialog').close();status(savedTank.name+' is set up and assigned to the relay.');
   if(relayMode()){const radar=await configureTankRadar(savedTank,mac);status(savedTank.name+' is set up. '+radar);}
  }catch(e){if(!cancelled)report((savedTank?'Tank saved. Retry to finish relay assignment. ':'')+(e.message??String(e)));}finally{clearInterval(timer);relaySensorCancelAction=null;relaySensorBusy=false;controls.forEach(x=>x.disabled=false);}
 });};
@@ -1374,7 +1386,8 @@ async function readTankNow(t){
    id=selected.id;onDevice({...selected,paired:true,reading:null});
   }
   let batch=null;
-  const result=await ble.capture(id,{count:1,includeTelemetry:true,publish:relayMode(),onStatus:report,onBatch:b=>{batch=b;}});
+  await ble.capture(id,{count:1,includeTelemetry:true,publish:relayMode(),onStatus:report,onBatch:b=>{batch=b;},onAfter:async result=>{
+   bluetoothScope()?.report('Finishing: saving the fresh reading and refreshing tank status…',{phase:'post'});
   if(!batch||result.timedOut)throw Error('No fresh radar response before timeout. Move closer to the sensor and try again.');
   const current=tanks.find(x=>x.id===t.id)??cloudView?.tanks.find(x=>x.id===t.id);
   if(!current||(tankMacs[current.id]||current.sensorMac)!==mac)throw Error('Tank assignment changed. Reopen the tank.');
@@ -1395,6 +1408,8 @@ async function readTankNow(t){
    if(!pending)await refreshReadNowCloud().catch(()=>false);
   }
   status('Fresh radar reading received for '+t.name+'. Regular reporting schedule unchanged.'+(uploadMessage||(refreshCloud?(cloudUpdated?' Cloud readings refreshed.':' Cloud readings could not be refreshed.') :'')));
+  }});
+
  }catch(error){
   if(error.name==='AbortError'){status('Read Now Bluetooth request cancelled.');}
   else{const cloudUpdated=await cloudTask;status((error.message??String(error))+(relayMode()?' Check My Relays → Health.':' A fresh radar reading needs a direct Bluetooth connection.')+(refreshCloud?(cloudUpdated?' Cloud readings refreshed.':' Cloud readings could not be refreshed.') :''));}
@@ -1463,7 +1478,7 @@ function savedDetector(mac){return load('sensorDetectorSettings',{})[mac]??null;
 function rememberDetector(mac,config){if(!mac||!/^([0-9a-f]{48})$/i.test(config??''))return;const all=load('sensorDetectorSettings',{});all[mac]=config;save('sensorDetectorSettings',all);}
 function savedPower(mac){const p=load('sensorPowerSettings',{})[mac];return validPower(p)?p:null;}
 function rememberObservedPower(mac,p){if(!mac||!validPower(p))return;const all=load('sensorObservedPower',{});all[mac]={...p};save('sensorObservedPower',all);}
-function expectedSensorConnectionSeconds(id){const mac=knownMac(id,sensorNames)||id;const observed=load('sensorObservedPower',{})[mac];const p=validPower(observed)?observed:savedPower(mac)??DEFAULT_POWER;return expectedConnectionSeconds(p);}
+function expectedSensorConnectionSeconds(id){const mac=knownMac(id,sensorNames)||id;const observed=load('sensorObservedPower',{})[mac];const p=validPower(observed)?observed:sensorVersions[mac]?.version&&!newer('0.1.21',sensorVersions[mac].version)?DEFAULT_ADVERTISEMENT_POWER:savedPower(mac)??DEFAULT_POWER;return expectedConnectionSeconds(p);}
 function rememberPower(mac,p){if(!mac||!validPower(p))return;rememberObservedPower(mac,p);const all=load('sensorPowerSettings',{});all[mac]={...p};save('sensorPowerSettings',all);}
 // Store the observed cadence independently of the previous-power-settings backup.
 async function recordRadarForMac(mac,minutes){
@@ -2124,7 +2139,7 @@ function graph(id,series,{xMin,xMax,yMin,yMax,xLabel,yLabel,pointsOnly=false}){
  ctx.font='14px sans-serif';ctx.fillStyle='#16343a';ctx.strokeStyle='#d5e1e3';for(let i=0;i<=4;i++){const y=yMin+(yMax-yMin)*i/4,x=xMin+(xMax-xMin)*i/4;ctx.beginPath();ctx.moveTo(L,py(y));ctx.lineTo(R,py(y));ctx.stroke();ctx.fillText(y.toFixed(1),4,py(y)+4);ctx.fillText(x.toFixed(1),px(x)-12,B+17);}
  ctx.fillText(xLabel,(L+R)/2-40,h-5);ctx.save();ctx.translate(12,(T+B)/2);ctx.rotate(-Math.PI/2);ctx.fillText(yLabel,-30,0);ctx.restore();
  for(const s of series){ctx.strokeStyle=s.color;ctx.fillStyle=s.color;let prev=null;for(const p of s.points){if(p.y==null||!Number.isFinite(p.y)||!Number.isFinite(p.x)){prev=null;continue;}const x=px(p.x),y=py(p.y);if(prev&&!pointsOnly){ctx.beginPath();ctx.moveTo(prev[0],prev[1]);ctx.lineTo(x,y);ctx.stroke();}ctx.beginPath();ctx.arc(x,y,pointsOnly?3:4,0,Math.PI*2);ctx.fill();prev=[x,y];}}}
-function renderCapture(){const list=history.get(diagTank?.id)??[],valid=list.filter(b=>b.filteredMm!==null),ys=valid.map(b=>b.filteredMm/25.4);$('captureProgress').value=list.length;$('historyCount').textContent=list.length+' of 10 readings';
+function renderCapture(){const list=history.get(diagTank?.id)??[],valid=list.filter(b=>b.filteredMm!==null),ys=valid.map(b=>b.filteredMm/25.4);$('historyCount').textContent=list.length+' of 10 readings';
  const lo=ys.length?Math.min(...ys):0,hi=ys.length?Math.max(...ys):1;graph('plot',[{color:'#147b83',points:list.map((b,i)=>({x:i+1,y:b.filteredMm==null?null:b.filteredMm/25.4}))}],{xMin:1,xMax:10,yMin:Math.max(0,lo-.25),yMax:hi+.25,xLabel:'Reading',yLabel:'Inches'});
  const peaks=list.flatMap(b=>b.frames.flatMap(f=>f.peaks)).filter(p=>p.mm!=null&&p.db!=null),db=peaks.map(p=>p.db),mx=Math.max(1,...peaks.map(p=>p.mm/25.4));graph('peakPlot',[{color:'#9aa8ad',points:peaks.filter(p=>!p.selected).map(p=>({x:p.mm/25.4,y:p.db}))},{color:'#168447',points:peaks.filter(p=>p.selected).map(p=>({x:p.mm/25.4,y:p.db}))}],{xMin:0,xMax:mx,yMin:Math.min(0,...db)-1,yMax:Math.max(1,...db)+1,xLabel:'Distance (in)',yLabel:'Strength dB',pointsOnly:true});
  const curve=[...list].reverse().find(b=>b.curve)?.curve;$('curvePlot').hidden=!curve;if(curve){const pts=curve.points,subs=[...new Set(pts.map(p=>p.subsweep))];graph('curvePlot',subs.map((s,i)=>({color:['#2563eb','#9333ea','#ea580c','#0891b2'][i%4],points:pts.filter(p=>p.subsweep===s).map(p=>({x:p.mm/25.4,y:p.magnitude}))})),{xMin:Math.min(0,...pts.map(p=>p.mm/25.4)),xMax:Math.max(1,...pts.map(p=>p.mm/25.4)),yMin:0,yMax:Math.max(1,...pts.map(p=>p.magnitude)),xLabel:'Distance (in)',yLabel:'Raw magnitude'});}
@@ -2178,16 +2193,19 @@ async function captureRelayDiagnostics(resume=false){
  if(!history.has(t.id)){try{history.set(t.id,JSON.parse(sessionStorage.getItem(cacheKey)??'[]'));}catch{history.set(t.id,[]);}}
 
  diagBusy=true;captureRunning=true;captureStop=false;renderCapture();controls();renderTanks();
- const update=message=>{if($('diagDialog').open&&diagSensor===id)status(message);};
+ const root=$('captureProgress'),progress=createOperationProgress(operationEstimate({operation:'capture',throughRelay:true,connectionSeconds:expectedSensorConnectionSeconds(id),count:10,curve:$('includeCurve').checked}));
+ root.hidden=false;paintOperationProgress(root,progress);const timer=setInterval(()=>paintOperationProgress(root,progress),250);
+ const update=(message,timing)=>{if(timing?.phase==='action')progress.phase(1);if(timing?.phase==='post')progress.phase(2);if($('diagDialog').open&&diagSensor===id)status(message);};
  update('Retrieving relay diagnostic capture…');
  try{
   let received=false;
   const result=await relayBle.diagnosticCapture(id,{count:10,includeCurve:$('includeCurve').checked,resume,startIfMissing:!history.get(t.id).length,cancelled:()=>captureStop,onStatus:update,onBatch:(b,n)=>{
-   if(!received){history.set(t.id,[]);received=true;}history.get(t.id)[n-1]={...b,id,name:t.name};try{sessionStorage.setItem(cacheKey,JSON.stringify(history.get(t.id)));}catch{}renderCapture();
+   progress.phase(1);progress.fraction(n/10);if(!received){history.set(t.id,[]);received=true;}history.get(t.id)[n-1]={...b,id,name:t.name};try{sessionStorage.setItem(cacheKey,JSON.stringify(history.get(t.id)));}catch{}renderCapture();
   }});
+  if(!result.notFound&&!result.stopped&&!result.timedOut)progress.complete();
   update(result.notFound?'Previous capture retained. Select Capture Readings to start again.':result.stopped?'Capture stopped. Partial data retained.':result.timedOut?'Capture expired. Partial data retained. Check relay health.':'Capture complete.');
  }catch(error){if(error.code==='RELAY_UPDATE_REQUIRED'){update('The Cloud has not received a compatible relay firmware report. If you already updated the relay, open My Relays → Health → Refresh Relay Health, then retry. Do not factory reset.');}else update(error.message);}
- finally{captureRunning=false;diagBusy=false;renderCapture();controls();renderTanks();}
+ finally{clearInterval(timer);paintOperationProgress(root,progress);captureRunning=false;diagBusy=false;renderCapture();controls();renderTanks();}
 }
 $('diag').onclick=()=>run(()=>relayMode()?captureRelayDiagnostics():capture());$('diagStop').onclick=stopDiagnosticCapture;
 $('cfg_start').oninput=updateCfgInches;$('cfg_end').oninput=updateCfgInches;
@@ -2951,13 +2969,21 @@ function setColorChoice(key){const selected=Object.hasOwn(TANK_COLORS,key)?key:'
 for(const [key,value] of Object.entries(TANK_COLORS)){const b=el('button',null,'tank-color-choice'),swatch=el('span',null,'tank-color-swatch'),name=el('span',key[0].toUpperCase()+key.slice(1));b.type='button';b.dataset.color=key;b.setAttribute('aria-pressed','false');b.onclick=()=>{colorEdited=true;setColorChoice(key);};swatch.style.backgroundColor=value;swatch.setAttribute('aria-hidden','true');b.append(swatch,name);$('tankColorChoices').append(b);}
 $('tankForm').elements.name.addEventListener('input',e=>{if(!colorEdited)setColorChoice(defaultTankColor(e.target.value));});
 
+let fwOperation=null,fwOperationStartedAt=0,fwOperationMode='check',fwOperationVerified=false,fwOperationCancelled=false;
 let fwId='',fwName='',fwExpected='',fwExpectedMac='',fwCandidate=null,fwBusy=false,fwInstalling=false,fwWakeLock=null,fwCanReset=false,fwCanConfirm=false,fwUploadAbort=null,fwDecision=null,fwCloseAfter=false,fwOpenEpoch=0,fwWebTargets=[];
 async function keepFirmwareAwake(){if(!fwInstalling||document.hidden||!navigator.wakeLock||fwWakeLock&&!fwWakeLock.released)return;try{const lock=await navigator.wakeLock.request('screen');if(!fwInstalling||document.hidden){await lock.release();return;}fwWakeLock=lock;}catch{/* Screen wake lock is optional; the warning remains visible. */}}
 document.addEventListener('visibilitychange',()=>{if(fwInstalling&&!document.hidden)void keepFirmwareAwake();});
 window.addEventListener('beforeunload',e=>{if(fwInstalling){e.preventDefault();e.returnValue='';}});
 async function withFirmwareAwake(fn){fwInstalling=true;void keepFirmwareAwake();try{return await fn();}finally{fwInstalling=false;const lock=fwWakeLock;fwWakeLock=null;if(lock&&!lock.released)void lock.release().catch(()=>{});}}
-const fwStatus=s=>{ $('fwState').textContent=s;const scope=bluetoothScope();if(scope?.connected&&scope.title===firmwareActionTitle)scope.report('Connected. '+s); };
-function fwProgress(p){$('fwProgress').value=p;$('fwPercent').textContent=p+'%';const scope=bluetoothScope();if(scope?.connected&&scope.title===firmwareActionTitle){$('bluetoothSessionProgress').hidden=false;$('bluetoothSessionProgress').value=p;}}
+const fwStatus=s=>{ $('fwState').textContent=s;paintOperationProgress($('fwOperationProgress'),fwOperation); };
+function startFirmwareProgress(mode='check'){
+ if(mode!=='install'||!fwOperationStartedAt)fwOperationStartedAt=Date.now();
+ fwOperationMode=mode;fwOperationVerified=false;fwOperationCancelled=false;
+ fwOperation=createOperationProgress(operationEstimate({operation:'firmwareSession',throughRelay:relayMode(),connectionSeconds:expectedSensorConnectionSeconds(fwId),firmwareMode:mode}),{startedAt:fwOperationStartedAt});
+ $('fwOperationProgress').hidden=false;paintOperationProgress($('fwOperationProgress'),fwOperation);
+}
+function fwProgress(p){if(p>0){fwOperation?.fraction(p/100);paintOperationProgress($('fwOperationProgress'),fwOperation);}}
+function fwFinishing(){fwOperation?.phase(2);paintOperationProgress($('fwOperationProgress'),fwOperation);}
 function showFirmwareProgress(){$('fwProgressPanel').scrollIntoView({block:'nearest'});}
 $('fwStopUpload').onclick=()=>{if(!fwUploadAbort||fwUploadAbort.signal.aborted)return;if(confirm('Stop uploading? The currently installed firmware will remain in place.')){fwUploadAbort.abort();fwStatus('Stopping upload…');fwControls();}};
 const pendingFw=()=>load('pilotFirmwarePending',{});
@@ -2965,7 +2991,7 @@ const currentPending=()=>pendingRecord(fwId,sensorNames,pendingFw());
 function fwControls(){
  const deciding=!!fwDecision;
  $('fwDialog').classList.toggle('fw-busy',fwBusy&&!deciding);
- $('fwStopUpload').hidden=!fwUploadAbort;$('fwStopUpload').disabled=!!fwUploadAbort?.signal.aborted;
+ $('fwStopUpload').hidden=!fwUploadAbort;$('fwStopUpload').disabled=!!fwUploadAbort?.signal.aborted;$('fwSessionCancel').hidden=!bluetoothScope()||!!fwUploadAbort||deciding;
  for(const id of ['fwSelect','fwNativeTarget','fwManifestFile','fwBinFile','fwLocalToggle','fwOwnershipCode'])$(id).disabled=fwBusy;
  $('fwClose').disabled=fwBusy&&!deciding;$('fwClose').textContent=deciding?'Cancel':'Close';
  $('fwCheck').disabled=fwBusy||!fwId;$('fwLocal').disabled=fwBusy||!fwId;
@@ -2974,7 +3000,7 @@ function fwControls(){
  $('fwReset').hidden=fwBusy||!fwCanReset;$('fwConfirm').hidden=fwBusy||!fwCanConfirm;
 }
 function applyFirmwareSelection(d){
- fwId='';fwName='';$('fwOwnershipField').hidden=true;$('fwOwnershipCode').value='';fwCandidate=null;fwCanReset=false;fwCanConfirm=false;$('fwImages').textContent='';fwProgress(0);$('fwElapsed').hidden=true;
+ fwId='';fwName='';$('fwOwnershipField').hidden=true;$('fwOwnershipCode').value='';fwCandidate=null;fwCanReset=false;fwCanConfirm=false;$('fwImages').textContent='';fwProgress(0);$('fwOperationProgress').hidden=true;
  if(!d?.id){$('fwIdentity').textContent='No sensor selected';fwStatus('Choose a sensor.');fwControls();return;}
  const expectedMac=fwExpectedMac||knownMac(fwExpected,sensorNames),selectedMac=sensorMac(d.name);
  if((fwExpected||expectedMac)&&(expectedMac?expectedMac!==selectedMac:d.id!==fwExpected)){fwControls();throw Error('Select the assigned sensor. Nothing was changed.');}
@@ -3010,11 +3036,12 @@ function closeFirmwareDialog(){
 $('fwClose').onclick=closeFirmwareDialog;
 $('fwDialog').addEventListener('cancel',e=>{if(fwBusy){e.preventDefault();if(fwDecision)closeFirmwareDialog();}});
 async function fwRun(fn){
- if(fwBusy||bluetoothBusy()){fwStatus('Bluetooth is finishing a previous operation. Try again shortly.');return;}fwBusy=true;fwControls();const start=Date.now(),elapsed=$('fwElapsed');
- const tick=()=>{const seconds=Math.floor((Date.now()-start)/1000);elapsed.textContent='Elapsed: '+Math.floor(seconds/60)+' min '+String(seconds%60).padStart(2,'0')+' sec';};
- elapsed.hidden=false;tick();const timer=setInterval(tick,1000);
- try{await fn();}catch(e){fwCandidate=null;fwStatus((e.message??String(e))+(fwCanReset?' Use Restart to Apply Update without uploading again.':fwCanConfirm?' Use Retry Verification to retry the automatic check.':' Check for Updates before retrying, or Close to return to MyTanks.'));}
- finally{clearInterval(timer);tick();fwUploadAbort=null;fwBusy=false;fwControls();updateScanButton();if(fwCloseAfter){fwCloseAfter=false;if($('fwDialog').open)$('fwDialog').close();}}
+ if(fwBusy||bluetoothBusy()){fwStatus('Bluetooth is finishing a previous operation. Try again shortly.');return;}fwBusy=true;fwControls();
+ startFirmwareProgress(/Restart|Retry/.test(firmwareActionTitle)?'verify':'check');
+ const timer=setInterval(()=>paintOperationProgress($('fwOperationProgress'),fwOperation),250);
+ try{await fn();if(!fwOperationCancelled&&(fwOperationMode==='check'||fwOperationVerified))fwOperation?.complete();}
+ catch(e){fwCandidate=null;fwStatus((e.message??String(e))+(fwCanReset?' Use Restart to Apply Update without uploading again.':fwCanConfirm?' Use Retry Verification to retry the automatic check.':' Check for Updates before retrying, or Close to return to MyTanks.'));}
+ finally{clearInterval(timer);paintOperationProgress($('fwOperationProgress'),fwOperation);fwUploadAbort=null;fwBusy=false;fwControls();$('fwSessionCancel').hidden=true;updateScanButton();if(fwCloseAfter){fwCloseAfter=false;if($('fwDialog').open)$('fwDialog').close();}}
 }
 $('fwNativeTarget').onchange=()=>{if(fwBusy)return;const id=$('fwNativeTarget').value;try{applyFirmwareSelection(id?((relayMode()||ble.native)?{id,name:displaySensorName(id)}:fwWebTargets.find(d=>d.id===id)):null);}catch(e){fwStatus(e.message);}};
 $('fwSelect').onclick=()=>fwRun(async()=>{
@@ -3031,7 +3058,14 @@ $('fwSelect').onclick=()=>fwRun(async()=>{
  }
 });
 $('fwLocalToggle').onclick=()=>{if(fwBusy)return;const panel=$('fwLocalFiles');panel.hidden=!panel.hidden;$('fwLocalToggle').setAttribute('aria-expanded',String(!panel.hidden));if(!panel.hidden)panel.scrollIntoView({block:'nearest'});};
-function describeFirmware(st){const active=st.active;if(active.confirmed)rememberSensorVersion(knownMac(fwId,sensorNames),active.version);const p=currentPending(),staged=st.images.find(x=>x.slot===1&&x.pending===true),matches=(x)=>!!p&&x?.hash instanceof Uint8Array&&hex(x.hash)===p.hash;fwCanReset=!!(active.confirmed&&staged?.bootable&&matches(staged));fwCanConfirm=!!(!active.confirmed&&active.bootable&&matches(active));$('fwImages').textContent='Installed Firmware: '+active.version+(active.confirmed?' (confirmed)':' (awaiting confirmation)')+'\nStaged Firmware: '+(staged?staged.version:'None')+'\nUpdate Status: '+(matches(active)?(active.confirmed?'Confirmed':'Awaiting Verification'):staged?(fwCanReset?'Awaiting Activation':'Pending Image Not Verified'):'No Pending Image');return {active,staged,matchesActive:matches(active)};}
+function describeFirmware(st){
+ const active=st.active;if(active.confirmed)rememberSensorVersion(knownMac(fwId,sensorNames),active.version);
+ const p=currentPending(),inactive=st.images.find(x=>x.slot===1),staged=inactive?.pending===true?inactive:null,matches=x=>!!p&&x?.hash instanceof Uint8Array&&hex(x.hash)===p.hash;
+ fwCanReset=!!(active.confirmed&&staged?.bootable&&matches(staged));fwCanConfirm=!!(!active.confirmed&&active.bootable&&matches(active));
+ const updateStatus=matches(active)?(active.confirmed?'Confirmed':'Awaiting Verification'):staged?(fwCanReset?'Awaiting Activation':'Pending Image Not Verified'):matches(inactive)&&inactive.bootable?'Verified target in inactive slot; not active':p?'Expected update not active':'No Pending Image';
+ $('fwImages').textContent='Installed Firmware: '+active.version+(active.confirmed?' (confirmed)':' (awaiting confirmation)')+'\nInactive Slot: '+(inactive?inactive.version+(inactive.bootable?' (bootable)':' (not bootable)'):'None')+'\nStaged Firmware: '+(staged?staged.version:'None')+'\nUpdate Status: '+updateStatus;
+ return {active,staged,inactive,matchesActive:matches(active)};
+}
 function forgetPendingFirmware(){const remaining=pendingFw();for(const k of Object.keys(remaining))if(k===pendingKey(fwId,sensorNames)||sameSensor(k,fwId,sensorNames))delete remaining[k];save('pilotFirmwarePending',remaining);}
 async function sensorFirmwareSession(fn){
  const mac=knownMac(fwId,sensorNames),code=$('fwOwnershipCode').value.trim();
@@ -3039,6 +3073,7 @@ async function sensorFirmwareSession(fn){
  return ble.firmwareSession(fwId,fn,{onStatus:fwStatus});
 }
 async function finishFirmware(s,read,state,requestMeasurement,powerIO){
+ fwFinishing();
  const p=currentPending();if(!p)throw Error('No verified update record for this sensor.');
  let rangeNotice='';const mac=knownMac(fwId,sensorNames),tank=tanks.find(t=>tankMacs[t.id]===mac)||cloudView?.tanks.find(t=>t.sensorMac===mac);
  // Restore range before measurement verification: a deep tank might be beyond
@@ -3050,18 +3085,20 @@ async function finishFirmware(s,read,state,requestMeasurement,powerIO){
  let powerNotice='';
  if(validPower(p.power)){try{if(!powerIO)throw Error('Power settings transport unavailable.');const restored=await powerIO.writePower(p.power);rememberPower(knownMac(fwId,sensorNames),restored);powerNotice=' Previous power settings restored and verified.';try{await recordRadarForMac(knownMac(fwId,sensorNames),restored.radarMinutes);}catch(e){powerNotice+=' Cloud synchronization needs attention.';}}catch(e){powerNotice=' Power settings not restored automatically; use Restore Previous Power Settings in Tank Setup.';}}
  if(!validPower(p.power)&&powerIO){try{const actual=await powerIO.readPower();if(actual)await recordRadarForMac(knownMac(fwId,sensorNames),actual.radarMinutes);}catch(e){powerNotice+=' Read Power Settings in Tank Setup to synchronize reporting cadence.';}}
- forgetPendingFirmware();fwProgress(100);
+ forgetPendingFirmware();fwOperationVerified=true;fwFinishing();
  fwStatus('Firmware '+p.version+' installed and confirmed.'+(result.reading?' Radar readings verified ('+(result.reading.lastMm/25.4).toFixed(2)+' in).':'')+powerNotice+rangeNotice+' Update complete. Close to return to MyTanks.');
 }
 async function verifyRestart(resetError=''){
+ fwFinishing();
  const result=await reconnectFirmware(fn=>sensorFirmwareSession(fn),async(s,read,requestMeasurement,powerIO)=>{
   const state=imageState(await s.state()),info=describeFirmware(state);
   if(info.matchesActive){await finishFirmware(s,read,state,requestMeasurement,powerIO);return {done:true};}
-  return {done:!fwCanReset,notActivated:true};
- },{status:fwStatus,attempts:2});
+  return {done:false,notActivated:true,active:info.active.version,inactive:info.inactive?.version,staged:!!info.staged};
+ },{status:fwStatus,attempts:3});
  if(!result.notActivated&&result.done)return;
  if(fwCanReset){fwStatus('Verified firmware is still staged. Restart to Apply Update without uploading again.'+(resetError?' Reset reply: '+resetError:result.error?' Bluetooth: '+result.error:''));}
  else if(fwCanConfirm){fwStatus('New firmware is active. Use Retry Verification to retry the automatic check.'+(result.error?' Bluetooth: '+result.error:''));}
+ else if(result.active){fwStatus('Sensor is still running '+result.active+'. '+(result.inactive?'Inactive slot: '+result.inactive+'. ':'')+'The update was not activated or the sensor reverted to the previous image. Check for Updates to inspect and retry.'+(result.error?' Last connection: '+result.error:''));}
  else{fwStatus('Could not verify the expected firmware after restart. Check for Updates; no new upload is needed.'+(result.error?' Bluetooth: '+result.error:''));}
 }
 async function activateFirmware(){
@@ -3083,7 +3120,7 @@ async function inspectFirmware(local){
  const {active,staged}=info;const summary='Installed: '+active.version+' · '+hex(active.hash).slice(0,12)+(active.confirmed?' · confirmed':' · not confirmed');
  if(staged){fwStatus(summary+(fwCanReset?'. Verified update staged; use Restart to Apply Update without uploading again.':'. Pending image is not verified against this app’s update record. No reset or upload requested.'));return;}
  if(!active.confirmed){fwStatus(summary+'. Active image is unconfirmed and is not verified against this app’s update record. No confirmation sent; contact support.');return;}
- let m,raw,relayUrl;if(local){if(relayMode())throw Error('Relay updates use the approved online catalog.');const f=$('fwManifestFile').files[0],b=$('fwBinFile').files[0];if(!f||!b||f.size>4096||b.size>=0x67000)throw Error('Select matching manifest.json and signed .bin from the build artifact');m=validateManifest(JSON.parse(await f.text()));raw=await b.arrayBuffer();}else{const {url,catalog}=await fetchSensorCatalog({native:ble.native,baseURL:location.href});if(catalog.available===false){fwStatus(summary+'. No approved update published yet.');showNoUpdates('Sensor',active.version,null);return;}if(catalog.schema===1&&catalog.available===true&&typeof catalog.model==='string'&&catalog.model!==MODEL){fwStatus(summary+'. No compatible approved firmware is available.');showNoUpdates('Sensor',active.version,null,false,'No compatible approved firmware is available for this sensor.');return;}m=validateManifest(catalog);if(!newer(m.version,active.version)){fwStatus(summary+'. No newer approved firmware.');showNoUpdates('Sensor',active.version,m.version);return;}relayUrl=new URL(m.url,url).href;const bin=await fetch(relayUrl,{cache:'no-store',signal:AbortSignal.timeout(30000)});if(!bin.ok)throw Error('Update download failed');raw=await bin.arrayBuffer();}
+ let m,raw,relayUrl;if(local){if(relayMode())throw Error('Relay updates use the approved online catalog.');const f=$('fwManifestFile').files[0],b=$('fwBinFile').files[0];if(!f||!b||f.size>4096||b.size>=0x67000)throw Error('Select matching manifest.json and signed .bin from the build artifact');m=validateManifest(JSON.parse(await f.text()));raw=await b.arrayBuffer();}else{const {url,catalog}=await fetchSensorCatalog({native:ble.native,baseURL:location.href});if(catalog.available===false){fwStatus(summary+'. No approved update published yet.');showNoUpdates('Sensor',active.version,null);return;}if(catalog.schema===1&&catalog.available===true&&typeof catalog.model==='string'&&catalog.model!==MODEL){fwStatus(summary+'. No compatible approved firmware is available.');showNoUpdates('Sensor',active.version,null,false,'No compatible approved firmware is available for this sensor.');return;}m=validateManifest(catalog);if(!newer(m.version,active.version)){fwStatus(summary+'. No newer approved firmware.');showNoUpdates('Sensor',active.version,m.version);return;}relayUrl=new URL(m.url,url).href;const binaryUrl=new URL(relayUrl);if(m.sha256)binaryUrl.searchParams.set('sha256',m.sha256);const bin=await fetch(binaryUrl,{cache:'no-store',signal:AbortSignal.timeout(30000)});if(!bin.ok)throw Error('Update download failed');raw=await bin.arrayBuffer();}
  if(!newer(m.version,active.version)){fwStatus(summary+'. Selected version is not newer.');showNoUpdates('Sensor',active.version,m.version,true);return;}
  if(current.images.some(x=>x.pending))throw Error('Unexpected pending image. No upload requested.');
  const verifiedImage=await verifyImage(m,raw);$('fwImages').textContent+='\nAvailable Firmware: '+m.version;const image=relayMode()?{relayManifest:m,url:relayUrl}:verifiedImage;fwCandidate={m,image,old:hex(active.hash),id:fwId};fwStatus(summary+'. Available: '+m.version+' · verified download. Bluetooth connected. Choose Install Update or Cancel within 90 seconds.');
@@ -3092,8 +3129,8 @@ async function inspectFirmware(local){
  let install;
  try{install=await firmwareDecision({signal:scope?.signal,connected:()=>!s.closed,onReady:choose=>{fwDecision=choose;fwControls();showFirmwareProgress();}});}
  finally{fwDecision=null;fwCandidate=null;fwControls();}
- if(!install){fwStatus('Update cancelled. Disconnecting sensor.');return;}
- scope?.check();scope?.setPresentationVisible?.(true);
+ if(!install){fwOperationCancelled=true;fwStatus('Update cancelled. Disconnecting sensor.');return;}
+ scope?.check();startFirmwareProgress('install');fwOperation?.phase(1);scope?.setPresentationVisible?.(true);
  fwStatus('Connected. Preparing firmware upload…');fwProgress(0);showFirmwareProgress();
  $('fwLocalFiles').hidden=true;$('fwLocalToggle').setAttribute('aria-expanded','false');
  if(!relayMode()&&!realBle.sensorOwned(knownMac(fwId,sensorNames))&&!realBle.hasSensorMigration(knownMac(fwId,sensorNames)))throw Error('Sensor ownership must be verified before installing firmware.');
@@ -3104,7 +3141,21 @@ async function inspectFirmware(local){
  if(result?.restart)await verifyRestart(result.resetError);
 }
 async function uploadFirmware(s,powerIO,c){
- const previousPower=await powerIO.readPower();if(previousPower&&!savedPower(knownMac(fwId,sensorNames)))rememberPower(knownMac(fwId,sensorNames),previousPower);const before=imageState(await s.state());if(hex(before.active.hash)!==c.old||!before.active.confirmed||before.images.some(x=>x.pending))throw Error('Sensor state changed. Check again.');fwStatus('Uploading to inactive slot…');fwUploadAbort=new AbortController();fwControls();showFirmwareProgress();try{await s.upload(c.image,unhex(c.m.sha256),(off,total)=>{fwProgress(Math.floor(off*100/total));fwStatus('Uploading '+off.toLocaleString()+' / '+total.toLocaleString()+' bytes');},fwUploadAbort.signal);}finally{fwUploadAbort=null;fwControls();}fwStatus('Upload complete. Verifying the inactive slot…');const uploaded=imageState(await s.state());const target=uploaded.images.find(x=>x.slot===1&&x.hash instanceof Uint8Array&&hex(x.hash)===c.m.imageHash&&x.bootable===true);if(!target||hex(uploaded.active.hash)!==c.old)throw Error('Uploaded slot hash or bootability not verified; no reboot requested.');const pending=pendingFw();pending[pendingKey(fwId,sensorNames)]={hash:c.m.imageHash,version:c.m.version,power:previousPower};save('pilotFirmwarePending',pending);fwStatus('Verified upload. Preparing activation…');await s.test(target.hash);const state=imageState(await s.state());if(!state.images.some(x=>x.slot===1&&x.pending&&x.hash instanceof Uint8Array&&hex(x.hash)===c.m.imageHash))throw Error('Update activation flag not verified; no reset requested.');describeFirmware(state);if(!fwCanReset)throw Error('Staged firmware is not verified for activation.');return requestFirmwareRestart(s,{status:fwStatus});
+ const previousPower=await powerIO.readPower();if(previousPower&&!savedPower(knownMac(fwId,sensorNames)))rememberPower(knownMac(fwId,sensorNames),previousPower);
+ const before=imageState(await s.state());if(hex(before.active.hash)!==c.old||!before.active.confirmed||before.images.some(x=>x.pending))throw Error('Sensor state changed. Check again.');
+ const verifiedInactive=st=>st.images.find(x=>x.slot===1&&x.hash instanceof Uint8Array&&hex(x.hash)===c.m.imageHash&&x.bootable===true);
+ let target=verifiedInactive(before);
+ if(!target){
+  fwStatus('Uploading to inactive slot…');fwUploadAbort=new AbortController();fwControls();showFirmwareProgress();
+  try{await s.upload(c.image,unhex(c.m.sha256),(off,total)=>{fwProgress(Math.floor(off*100/total));fwStatus('Uploading '+off.toLocaleString()+' / '+total.toLocaleString()+' bytes');},fwUploadAbort.signal);}
+  finally{fwUploadAbort=null;fwControls();}
+  fwStatus('Upload complete. Verifying the inactive slot…');const uploaded=imageState(await s.state());target=verifiedInactive(uploaded);
+  if(!target||hex(uploaded.active.hash)!==c.old)throw Error('Uploaded slot hash or bootability not verified; no reboot requested.');
+ }else{fwStatus('The approved image is already verified in the inactive slot. Skipping the firmware transfer.');fwProgress(100);}
+ const pending=pendingFw();pending[pendingKey(fwId,sensorNames)]={hash:c.m.imageHash,version:c.m.version,power:previousPower};save('pilotFirmwarePending',pending);
+ fwStatus('Verified image. Preparing activation…');await s.test(target.hash);const state=imageState(await s.state());
+ if(!state.images.some(x=>x.slot===1&&x.pending&&x.hash instanceof Uint8Array&&hex(x.hash)===c.m.imageHash))throw Error('Update activation flag not verified; no reset requested.');
+ describeFirmware(state);if(!fwCanReset)throw Error('Staged firmware is not verified for activation.');fwFinishing();return requestFirmwareRestart(s,{status:fwStatus});
 }
 $('fwCheck').onclick=()=>{firmwareActionTitle='Check for Sensor Updates';return fwRun(()=>withFirmwareAwake(()=>inspectFirmware(false)));};
 $('fwLocal').onclick=()=>{firmwareActionTitle='Check Local Firmware Update';return fwRun(()=>withFirmwareAwake(()=>inspectFirmware(true)));};
@@ -3166,3 +3217,4 @@ setupAppUpdates({native:Capacitor.getPlatform()==='android'&&!demoMode,plugin:Ca
 // Cold launches, visibility changes, and restored app focus share the same refresh path.
 if(!demoMode)void setInstallationPushPaused(!installationEnabled).catch(error=>status('Monitoring preference needs attention: '+error.message));
 foregroundMonitoring();
+
