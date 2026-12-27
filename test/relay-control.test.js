@@ -29,3 +29,26 @@ test('failed relay command is reported, without any direct radio fallback',async
  await assert.rejects(commands.command('control-open'),/BLE_TIMEOUT/);
  await commands.close();assert.deepEqual(actions.map(x=>x.action),['control-open','close']);
 });
+
+test('reopened diagnostics recover all stored relay readings without starting or closing a session',async()=>{
+ const {cloud,actions}=mockCloud(),mac='AA:BB:CC:DD:EE:FF',b=new Uint8Array(330),v=new DataView(b.buffer);
+ b[4]=2;v.setUint32(0,1,true);v.setUint32(296,1,true);
+ const first={data:hex(b),observedAt:5000};v.setUint32(0,2,true);v.setUint32(296,2,true);
+ const second={data:hex(b),observedAt:7500};
+ cloud.sensorExchangeState=async()=>({job:{id:'batch',state:'done',action:'control-diagnostic',sensorMac:'AABBCCDDEEFF',session:'a'.repeat(32),result:{ok:true,samples:[first,second]}}});
+ const transport=createRelayTransport({cloud,selectRelay:()=> 'AABBCCDDEEFF',resolveMac:x=>x}),samples=[];
+ const result=await transport.diagnosticCapture(mac,{resume:true,onBatch:b=>samples.push(b)});
+ assert.equal(result.count,2);assert.deepEqual(samples.map(x=>[x.seq,x.ts]),[[1,5000],[2,7500]]);assert.deepEqual(actions,[]);
+});
+
+test('stop a recovered capture without replacing the job or discarding partial readings',async()=>{
+ const {cloud,actions}=mockCloud(),mac='AA:BB:CC:DD:EE:FF',b=new Uint8Array(330),v=new DataView(b.buffer);
+ b[4]=2;v.setUint32(0,1,true);v.setUint32(296,1,true);
+ let stopped=false;
+ const job={id:'batch',state:'pending',action:'control-diagnostic',sensorMac:'AABBCCDDEEFF',session:'a'.repeat(32),result:{samples:[{data:hex(b),observedAt:5000}]}};
+ cloud.sensorExchangeState=async()=>({job:{...job,state:stopped?'done':'pending',result:{...job.result,...(stopped?{ok:false,code:'CANCELLED'}:{})}}});
+ cloud.sensorExchange=async(_,body)=>{actions.push(body);stopped=true;return {ok:true};};
+ const transport=createRelayTransport({cloud,selectRelay:()=> 'AABBCCDDEEFF',resolveMac:x=>x}),samples=[];
+ const result=await transport.diagnosticCapture(mac,{resume:true,cancelled:()=>true,onBatch:b=>samples.push(b)});
+ assert.equal(result.stopped,true);assert.equal(samples.length,1);assert.deepEqual(actions.map(x=>x.action),['cancel-diagnostic']);
+});

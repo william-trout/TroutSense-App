@@ -101,7 +101,57 @@ export function createRelayTransport({cloud,selectRelay,resolveMac}){
   try{scope?.waiting(210000);report('Waiting for relay-to-sensor connection…');await commands.command('control-open');scope?.ready();return await fn(io,power);}
   finally{off?.();await commands.close();}
  }
+ // A diagnostic batch is one self-contained relay job. GET returns the
+ // accumulated results, including after the browser is suspended or reloaded.
+ async function diagnosticCapture(id,{count=10,includeCurve=false,resume=false,startIfMissing=true,onBatch=()=>{},cancelled=()=>false,onStatus=()=>{}}={}){
+  const mac=resolveMac(id);if(!mac)throw Error('Select a registered sensor.');
+  const relayId=selectRelay(mac),owner=cloud.active;
+  const check=()=>{if(!cloud.signedIn||cloud.active!==owner)throw Error('Sign in to the relay account.');};
+  const requestState=()=>withRelayRequestTimeout(signal=>cloud.sensorExchangeState(relayId,{signal}));
+  const matching=job=>job?.action==='control-diagnostic'&&job.sensorMac===mac.replace(/:/g,'').toUpperCase();
+  check();let {job}=await requestState(),session,jobId;
+  check();
+  if(matching(job)&&(job.state==='pending'||resume)){session=job.session;jobId=job.id;}
+  else{
+   if(resume&&!startIfMissing)return {count:0,notFound:true};
+   if(cancelled())return {count:0,stopped:true};
+   session=uniqueSession();
+   const payload={count,curve:includeCurve};
+   onStatus('Starting relay diagnostic capture…');
+   // If the POST response is lost, retry the same session ID (idempotent).
+   let error;for(let attempt=0;attempt<3&&!jobId;attempt++){
+    check();try{({jobId}=await withRelayRequestTimeout(signal=>cloud.sensorExchange(relayId,{sensorMac:mac,session,action:'control-diagnostic',payload},{signal})));}catch(e){error=e;if(![502,503,504,429].includes(e.status)&&e.code!=='API_UNAVAILABLE')throw e;}
+   }
+   if(!jobId)throw error??Error('Cloud did not return a diagnostic job ID.');
+   job=null;
+  }
+  let n=0,failures=0,stopSent=false;
+  for(;;){
+   check();
+   if(cancelled()&&!stopSent){
+    await withRelayRequestTimeout(signal=>cloud.sensorExchange(relayId,{sensorMac:mac,session,action:'cancel-diagnostic'},{signal}));
+    stopSent=true;
+   }
+   if(!job){
+    try{({job}=await requestState());failures=0;}
+    catch(e){check();if(++failures>=5||(![502,503,504,429].includes(e.status)&&e.code!=='API_UNAVAILABLE'))throw Error('Cloud connection interrupted. Reopen Diagnostics to recover the relay capture. '+e.message);onStatus('Cloud connection interrupted. Relay capture continues independently…');await sleep(1500);continue;}
+   }
+   check();
+   if(job?.id!==jobId||!matching(job))throw Error('Diagnostic job was replaced. Previously received readings are retained.');
+   const samples=job.result?.samples??[];
+   for(;n<samples.length;n++){const b=decodeRelayCapture(samples[n].data);b.ts=samples[n].observedAt;onBatch(b,n+1);}
+   if(job.state==='done'){
+    if(job.result?.code==='CANCELLED')return {count:n,stopped:true};
+    if(!job.result?.ok)throw Error((job.result?.code??'CAPTURE_FAILED')+' · '+(job.result?.message??'Capture failed')+'. Partial data retained.');
+    return {count:n,stopped:false,timedOut:false};
+   }
+   if(job.state==='expired')return {count:n,stopped:false,timedOut:true};
+   onStatus(n?'Captured '+n+' of '+count+' readings. Relay is capturing the next reading…':(job.result?.message??'Waiting for relay-to-sensor connection…'));
+   job=null;await sleep(1000);
+  }
+ }
  return {
+  diagnosticCapture,
   capture:(id,{count=10,includeCurve=false,includeTelemetry=false,publish=false,onBatch=()=>{},cancelled=()=>false,onStatus=()=>{}}={})=>session(id,async(io)=>{let n=0;for(;n<count&&!cancelled();n++){const data=await io.command('control-capture',{curve:includeCurve,telemetry:includeTelemetry,publish});if(cancelled())break;onBatch(decodeRelayCapture(data),n+1);}return {count:n,stopped:cancelled(),timedOut:false};},onStatus,cancelled),
   readPowerSettings:(id,report)=>session(id,(_,power)=>power.readPower(),report),
   writePowerSettings:(id,p,report)=>session(id,(_,power)=>power.writePower(p),report),

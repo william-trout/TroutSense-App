@@ -1726,8 +1726,8 @@ async function startMonitoring({manual=false,restart=false,discovery=false}={}){
 }
 function autoMonitor(){if(demoMode&&demoBrowserInterrupted)return;if(!wantsMonitoring()||!canMonitor()||scanStarting||autoAttempted||ble.isScanning())return;autoAttempted=true;void startMonitoring();}
 function foregroundMonitoring(){if(document.hidden)return;if(realCloud&&remoteViewer){
- if(initialCoveragePending){if(!initialCoverageCheck)initialCoverageCheck=Promise.allSettled([refreshRemoteCloud(),restoreCloudAccount()]).finally(()=>{initialCoveragePending=false;initialCoverageCheck=null;void syncNativeMonitor();autoAttempted=false;autoMonitor();updateScanButton();});}
- else {void refreshRemoteCloud();if(!demoCloud?.signedIn)void restoreCloudAccount();}
+ if(initialCoveragePending){if(!initialCoverageCheck)initialCoverageCheck=Promise.allSettled([refreshRemoteCloud(),restoreCloudAccount()]).finally(()=>{initialCoveragePending=false;initialCoverageCheck=null;restoreRelayDiagnosticDialog();void syncNativeMonitor();autoAttempted=false;autoMonitor();updateScanButton();});}
+ else {void refreshRemoteCloud().then(restoreRelayDiagnosticDialog);if(!demoCloud?.signedIn)void restoreCloudAccount().then(restoreRelayDiagnosticDialog);}
  }syncFirmwareChecks(true);void notifyRelayUpdates();void refreshNativeReadings(true);if(scanStarting)return;void syncNativeMonitor();foregroundAt=Date.now();foregroundRetry=false;autoAttempted=false;autoMonitor();updateScanButton();}
 $('scan').onclick=()=>startMonitoring({manual:true,discovery:!demoMode&&relayCoversAllTanks()});
 $('resumeScan').onclick=()=>startMonitoring({manual:true,restart:ble.isScanning()});
@@ -2131,15 +2131,17 @@ function showConfig(c){for(const k of fields)$('cfg_'+k).value=c[k];updateCfgInc
 function cfgStatus(r){$('cfgStatus').textContent=({0:'Ready',1:'Waiting for calibration',2:'Calibrating',3:'Rejected; previous or default settings restored'})[r.state]+' · revision '+r.revision;}
 function controls(){const unavailable=diagSim||!diagSensor;for(const id of ['diag','cfgRead','cfgDefaults','includeCurve'])$(id).disabled=unavailable||diagBusy;$('cfgApply').disabled=unavailable||diagBusy||!cfgLoaded;$('diagStop').disabled=!diagBusy||!captureRunning||captureStop;$('download').disabled=diagBusy||!(history.get(diagTank?.id)?.length);}
 let captureRunning=false;
-function openDiagnostics(id,selectedTank=null){requireCaptureTransportIdle();const t=selectedTank??assignedTank(id);if(!id)return;if(demoMode){const sensor=demo.sensor(id);sensorNames[id]={...sensorNames[id],pairName:'XM126 - '+sensor.mac};renderSensorSelectors();}diagSensor=id;diagTank={id:'sensor:'+id,name:t?.name||'Unassigned XM126'};diagSim=false;cfgLoaded=false;dialogStatus();$('diagTitle').textContent=diagTank.name+' · Sensor Diagnostics';$('diagIdentity').textContent='Sensor: '+sensorIdentityLabel(id,t?.sensorMac||tankMacs[t?.id]);$('cfgStatus').textContent='Read Current Settings before applying.';showConfig(defaults);renderCapture();controls();$('diagDialog').showModal();void run(capture);}
-$('diagTarget').onchange=()=>{$('openDiag').disabled=!$('diagTarget').value;};$('openDiag').onclick=()=>run(async()=>{requireCaptureTransportIdle();if(relayMode()||ble.native){const id=$('diagTarget').value;openDiagnostics(id,cloudView?.tanks?.find(t=>relayMode()&&t.sensorMac===id));return;}const btn=$('openDiag');btn.disabled=true;try{const d=await ble.pairDiagnostics();onDevice({...d,paired:true,reading:null});openDiagnostics(d.id);}finally{btn.disabled=!ble.capabilities().pair;}});
+function openDiagnostics(id,selectedTank=null){if(relayMode()&&captureRunning&&diagSensor===id&&diagTank?.id==='sensor:'+demoCloud.active+':'+id){if(!$('diagDialog').open)$('diagDialog').showModal();rememberRelayDiagnostic();return;}requireCaptureTransportIdle();const t=selectedTank??assignedTank(id);if(!id)return;if(demoMode){const sensor=demo.sensor(id);sensorNames[id]={...sensorNames[id],pairName:'XM126 - '+sensor.mac};renderSensorSelectors();}diagSensor=id;diagTank={id:'sensor:'+(relayMode()?demoCloud.active+':':'')+id,name:t?.name||'Unassigned XM126'};diagSim=false;cfgLoaded=false;dialogStatus();$('diagTitle').textContent=diagTank.name+' · Sensor Diagnostics';$('diagCaptureHelp').textContent=relayMode()?'Capture 10 fresh radar readings through your relay, approximately 2–3 seconds apart when the sensor and network permit. The capture continues if you switch apps.':'Capture 10 distinct radar readings. Each reading contains six raw frames and a filtered distance. Keep the phone near the sensor.';$('diagIdentity').textContent='Sensor: '+sensorIdentityLabel(id,t?.sensorMac||tankMacs[t?.id]);$('cfgStatus').textContent='Read Current Settings before applying.';showConfig(defaults);renderCapture();controls();$('diagDialog').showModal();if(relayMode()){rememberRelayDiagnostic();void run(()=>captureRelayDiagnostics(true));}else void run(capture);}
+$('diagTarget').onchange=()=>{$('openDiag').disabled=!$('diagTarget').value;};$('openDiag').onclick=()=>run(async()=>{if(!relayMode())requireCaptureTransportIdle();if(relayMode()||ble.native){const id=$('diagTarget').value;openDiagnostics(id,cloudView?.tanks?.find(t=>relayMode()&&t.sensorMac===id));return;}const btn=$('openDiag');btn.disabled=true;try{const d=await ble.pairDiagnostics();onDevice({...d,paired:true,reading:null});openDiagnostics(d.id);}finally{btn.disabled=!ble.capabilities().pair;}});
 function stopDiagnosticCapture(){
  if(!captureRunning)return;
  captureStop=true;
  $('diagStop').disabled=true;
- status('Capture cancelled. Partial data retained.');
+ status(relayMode()?'Stopping relay capture…':'Capture cancelled. Partial data retained.');
 }
 function closeDiagnostic(){
+ if(relayMode()&&captureRunning){forgetRelayDiagnostic();$('diagDialog').close();return;}
+ if(relayMode())forgetRelayDiagnostic();
  if(diagBusy&&!captureRunning){status('Finish the current settings operation first.');return;}
  if(captureRunning)stopDiagnosticCapture();
  $('diagDialog').close();
@@ -2156,7 +2158,35 @@ async function capture(){
  }catch(error){if(error.name==='AbortError'){captureStop=true;status('Capture cancelled. Partial data retained.');}else if(!captureStop)throw error;}
  finally{captureRunning=false;diagBusy=false;scanActive=ble.isScanning();autoAttempted=false;updateScanButton();renderCapture();controls();renderTanks();void autoMonitor();}
 }
-$('diag').onclick=()=>run(capture);$('diagStop').onclick=stopDiagnosticCapture;
+const relayDiagnosticKey='troutsense.relay-diagnostic-dialog';
+function rememberRelayDiagnostic(){try{sessionStorage.setItem(relayDiagnosticKey,JSON.stringify({owner:demoCloud.active,id:diagSensor}));}catch{}}
+function forgetRelayDiagnostic(){try{sessionStorage.removeItem(relayDiagnosticKey);}catch{}}
+function restoreRelayDiagnosticDialog(){
+ if(!relayMode()||!demoCloud?.signedIn||document.hidden||$('diagDialog').open||captureRunning||captureTransportBusy()||document.querySelector('dialog[open]'))return;
+ try{const saved=JSON.parse(sessionStorage.getItem(relayDiagnosticKey)??'null');if(saved?.owner!==demoCloud.active)return;
+ const t=cloudView?.tanks?.find(t=>sameRelaySensor(t.sensorMac,saved.id));if(t)openDiagnostics(relayHandle(t.sensorMac),t);
+ }catch{}
+}
+async function captureRelayDiagnostics(resume=false){
+ if(diagBusy||manualReadBusy||diagSim||!diagSensor)return;
+ const id=diagSensor,t=diagTank;
+ const cacheKey='troutsense.relay-diagnostic-results:'+demoCloud.active+':'+id;
+ if(!resume){history.set(t.id,[]);try{sessionStorage.removeItem(cacheKey);}catch{}}
+ if(!history.has(t.id)){try{history.set(t.id,JSON.parse(sessionStorage.getItem(cacheKey)??'[]'));}catch{history.set(t.id,[]);}}
+
+ diagBusy=true;captureRunning=true;captureStop=false;renderCapture();controls();renderTanks();
+ const update=message=>{if($('diagDialog').open&&diagSensor===id)status(message);};
+ update('Retrieving relay diagnostic capture…');
+ try{
+  let received=false;
+  const result=await relayBle.diagnosticCapture(id,{count:10,includeCurve:$('includeCurve').checked,resume,startIfMissing:!history.get(t.id).length,cancelled:()=>captureStop,onStatus:update,onBatch:(b,n)=>{
+   if(!received){history.set(t.id,[]);received=true;}history.get(t.id)[n-1]={...b,id,name:t.name};try{sessionStorage.setItem(cacheKey,JSON.stringify(history.get(t.id)));}catch{}renderCapture();
+  }});
+  update(result.notFound?'Previous capture retained. Select Capture Readings to start again.':result.stopped?'Capture stopped. Partial data retained.':result.timedOut?'Capture expired. Partial data retained. Check relay health.':'Capture complete.');
+ }catch(error){update(error.message);}
+ finally{captureRunning=false;diagBusy=false;renderCapture();controls();renderTanks();}
+}
+$('diag').onclick=()=>run(()=>relayMode()?captureRelayDiagnostics():capture());$('diagStop').onclick=stopDiagnosticCapture;
 $('cfg_start').oninput=updateCfgInches;$('cfg_end').oninput=updateCfgInches;
 $('cfgDefaults').onclick=()=>{showConfig(defaults);$('cfgStatus').textContent='Defaults loaded into form only. Read current settings before applying.';};
 $('cfgRead').onclick=()=>run(async()=>{if(diagBusy)return;diagBusy=true;controls();try{const r=await ble.readDetector(diagSensor);showConfig(decodeDetector(r.activeConfig));cfgStatus(r);cfgLoaded=true;}finally{diagBusy=false;scanActive=false;updateScanButton();controls();}});
@@ -2476,7 +2506,7 @@ function cloudSensorHandle(t){
  return [...devices.keys()].find(id=>knownMac(id,sensorNames)===t.sensorMac)??'';
 }
 async function openCloudDiagnostics(t){
- requireCaptureTransportIdle();let id=cloudSensorHandle(t);
+ if(!relayMode())requireCaptureTransportIdle();let id=cloudSensorHandle(t);
  if(demoMode){if(!id)throw Error('This sensor is not available in the virtual hardware.');return openDiagnostics(id,t);}
  if(relayMode())return openDiagnostics(id,t);
  if(ble.native){if(!id)throw Error('Start Bluetooth Scan near this sensor, then retry Diagnostics.');return openDiagnostics(id,t);}
