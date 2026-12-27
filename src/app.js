@@ -28,6 +28,7 @@ import {bluetoothAction,bluetoothBusy,bluetoothScope,configureBluetoothSessions}
 import {ownershipCode} from './relay-secure.js';
 import {sensorAuthorization} from './sensor-auth.js';
 import {relayDiscoveryMessage} from './relay-discovery.js';
+import {relaySessionCommands} from './relay-session.js';
 import {hotspotPassword,verifyHotspotTicket,buildHotspotPackage,factoryHotspotPassword,factoryTicket,parseFactoryDiscovery,factorySession,factoryWifiPackage,verifyFactoryWifi,factoryClaimPackage} from './relay-hotspot.js';
 import {hex,unhex,imageState,newer,validateManifest,verifyImage,MODEL} from './smp.js';
 import {requestFirmwareRestart,reconnectFirmware,verifyAndConfirmFirmware,firmwareDecision} from './firmware-update.js';
@@ -576,31 +577,15 @@ const sensorBytes=hex=>Uint8Array.from(hex.match(/../g)??[],x=>parseInt(x,16));
 const sensorHex=bytes=>Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('');
 async function relaySensorSession(relayId,mac,fn,report,cancelled=()=>false){
  const session=sensorHex(crypto.getRandomValues(new Uint8Array(16))),owner=demoCloud.active;
- async function command(action,chunks=[]){
-  const check=()=>{if(action!=='close'&&cancelled())throw new DOMException('Sensor connection cancelled.','AbortError');};
-  check();
-  if(owner!==demoCloud.active)throw Error('Cloud account changed.');
-  const {jobId}=await demoCloud.sensorExchange(relayId,{sensorMac:mac,session,action,chunks});
-  const end=Date.now()+115000;
-  while(Date.now()<end){
-   check();
-   if(owner!==demoCloud.active)throw Error('Cloud account changed.');
-   const {job}=await demoCloud.sensorExchangeState(relayId);
-   check();
-   if(job?.id===jobId&&job.state==='done'){if(!job.result?.ok)throw Error(job.result?.message??'Relay sensor connection failed.');return job.result.data;}
-   if(job?.id===jobId&&job.state==='expired')break;
-   await new Promise(r=>setTimeout(r,1500));
-  }
-  throw Error('Relay sensor connection timed out. Try again.');
- }
+ const {command,close}=relaySessionCommands({cloud:demoCloud,relayId,mac,session,owner,report,cancelled});
  report('Waiting for the sensor’s Bluetooth connection window…');
- let started=false,initial=null,chunks=[];
+ let initial=null,chunks=[];
  try{
-  started=true;initial=await command('open');
+  initial=await command('open');
   const io={read:async()=>{if(initial){const v=initial;initial=null;return sensorBytes(v);}const batch=chunks;chunks=[];return sensorBytes(await command('exchange',batch));},write:async data=>{chunks.push(sensorHex(data));}};
   report('Sensor connected. Verifying ownership…');
   const result=await fn(io);if(chunks.length)await command('exchange',chunks.splice(0));return result;
- }finally{if(started)try{await command('close');}catch{}}
+ }finally{await close();}
 }
 function openRelaySensor(relayId,mac){
  if(relaySensorBusy)return;relaySensorTarget={relayId,mac};
@@ -2541,7 +2526,7 @@ async function refreshRemoteCloud(){
  })().finally(()=>{remoteRefresh=null;});
  return remoteRefresh;
 }
-if(realCloud)setInterval(()=>{if(remoteViewer&&!cloudAccountBusy)void refreshRemoteCloud();void flushPhoneReadings();},15000);
+if(realCloud)setInterval(()=>{if(remoteViewer&&!cloudAccountBusy&&!relaySensorBusy)void refreshRemoteCloud();if(!relaySensorBusy)void flushPhoneReadings();},15000);
 window.addEventListener('online',()=>{void flushPhoneReadings();});
 function resetEmailControls(message='Checking email confirmation…'){
  ++emailStatusRequest;
