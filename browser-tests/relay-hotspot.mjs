@@ -10,9 +10,10 @@ const mac=s=>createHmac('sha256',key).update(s).digest();
 const ticket='TS1.'+id+'.'+nonce+'.'+mac('TroutSense hotspot ticket v1|'+id+'|'+nonce).toString('hex');
 const origin='https://tank-monitor.trout-william-p.workers.dev',token='a'.repeat(64);
 const account={id:'hotspot-test',name:'hotspot-test',url:origin,email:'test@example.test',relayIds:[],alerts:{enablePush:false,enableEmail:false}};
-let relay=null,browser,configTanks=null,revision=0,job=null,jobCount=0,buttonStatus=0,configUnavailable=true,sensorClaimed=false,failAssignment=true,nearbyCalls=0;
+let relay=null,browser,configTanks=null,revision=0,job=null,jobCount=0,buttonStatus=0,configUnavailable=true,sensorClaimed=false,failAssignment=true,nearbyCalls=0,diagnosticStarts=0;
 const sensorCode='MNPR-STVW';
 const sensorMac='AA:BB:CC:DD:EE:FF',sensor=createECDH('prime256v1');sensor.generateKeys();
+const diagnosticSample=n=>{const b=Buffer.alloc(330);b[4]=2;b.writeUInt32LE(n,0);b.writeUInt32LE(n,296);return {data:b.toString('hex'),observedAt:Date.now()};};
 const sensorNonce='12'.repeat(16),sensorStatus=active=>'01'+sensorNonce+sensor.getPublicKey('hex')+(active?sensorNonce:'00'.repeat(16))+'00000000';
 try{
  for(let i=0;i<60;i++){try{if((await fetch(base)).ok)break;}catch{}await new Promise(r=>setTimeout(r,250));}
@@ -42,7 +43,7 @@ try{
   else if(path==='/configuration'&&m==='GET'){if(configUnavailable){await route.fulfill({status:503,headers,json:{error:{message:'Tank configuration temporarily unavailable'}}});return;}data={revision,tanks:configTanks};}
   else if(path==='/configuration'&&m==='PUT'){configTanks=req.postDataJSON().tanks;revision++;data={ok:true,revision};}
   else if(path==='/relays/'+id+'/configuration'&&m==='PUT'){if(failAssignment){failAssignment=false;await route.fulfill({status:503,headers,json:{error:{message:'Temporary assignment error'}}});return;}relay.tankIds=req.postDataJSON().tanks.map(t=>t.id);data={ok:true};}
-  else if(path==='/relays/'+id+'/sensor-exchange'&&m==='POST'){const body=req.postDataJSON();assert.equal(body.sensorMac,sensorMac);job={id:'job-'+(++jobCount),state:'done',result:{ok:true,...(body.action==='close'?{}:{data:sensorStatus(body.action==='exchange')})}};if(body.action==='exchange')assert.equal(body.chunks.length,8);data={jobId:job.id};}
+  else if(path==='/relays/'+id+'/sensor-exchange'&&m==='POST'){const body=req.postDataJSON();assert.equal(body.sensorMac,sensorMac);if(body.action==='control-diagnostic'){diagnosticStarts++;job={id:'diagnostic-batch',action:body.action,session:body.session,sensorMac:sensorMac.replaceAll(':',''),state:'pending',result:{samples:[diagnosticSample(1)],code:'MEASURE'}};}else job={id:'job-'+(++jobCount),state:'done',result:{ok:true,...(body.action==='close'?{}:{data:sensorStatus(body.action==='exchange')})}};if(body.action==='exchange')assert.equal(body.chunks.length,8);data={jobId:job.id};}
   else if(path==='/relays/'+id+'/sensor-exchange'&&m==='GET')data={job};
   else if(path==='/sensor-ownership/check'&&m==='POST'){if(req.postDataJSON().ownershipCode!==sensorCode.replace('-','')){await route.fulfill({status:403,headers,json:{error:{code:'INVALID_SENSOR_OWNERSHIP',message:'Invalid sensor ownership code'}}});return;}data={ok:true};}
   else if(path==='/sensor-ownership/claim'&&m==='POST'){assert.equal(req.postDataJSON().sensorMac.replaceAll(':',''),sensorMac.replaceAll(':',''));assert.equal(req.postDataJSON().ownershipCode,sensorCode.replace('-',''));sensorClaimed=true;data={signature:'ab'.repeat(64)};}
@@ -121,6 +122,20 @@ try{
  await page.locator('#relayDiscoverSensors').click();
  await page.waitForFunction(()=>document.getElementById('relayDiscoveryResults').textContent.includes('Already Defined As Test Fresh'));
  assert.equal(await page.locator('#relayDiscoveryResults').getByRole('button',{name:'Set Up Tank'}).count(),0);
+ // A relay owns the entire diagnostic capture, and reloading the PWA
+ // during that job restores the open dialog and all distinct readings.
+ relay.health={firmwareVersion:'0.1.27',wifiConnected:true,lastCloudContact:Date.now()};
+ await page.locator('#myTanksPanel').evaluate(e=>e.open=true);
+ await page.getByRole('button',{name:'Sensor Diagnostics',exact:true}).first().click();
+ await page.waitForFunction(()=>document.getElementById('historyCount').textContent==='1 of 10 readings');
+ assert.equal(await page.locator('#bluetoothSessionDialog').isVisible(),false);
+ assert.equal(diagnosticStarts,1);
+ job.state='done';job.result={ok:true,samples:Array.from({length:10},(_,i)=>diagnosticSample(i+1))};
+ await page.reload();
+ await page.locator('#diagDialog').waitFor({state:'visible',timeout:20000});
+ await page.waitForFunction(()=>document.getElementById('historyCount').textContent==='10 of 10 readings');
+ assert.equal(diagnosticStarts,1);
+ await page.locator('#closeDiag').click();
  // A user with no registered relay discovers directly on supported phones.
  relay=null;account.relayIds=[];
  await page.locator('#refreshRelayRegistry').click();
