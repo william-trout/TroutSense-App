@@ -26,6 +26,7 @@ import {fields,defaults,decodeDetector,encodeDetector} from './detector.js';
 import * as realTransport from './ble.js';
 import {bluetoothAction,bluetoothBusy,bluetoothScope,configureBluetoothSessions} from './bluetooth-session.js';
 import {ownershipCode} from './relay-secure.js';
+import {installOwnershipInputMask} from './ownership-input.js';
 import {sensorAuthorization} from './sensor-auth.js';
 import {relayDiscoveryMessage} from './relay-discovery.js';
 import {relaySessionCommands} from './relay-session.js';
@@ -75,7 +76,8 @@ for(const links of document.querySelectorAll('[data-recovery-links]')){
 }
 const cloudEnvironment=deployment.environment==='staging'?'Staging':'Production';
 installModalScrollLock();
-const appTitle=Capacitor.isNativePlatform()?'Tank Monitor':'Tank Monitor PWA · Hotspot Test';
+installOwnershipInputMask();
+const appTitle=Capacitor.isNativePlatform()?'Tank Monitor':'Tank Monitor PWA';
 document.querySelector('header h1').textContent=appTitle;
 document.title=appTitle;
 setupPwaInstall({native:Capacitor.isNativePlatform(),demo:demoMode});
@@ -3084,7 +3086,7 @@ async function inspectFirmware(local){
  let m,raw,relayUrl;if(local){if(relayMode())throw Error('Relay updates use the approved online catalog.');const f=$('fwManifestFile').files[0],b=$('fwBinFile').files[0];if(!f||!b||f.size>4096||b.size>=0x67000)throw Error('Select matching manifest.json and signed .bin from the build artifact');m=validateManifest(JSON.parse(await f.text()));raw=await b.arrayBuffer();}else{const {url,catalog}=await fetchSensorCatalog({native:ble.native,baseURL:location.href});if(catalog.available===false){fwStatus(summary+'. No approved update published yet.');showNoUpdates('Sensor',active.version,null);return;}if(catalog.schema===1&&catalog.available===true&&typeof catalog.model==='string'&&catalog.model!==MODEL){fwStatus(summary+'. No compatible approved firmware is available.');showNoUpdates('Sensor',active.version,null,false,'No compatible approved firmware is available for this sensor.');return;}m=validateManifest(catalog);if(!newer(m.version,active.version)){fwStatus(summary+'. No newer approved firmware.');showNoUpdates('Sensor',active.version,m.version);return;}relayUrl=new URL(m.url,url).href;const bin=await fetch(relayUrl,{cache:'no-store',signal:AbortSignal.timeout(30000)});if(!bin.ok)throw Error('Update download failed');raw=await bin.arrayBuffer();}
  if(!newer(m.version,active.version)){fwStatus(summary+'. Selected version is not newer.');showNoUpdates('Sensor',active.version,m.version,true);return;}
  if(current.images.some(x=>x.pending))throw Error('Unexpected pending image. No upload requested.');
- const verifiedImage=await verifyImage(m,raw);const image=relayMode()?{relayManifest:m,url:relayUrl}:verifiedImage;fwCandidate={m,image,old:hex(active.hash),id:fwId};fwStatus(summary+'. Available: '+m.version+' · verified download. Bluetooth connected. Choose Install Update or Cancel within 90 seconds.');
+ const verifiedImage=await verifyImage(m,raw);$('fwImages').textContent+='\nAvailable Firmware: '+m.version;const image=relayMode()?{relayManifest:m,url:relayUrl}:verifiedImage;fwCandidate={m,image,old:hex(active.hash),id:fwId};fwStatus(summary+'. Available: '+m.version+' · verified download. Bluetooth connected. Choose Install Update or Cancel within 90 seconds.');
  const scope=bluetoothScope(),candidate=fwCandidate;
  scope?.setPresentationVisible?.(false);
  let install;

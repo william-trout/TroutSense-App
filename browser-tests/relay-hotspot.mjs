@@ -71,7 +71,8 @@ try{
  await page.locator('#networkRelayCode').fill('2345-6789');
  await page.locator('#networkRelayConnect').click();
  await page.waitForFunction(()=>document.getElementById('networkRelayStatus').textContent.includes('Invalid ownership code'));
- await page.locator('#networkRelayCode').fill(code);
+ await page.locator('#networkRelayCode').fill('bcdf ghjk');
+ assert.equal(await page.locator('#networkRelayCode').inputValue(),code);
  await page.locator('#networkRelayConnect').click();
  await page.waitForFunction(()=>document.getElementById('networkRelayStatus').textContent.includes('confirming automatically'));
  await page.waitForFunction(()=>document.getElementById('networkRelayStatus').textContent.includes('Waiting for the relay'));
@@ -113,7 +114,8 @@ try{
  await page.locator('#relaySensorClaim').click();
  await page.waitForFunction(()=>document.getElementById('relaySensorStatus').textContent.includes('Invalid sensor ownership code'));
  assert.ok(!requests.includes('POST /relays/'+id+'/sensor-exchange'));
- await page.locator('#relaySensorCode').fill(sensorCode);
+ await page.locator('#relaySensorCode').fill('mnprstvw');
+ assert.equal(await page.locator('#relaySensorCode').inputValue(),sensorCode);
  await page.locator('#relaySensorClaim').click();
  await page.waitForFunction(()=>document.getElementById('relaySensorStatus').textContent.includes('Retry to finish relay assignment'));
  assert.equal(configTanks.length,1);
