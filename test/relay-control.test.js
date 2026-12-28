@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createRelayTransport,decodeRelayCapture,relayCommands} from '../src/relay-control.js';
+import {createRelayTransport,decodeRelayCapture,relayCommands,watchRelayFirmwareTransfer} from '../src/relay-control.js';
 import {hex} from '../src/protocol.js';
 
 test('relay capture includes the actual sequence and matching telemetry',()=>{
@@ -131,4 +131,22 @@ test('new relay prepares an approved sensor image without opening a BLE control 
  await transport.prepareFirmware('AA:BB:CC:DD:EE:FF',{relayManifest,url});
  assert.deepEqual(actions.map(a=>a.action),['control-download','close']);
  assert.deepEqual(actions[0].payload,{...relayManifest,url});
+});
+test('reopened sensor upload reattaches to the same relay job, reports its measured progress and sends no POST',async()=>{
+ const mac='AA:BB:CC:DD:EE:FF',base={id:'upload',action:'control-upload',sensorMac:'AABBCCDDEEFF',state:'pending',expiresAt:100000};
+ const jobs=[{...base,result:{code:'UPLOAD',progress:12}},{...base,result:{code:'UPLOAD',progress:64}},{...base,state:'done',result:{ok:true,code:'COMPLETE'}}];
+ let reads=0,posts=0;const cloud={signedIn:true,active:'owner',async sensorExchangeState(){return {job:jobs[reads++]};},async sensorExchange(){posts++;}};
+ const percentages=[];const result=await watchRelayFirmwareTransfer({cloud,relayId:'relay',mac,now:()=>0,wait:async()=>{},onProgress:p=>percentages.push(p)});
+ assert.deepEqual(percentages,[12,64,100]);assert.equal(result.state,'done');assert.equal(result.ok,true);assert.equal(posts,0);
+});
+test('closing the recovered progress monitor leaves the running relay upload alone',async()=>{
+ const abort=new AbortController(),job={id:'upload',action:'control-upload',sensorMac:'AABBCCDDEEFF',state:'pending',expiresAt:100000,result:{code:'UPLOAD',progress:22}};let posts=0;
+ const cloud={signedIn:true,active:'owner',async sensorExchangeState(){return {job};},async sensorExchange(){posts++;}};
+ await assert.rejects(watchRelayFirmwareTransfer({cloud,relayId:'relay',mac:'AA:BB:CC:DD:EE:FF',signal:abort.signal,now:()=>0,wait:async()=>abort.abort()}),{name:'AbortError'});assert.equal(posts,0);
+ assert.equal(await watchRelayFirmwareTransfer({cloud,relayId:'relay',mac:'11:22:33:44:55:66',now:()=>0}),null);
+});
+test('a lost polling connection does not close an outstanding relay firmware job unless cancelled explicitly',async()=>{
+ const actions=[],cloud={signedIn:true,active:'owner',async sensorExchange(_,b){actions.push(b.action);return {jobId:'upload'};},async sensorExchangeState(){throw Object.assign(Error('Sign in again'),{status:401});}};
+ const commands=relayCommands({cloud,relayId:'relay',mac:'AA:BB:CC:DD:EE:FF'});
+ await assert.rejects(commands.command('control-upload',{}),/Sign in again/);await commands.close();assert.deepEqual(actions,['control-upload']);await commands.close({cancel:true});assert.deepEqual(actions,['control-upload','close']);
 });

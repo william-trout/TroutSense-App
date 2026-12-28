@@ -24,16 +24,20 @@ export function operationEstimate({operation='',device='sensor',throughRelay=fal
  return [Math.ceil(connection),action,post];
 }
 export function createOperationProgress(estimate,{now=Date.now,startedAt=now()}={}){
- let durations=estimate.slice(),phase=0,phaseAt=startedAt,fraction=null,finished=false,value=0,stopped=null;
+ let durations=estimate.slice(),phase=0,phaseAt=startedAt,fraction=null,finished=false,value=0,stopped=null,measurement=null;
  const total=()=>durations.reduce((sum,n)=>sum+n,0);
  const before=()=>durations.slice(0,phase).reduce((sum,n)=>sum+n,0);
- const setPhase=(next)=>{if(finished||stopped||next<=phase)return;phase=clamp(next,0,2);phaseAt=now();fraction=null;};
+ const setPhase=(next)=>{if(finished||stopped||next<=phase)return;phase=clamp(next,0,2);phaseAt=now();fraction=null;measurement=null;};
  return {
   phase:setPhase,
   // Use measured progress where available, never imply completion before the
   // real phase changes. Estimates hold just short of the phase boundary.
   fraction(f){if(!finished&&!stopped&&Number.isFinite(f))fraction=clamp(f,0,1);},
-  complete(){if(!stopped){finished=true;phase=2;value=100;}},
+  // Firmware transfers expose a real percentage, independent of the
+  // estimated connection/action/finishing budget. A new transfer resets it.
+  measure(label,f){if(!finished&&!stopped&&Number.isFinite(f)){setPhase(1);const percent=100*clamp(f,0,1);measurement={label,value:measurement?.label===label?Math.max(measurement.value,percent):percent};}},
+  endMeasurement(){measurement=null;},
+  complete(){if(!stopped){finished=true;phase=2;value=100;measurement=null;}},
   stop(label='Failed'){if(!finished&&!stopped){const p=this.snapshot();stopped={...p,phaseLabel:label,terminal:true};}},
   snapshot(){
    if(stopped)return {...stopped};
@@ -41,6 +45,7 @@ export function createOperationProgress(estimate,{now=Date.now,startedAt=now()}=
    const guessed=clamp((now()-phaseAt)/1000/durations[phase],0,.95);
    const portion=fraction===null?guessed:Math.min(.95,Math.max(guessed,fraction*.95));
    value=finished?100:Math.min(99,Math.max(value,100*(before()+durations[phase]*portion)/total()));
+   if(measurement&&!finished)return {phase,terminal:false,phaseLabel:measurement.label,value:measurement.value,measured:true,elapsed,expected:total(),boundaries:[100,100]};
    return {phase,terminal:finished,phaseLabel:finished?'Complete':PHASE_LABELS[phase],value,elapsed,expected:total(),boundaries:[100*durations[0]/total(),100*(durations[0]+durations[1])/total()]};
   }
  };
@@ -48,7 +53,7 @@ export function createOperationProgress(estimate,{now=Date.now,startedAt=now()}=
 export function paintOperationProgress(root,model){
  if(!root||!model)return;
  const p=model.snapshot(),bar=root.querySelector('progress');
- bar.value=p.value;bar.setAttribute('aria-valuetext',p.phaseLabel+' · '+Math.round(p.value)+'% estimated');
+ bar.value=p.value;bar.setAttribute('aria-label',p.measured?'Firmware transfer progress':'Estimated operation progress');bar.setAttribute('aria-valuetext',p.phaseLabel+' · '+Math.round(p.value)+'%'+(p.measured?'':' estimated'));
  const track=root.querySelector('.operation-track');track.style.setProperty('--phase-one',p.boundaries[0]+'%');track.style.setProperty('--phase-two',p.boundaries[1]+'%');
  root.querySelector('.operation-phase').textContent=p.phaseLabel;
  root.querySelector('.operation-time').textContent='Expected time required: '+p.expected+' seconds';

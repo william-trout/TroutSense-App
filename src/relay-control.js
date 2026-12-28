@@ -10,9 +10,31 @@ const charId=uuid=>parseInt(uuid.slice(-2),16);
 const cancelError=()=>new DOMException('Relay operation cancelled.','AbortError');
 const uniqueSession=()=>hex(crypto.getRandomValues(new Uint8Array(16)));
 const deadlines={'control-open':210000,'control-capture':95000,'control-upload':1800000,'control-download':360000,'relay-health':65000,'relay-restart':65000};
+const firmwareAction=a=>a==='control-upload'||a==='control-download';
+const retryable=e=>[502,503,504,429].includes(e?.status)||e?.code==='API_UNAVAILABLE'||e instanceof TypeError;
+// Reattach to an existing job using GET only: no new upload, close, or
+// takeover is sent, including on a reload, network error, or monitor exit.
+export async function watchRelayFirmwareTransfer({cloud,relayId,mac,signal,onStart=()=>{},onProgress=()=>{},onStatus=()=>{},request=withRelayRequestTimeout,wait=sleep,now=Date.now}){
+ const owner=cloud.active,normalized=mac.replace(/:/g,'').toUpperCase();
+ const check=()=>{if(signal?.aborted)throw cancelError();if(!cloud.signedIn||cloud.active!==owner)throw Error('Sign in to the relay account.');};
+ const state=async()=>{check();const result=await request(s=>cloud.sensorExchangeState(relayId,{signal:s}));check();return result?.job;};
+ let job=await state();
+ if(!job||!firmwareAction(job.action)||job.sensorMac!==normalized||job.state!=='pending')return null;
+ const {id,action}=job,deadline=Math.min(Number.isFinite(job.expiresAt)?job.expiresAt:Infinity,now()+deadlines[action]);
+ onStart(job);let last='';
+ for(;;){
+  check();if(job?.id!==id||job.action!==action||job.sensorMac!==normalized)return {state:'changed'};
+  const r=job.result??{};
+  if(job.state==='done'){if(r.ok)onProgress(100,action==='control-upload'?'UPLOAD':'DOWNLOAD');return {state:'done',ok:!!r.ok,code:r.code,message:r.message};}
+  if(job.state==='expired'||now()>=deadline)return {state:'expired'};
+  const key=r.code+'|'+r.progress;if(key!==last){last=key;onStatus(r.message??(action==='control-upload'?'Relay firmware transfer in progress…':'Relay firmware download in progress…'));if(r.code==='UPLOAD'||r.code==='DOWNLOAD')onProgress(r.progress??0,r.code);}
+  await wait(1000);check();
+  for(;;){try{job=await state();break;}catch(e){check();if(!retryable(e))throw e;if(now()>=deadline)return {state:'expired'};onStatus('Cloud connection interrupted. The relay continues independently; reconnecting…');await wait(1500);}}
+ }
+}
 export function relayCommands({cloud,relayId,mac,scope=bluetoothScope(),report=()=>{},cancelled=()=>false,confirmRecovery=()=>false}) {
  const owner=cloud.active,session=uniqueSession();
- let closing=false,started=false,closePromise=null,pendingPost=null;
+ let closing=false,started=false,closePromise=null,pendingPost=null,preservePending=false;
  const check=()=>{scope?.check();if(cancelled())throw cancelError();if(!cloud.signedIn||cloud.active!==owner)throw Error('Sign in to the relay account.');};
  const post=(action,payload,recoverJobId)=>{
   const body={sensorMac:mac,session,action,payload,...(recoverJobId?{recoverJobId}:{})};
@@ -21,7 +43,10 @@ export function relayCommands({cloud,relayId,mac,scope=bluetoothScope(),report=(
  };
  // Share cleanup between Cancel and finally. Wait for an in-flight POST
  // before closing, so a delayed open cannot leave an orphaned lease.
- const close=()=>{
+ const close=({cancel=false}={})=>{
+  // A lost browser or polling connection is not a request to cancel a
+  // firmware job that is already running on the relay.
+  if(preservePending&&!cancel)return Promise.resolve();
   if(closePromise)return closePromise;if(!started||cloud.active!==owner)return Promise.resolve();
   closing=true;closePromise=(async()=>{
    try{await pendingPost;}catch{}
@@ -34,6 +59,7 @@ export function relayCommands({cloud,relayId,mac,scope=bluetoothScope(),report=(
  const notify=(m,p)=>{if(!scope?.signal.aborted){scope?.report(m);report(m,p);}};
  async function command(action,payload={},onProgress){
   check();if(closing)throw cancelError();started=true;
+  if(firmwareAction(action))preservePending=true;
   let reply;
   try{reply=await post(action,payload);}
   catch(e){
@@ -64,10 +90,11 @@ export function relayCommands({cloud,relayId,mac,scope=bluetoothScope(),report=(
   while(Date.now()<end){
    check();let job;
    try{({job}=await withRelayRequestTimeout(signal=>cloud.sensorExchangeState(relayId,{signal})));errors=0;}
-   catch(e){check();if(++errors>=3||![502,503,504,429].includes(e.status)&&e.code!=='API_UNAVAILABLE')throw e;notify('Cloud connection interrupted; retrying.');await sleep(1500);continue;}
+   catch(e){check();if(!retryable(e)||(++errors>=3&&!firmwareAction(action)))throw e;notify(firmwareAction(action)?'Cloud connection interrupted. Relay transfer continues; reconnecting…':'Cloud connection interrupted; retrying.');await sleep(1500);continue;}
    if(job?.id!==jobId){throw Error('Relay command was replaced. Reopen the operation.');}
    const result=job.result;
    if(job.state==='done'){
+    if(firmwareAction(action))preservePending=false;
     if(!result?.ok)throw Object.assign(Error((result?.code?result.code+' · ':'')+(result?.message??'Relay operation failed.')),{code:result?.code});
     return result.data;
    }
@@ -118,10 +145,10 @@ class RelaySmp{
  confirm(hash){return this.request(2,1,0,{hash,confirm:true});}
  reset(){return this.request(2,0,5);}
  async upload(image,sha,progress,signal){
-  const abort=()=>{this.closed=true;void this.io.close();};
+  const abort=()=>{this.closed=true;void this.io.close({cancel:true});};
   if(signal?.aborted)throw cancelError();signal?.addEventListener('abort',abort,{once:true});
   try{const m=image.relayManifest;if(!m||m.sha256!==hex(sha))throw Error('Relay firmware requires an approved catalog image.');
-   await this.io.command('control-upload',{version:m.version,size:m.size,sha256:m.sha256,imageHash:m.imageHash,url:image.url},(pct,code)=>{if(code==='UPLOAD')progress(Math.floor(pct*m.size/100),m.size);});
+   await this.io.command('control-upload',{version:m.version,size:m.size,sha256:m.sha256,imageHash:m.imageHash,url:image.url},(pct,code)=>{if(code==='UPLOAD')progress(Math.floor(pct*m.size/100),m.size,{estimated:true,percent:pct});});
    if(signal?.aborted)throw cancelError();progress(m.size,m.size);
   }finally{signal?.removeEventListener('abort',abort);}
  }
@@ -130,7 +157,7 @@ export function createRelayTransport({cloud,selectRelay,resolveMac,confirmRecove
  async function session(id,fn,report=()=>{},cancelled=()=>false){
   const mac=resolveMac(id);if(!mac)throw Error('Select a registered sensor.');
   const relayId=selectRelay(mac),scope=bluetoothScope(),commands=relayCommands({cloud,relayId,mac,scope,report,cancelled,confirmRecovery});
-  const off=scope?.onCancel(()=>commands.close());
+  const off=scope?.onCancel(()=>commands.close({cancel:true}));
   const read=async ch=>view(unhex(await commands.command('control-read',{characteristic:charId(ch)})));
   const write=(ch,d)=>commands.command('control-write',{characteristic:charId(ch),value:hex(d)});
   const io={...commands,read,write,readCfg:async()=>readConfig(await read(GATT.config)),requestMeasurement:async()=>{await write(GATT.measure,Uint8Array.of(1));return true;}};
@@ -192,16 +219,17 @@ export function createRelayTransport({cloud,selectRelay,resolveMac,confirmRecove
  return {
   // Prepare the signed file on the relay while the sensor is disconnected.
   // The relay independently verifies the exact length and SHA before upload.
-  async prepareFirmware(id,artifact,{signal,onStatus=()=>{}}={}){
+  async prepareFirmware(id,artifact,{signal,onStatus=()=>{},onProgress=()=>{}}={}){
    const mac=resolveMac(id);if(!mac)throw Error('Select a registered sensor.');
    const m=artifact.relayManifest;if(!m||!artifact.url)throw Error('Relay firmware requires an approved catalog image.');
    const commands=relayCommands({cloud,relayId:selectRelay(mac),mac,report:onStatus,cancelled:()=>!!signal?.aborted});
-   const abort=()=>{void commands.close();};signal?.addEventListener('abort',abort,{once:true});
+   const abort=()=>{void commands.close({cancel:true});};signal?.addEventListener('abort',abort,{once:true});
    try{if(signal?.aborted)throw cancelError();
-    await commands.command('control-download',{version:m.version,size:m.size,sha256:m.sha256,imageHash:m.imageHash,url:artifact.url});
+    await commands.command('control-download',{version:m.version,size:m.size,sha256:m.sha256,imageHash:m.imageHash,url:artifact.url},(pct,code)=>{if(code==='DOWNLOAD')onProgress(pct);});
     if(signal?.aborted)throw cancelError();
    }finally{signal?.removeEventListener('abort',abort);await commands.close();}
   },
+  watchFirmwareTransfer:(id,options={})=>{const mac=resolveMac(id);if(!mac)throw Error('Select a registered sensor.');return watchRelayFirmwareTransfer({cloud,relayId:selectRelay(mac),mac,...options});},
   diagnosticCapture,
   capture:(id,{count=10,includeCurve=false,includeTelemetry=false,publish=false,onBatch=()=>{},cancelled=()=>false,onStatus=()=>{}}={})=>session(id,async(io)=>{let n=0;for(;n<count&&!cancelled();n++){const data=await io.command('control-capture',{curve:includeCurve,telemetry:includeTelemetry,publish});if(cancelled())break;onBatch(decodeRelayCapture(data),n+1);}return {count:n,stopped:cancelled(),timedOut:false};},onStatus,cancelled),
   readPowerSettings:(id,report)=>session(id,(_,power)=>power.readPower(),report),

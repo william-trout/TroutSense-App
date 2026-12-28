@@ -31,3 +31,11 @@ test('failed connection freezes the single bar and labels failure instead of Fin
  assert.equal(failed.expected,113);assert(failed.value<2);assert.equal(failed.elapsed,1);
  t=20000;p.phase(2);p.complete();assert.deepEqual(p.snapshot(),failed);
 });
+test('firmware transfer bar uses actual measured percentages and does not advance with time',()=>{
+ let t=0;const p=createOperationProgress([35,900,360],{now:()=>t});
+ t=450000;p.measure('Uploading firmware',0);assert.equal(p.snapshot().value,0);assert.equal(p.snapshot().measured,true);
+ p.measure('Uploading firmware',.12);assert.equal(p.snapshot().value,12);t+=300000;assert.equal(p.snapshot().value,12);
+ p.measure('Uploading firmware',.52);assert.equal(p.snapshot().value,52);p.measure('Uploading firmware',.47);assert.equal(p.snapshot().value,52);
+ p.measure('Uploading firmware',1);assert.equal(p.snapshot().value,100);p.phase(2);assert.equal(p.snapshot().measured,undefined);assert.equal(p.snapshot().phaseLabel,'Finishing');
+ p.complete();assert.equal(p.snapshot().value,100);
+});
