@@ -28,7 +28,7 @@ test('removal opens shared dialog for reset, reboot, verification and cloud conf
  const p=s.start();assert(s.visible());assert(s.canCancel());
  await p;
  assert.deepEqual(s.events,['sync','connect','authorize','lock','reset','close','reboot','reconnect','verify','close','lock','release','remove config']);
- for(const stage of ['Checking sensor ownership','Sending factory reset','Waiting for sensor factory reboot','Reconnecting','Releasing sensor ownership in Cloud','Removing tank from Cloud'])assert(s.messages.some(m=>m.includes(stage)),stage);
+ for(const stage of ['Checking sensor ownership','Sending factory reset','Waiting for sensor factory reboot','Reconnecting','Releasing sensor ownership and tank configuration in Cloud','Removing tank from Cloud'])assert(s.messages.some(m=>m.includes(stage)),stage);
  assert.equal(s.visible(),false);assert.equal(bluetoothBusy(),false);
 });
 test('cancel while connecting dismisses immediately and prevents destructive operations',async()=>{
@@ -52,4 +52,11 @@ test('cancel is ignored after the reset was issued and verification is in progre
  await new Promise(r=>setImmediate(r));
  assert(s.events.includes('reset'));assert(!s.canCancel());s.stop();assert(s.visible());
  resume();await p;assert(s.events.includes('remove config'));assert(!s.visible());
+});
+
+test('connection timeout identifies the failed removal stage',async()=>{
+ const s=setup();await assert.rejects(bluetoothAction('Remove Tank','sensor',scope=>removeRelaySensor({
+  scope,auth:{owns:()=>true,factoryConfirmed:()=>false,factoryResetPending:()=>false},mac:'sensor',
+  withSession:async()=>{throw Object.assign(Error('Sensor connection window timed out'),{code:'BLE_TIMEOUT'});},finish:async()=>{assert.fail('must not remove')},
+ })),/connecting to the sensor.*Check sensor power/);
 });

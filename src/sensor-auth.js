@@ -105,12 +105,21 @@ export function sensorAuthorization({url,storage=localStorage,fetcher=fetch,acco
  }
  async function factoryReset(mac,io,{beforeReset=()=>{}}={}){
   mac=normalized(mac);if(!owns(mac))throw Error('Sign in to the owning account before resetting this sensor.');
+  // A suspended browser may have sent the reset but lost its final status read.
+  // A reboot alone is not proof of a factory reset; retry the write only
+  // after the potentially pending reset has finished rebooting.
+  const prior=local(mac);
+  if(prior?.resetAttemptPublic){
+   const observed=parseStatus(await io.read());
+   if(observed.sensorPublic===prior.resetAttemptPublic&&observed.activeNonce==='0'.repeat(32))throw Error('Sensor reset was sent; waiting for a new boot. Keep the sensor powered or power-cycle it before retrying.');
+  }
   const auth=await connect(io,mac);const before=parseStatus(await io.read());
   beforeReset();
+  save(storage,mac,{...local(mac),resetAttemptPublic:before.sensorPublic});
   await auth.authorize(0x31,new Uint8Array());
   const acknowledged=parseStatus(await io.read());
   if(acknowledged.sensorPublic!==before.sensorPublic||acknowledged.activeNonce!=='0'.repeat(32))throw Error('Sensor did not acknowledge factory reset. Update sensor firmware to 0.1.20 or newer.');
-  const rec=local(mac);save(storage,mac,{...rec,key:undefined,nonce:undefined,cleared:false,resetPublic:before.sensorPublic});
+  const rec=local(mac);save(storage,mac,{...rec,key:undefined,nonce:undefined,cleared:false,resetAttemptPublic:undefined,resetPublic:before.sensorPublic});
   return before.sensorPublic;
  }
  async function confirmFactoryReset(mac,io){
@@ -118,14 +127,21 @@ export function sensorAuthorization({url,storage=localStorage,fetcher=fetch,acco
   if(!rec?.resetPublic)throw Error('Request a factory reset first.');
   const after=parseStatus(await io.read());
   if(after.sensorPublic===rec.resetPublic||after.activeNonce!=='0'.repeat(32))throw Error('Sensor has not confirmed a factory reboot. Keep it powered and retry.');
-  save(storage,mac,{...rec,resetPublic:undefined,cleared:true,factoryConfirmed:true});
+  save(storage,mac,{...rec,resetPublic:undefined,resetAttemptPublic:undefined,cleared:true,factoryConfirmed:true});
  }
- async function release(mac){
+ async function release(mac,{removeTank=false}={}){
   mac=normalized(mac);const rec=load(storage,mac);
   if(!owns(mac))return;
   if(!rec?.cleared)throw Error('Connect to the sensor to clear its authorization before removing it.');
-  await request('release',{sensorMac:mac,...(validCredential(rec.credential)?{credential:rec.credential}:{})});
-  linked.delete(mac);storage.removeItem(keyName(mac));
+  const result=await request('release',{sensorMac:mac,...(validCredential(rec.credential)?{credential:rec.credential}:{}),...(removeTank?{removeTank:true}:{})});
+  linked.delete(mac);storage.removeItem(keyName(mac));return result;
  }
- return {owns,connect,check,clear,factoryReset,confirmFactoryReset,release,syncAccount,factoryConfirmed:mac=>!!load(storage,normalized(mac))?.factoryConfirmed,factoryResetPending:mac=>!!load(storage,normalized(mac))?.resetPublic,cleared:mac=>!!load(storage,normalized(mac))?.cleared};
+ // Explicit cloud-only recovery requires the current owner; it does not
+ // represent or pretend to verify a physical reset.
+ async function releaseCloudOnly(mac){
+  mac=normalized(mac);if(!currentAccount()||!accountRequest)throw Error('Sign in to the Cloud account to remove this sensor.');
+  const result=await accountRequest('release',{sensorMac:mac,removeTank:true});
+  linked.delete(mac);storage.removeItem(keyName(mac));return result;
+ }
+ return {owns,connect,check,clear,factoryReset,confirmFactoryReset,release,releaseCloudOnly,syncAccount,factoryConfirmed:mac=>!!load(storage,normalized(mac))?.factoryConfirmed,factoryResetPending:mac=>!!load(storage,normalized(mac))?.resetPublic,cleared:mac=>!!load(storage,normalized(mac))?.cleared};
 }

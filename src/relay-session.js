@@ -63,7 +63,7 @@ export function relaySessionCommands({cloud,relayId,mac,session,owner,cancelled=
    failures=0;
    const {job}=result??{};
    if(job?.id===jobId&&job.state==='done'){
-    if(!job.result?.ok)throw Error(job.result?.message??'Relay sensor connection failed.');
+    if(!job.result?.ok)throw Object.assign(Error(job.result?.message??'Relay sensor connection failed.'),{code:job.result?.code});
     return job.result.data;
    }
    if(job?.id===jobId&&job.state==='expired')break;
