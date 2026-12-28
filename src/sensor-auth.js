@@ -126,5 +126,5 @@ export function sensorAuthorization({url,storage=localStorage,fetcher=fetch,acco
   await request('release',{sensorMac:mac,...(validCredential(rec.credential)?{credential:rec.credential}:{})});
   linked.delete(mac);storage.removeItem(keyName(mac));
  }
- return {owns,connect,check,clear,factoryReset,confirmFactoryReset,release,syncAccount,factoryConfirmed:mac=>!!load(storage,normalized(mac))?.factoryConfirmed,cleared:mac=>!!load(storage,normalized(mac))?.cleared};
+ return {owns,connect,check,clear,factoryReset,confirmFactoryReset,release,syncAccount,factoryConfirmed:mac=>!!load(storage,normalized(mac))?.factoryConfirmed,factoryResetPending:mac=>!!load(storage,normalized(mac))?.resetPublic,cleared:mac=>!!load(storage,normalized(mac))?.cleared};
 }

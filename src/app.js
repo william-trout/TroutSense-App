@@ -630,7 +630,7 @@ const sensorBytes=hex=>Uint8Array.from(hex.match(/../g)??[],x=>parseInt(x,16));
 const sensorHex=bytes=>Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('');
 async function relaySensorSession(relayId,mac,fn,report,cancelled=()=>false){
  const session=sensorHex(crypto.getRandomValues(new Uint8Array(16))),owner=demoCloud.active;
- const {command,close}=relaySessionCommands({cloud:demoCloud,relayId,mac,session,owner,report,cancelled});
+ const {command,close}=relaySessionCommands({cloud:demoCloud,relayId,mac,session,owner,report,cancelled,confirmRecovery:()=>confirm('A previous relay session finished but did not close. If no other phone is using the relay, select OK to release that session and continue.')} );
  report('Waiting for the sensor’s Bluetooth announcement…');
  let initial=null,chunks=[];
  try{
@@ -1626,8 +1626,10 @@ async function releaseTankOwnership(t){
   if(!relaySensorAuth.owns(mac))await relaySensorAuth.syncAccount([mac]);
   if(!relaySensorAuth.owns(mac))throw Error('This sensor is not linked to your Cloud account.');
   if(!relaySensorAuth.factoryConfirmed(mac)){
-   await relaySensorSession(attached.relayId,mac,io=>relaySensorAuth.factoryReset(mac,io),status);
-   status('Waiting for sensor factory reboot…');await new Promise(r=>setTimeout(r,5000));
+   if(!relaySensorAuth.factoryResetPending(mac)){
+    await relaySensorSession(attached.relayId,mac,io=>relaySensorAuth.factoryReset(mac,io),status);
+    status('Waiting for sensor factory reboot…');await new Promise(r=>setTimeout(r,5000));
+   }else status('Resuming confirmation of the sensor factory reboot…');
    await relaySensorSession(attached.relayId,mac,io=>relaySensorAuth.confirmFactoryReset(mac,io),status);
   }
   await relaySensorAuth.release(mac);return;
@@ -1638,7 +1640,8 @@ async function releaseTankOwnership(t){
  if(!transport)throw Error('Bring the phone near the sensor to release its ownership code.');
  status('Releasing sensor ownership…');await realBle.releaseSensor(transport,mac,status);
 }
-$('removeTank').onclick=()=>run(async()=>{if(remoteTankEdit){const edit=remoteTankEdit;if(!confirm('Remove this tank from the shared Cloud account and all its relays?'))return;await releaseTankOwnership(edit.tanks.find(t=>t.id===edit.id));await saveCloudTankEdit(edit,null);remoteTankEdit=null;$('editor').close();return;}const id=$('tankForm').elements.id.value,t=tanks.find(x=>x.id===id);if(!t||!confirm(demoMode?'Remove virtual tank '+t.name+'?':realAccountMode&&demoCloud?.signedIn?'Remove '+t.name+' from this phone and Cloud account?':'Remove '+t.name+' locally?'))return;await releaseTankOwnership(t);queueTankSync(id,null);tanks=tanks.filter(x=>x.id!==id);delete aliases[id];delete tankMacs[id];delete readings[id];delete states[id];relays=relays.map(r=>({...r,tankIds:r.tankIds.filter(x=>x!==id)}));save('relays',relays);history.delete(id);persist();$('editor').close();if(demoMode){deliverDemoRelay();drawDemo();}renderTanks();renderDevices();});
+let tankRemovalBusy=false;
+$('removeTank').onclick=()=>run(async()=>{if(tankRemovalBusy)return;tankRemovalBusy=true;$('removeTank').disabled=true;try{if(remoteTankEdit){const edit=remoteTankEdit;if(!confirm('Remove this tank from the shared Cloud account and all its relays?'))return;await releaseTankOwnership(edit.tanks.find(t=>t.id===edit.id));await saveCloudTankEdit(edit,null);remoteTankEdit=null;$('editor').close();return;}const id=$('tankForm').elements.id.value,t=tanks.find(x=>x.id===id);if(!t||!confirm(demoMode?'Remove virtual tank '+t.name+'?':realAccountMode&&demoCloud?.signedIn?'Remove '+t.name+' from this phone and Cloud account?':'Remove '+t.name+' locally?'))return;await releaseTankOwnership(t);queueTankSync(id,null);tanks=tanks.filter(x=>x.id!==id);delete aliases[id];delete tankMacs[id];delete readings[id];delete states[id];relays=relays.map(r=>({...r,tankIds:r.tankIds.filter(x=>x!==id)}));save('relays',relays);history.delete(id);persist();$('editor').close();if(demoMode){deliverDemoRelay();drawDemo();}renderTanks();renderDevices();}finally{tankRemovalBusy=false;$('removeTank').disabled=false;}});
 function openAlerts(t){remoteAlertEdit=cloudView?.tanks.includes(t)?cloudEditSnapshot(t.id):null;dialogStatus();const f=$('alertForm'),v=t.alert;f.elements.id.value=t.id;$('alertTitle').textContent=t.name+' alerts';f.elements.enabled.checked=v.enabled;f.elements.direction.value=v.direction;f.elements.threshold.value=v.threshold;f.elements.confirm.value=v.confirm;f.elements.repeat.value=v.repeatMinutes;$('alertsDialog').showModal();}
 $('alertForm').onsubmit=async e=>{e.preventDefault();const f=e.currentTarget.elements,list=remoteAlertEdit?.tanks??tanks,t=list.find(x=>x.id===f.id.value);if(!t)return;const updated={...t,alert:{enabled:f.enabled.checked,direction:f.direction.value,threshold:+f.threshold.value,confirm:+f.confirm.value,repeatMinutes:+f.repeat.value,hysteresis:DEFAULT_ALERT.hysteresis}};if(!validTank(updated)){status('Invalid alert settings');return;}if(remoteAlertEdit){try{await saveCloudTankEdit(remoteAlertEdit,updated);remoteAlertEdit=null;$('alertsDialog').close();}catch(error){status(error.message);}return;}tanks=tanks.map(x=>x.id===t.id?updated:x);if(Object.keys(updated.alert).some(k=>updated.alert[k]!==t.alert[k]))states[t.id]=resetAlertState(states[t.id]);persist();queueTankSync(t.id,definition(updated));if(demoMode){deliverDemoRelay();drawDemo();}else renderTanks();$('alertsDialog').close();};
 $('alertsDialog').addEventListener('close',()=>{remoteAlertEdit=null;});

@@ -69,10 +69,10 @@ test('factory release requires acknowledgement and a new sensor public key after
  };
  const auth=sensorAuthorization({url:'https://test.invalid',storage:store,fetcher});
  await auth.connect(hw.io,mac,{claim:true,code:'TEST-CODE'});
- await auth.factoryReset(mac,hw.io);
+ await auth.factoryReset(mac,hw.io);assert.equal(auth.factoryResetPending(mac),true);
  await assert.rejects(auth.release(mac),/clear its authorization/);
  await assert.rejects(auth.confirmFactoryReset(mac,hw.io),/not confirmed/);assert.equal(released,false);
- hw.reboot();await auth.confirmFactoryReset(mac,hw.io);await auth.release(mac);assert.equal(released,true);
+ hw.reboot();await auth.confirmFactoryReset(mac,hw.io);assert.equal(auth.factoryResetPending(mac),false);await auth.release(mac);assert.equal(released,true);
  const legacy=hardware(false),legacyAuth=sensorAuthorization({url:'https://test.invalid',storage:storage(),fetcher});
  await legacyAuth.connect(legacy.io,mac,{claim:true,code:'TEST-CODE'});
  await assert.rejects(legacyAuth.factoryReset(mac,legacy.io),/did not acknowledge/);
