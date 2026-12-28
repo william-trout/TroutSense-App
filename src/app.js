@@ -3195,7 +3195,6 @@ async function uploadFirmware(s,powerIO,c){
    fwTransferProgress(0);
    try{await s.upload(c.image,unhex(c.m.sha256),fwByteProgress,fwUploadAbort.signal);}
   finally{fwUploadAbort=null;fwControls();}
-   fwFinishing();
   fwStatus('Upload complete. Verifying the inactive slot…');const uploaded=imageState(await s.state());target=verifiedInactive(uploaded);
   if(!target||hex(uploaded.active.hash)!==c.old)throw Error('Uploaded slot hash or bootability not verified; no reboot requested.');
  }else{fwStatus('The approved image is already verified in the inactive slot. Skipping the firmware transfer.');fwProgress(100);}

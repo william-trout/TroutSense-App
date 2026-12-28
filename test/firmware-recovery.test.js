@@ -8,7 +8,7 @@ function harness({inactiveMatches=true,uploadMatches=true}={}){
  const old=new Uint8Array(32).fill(1),target=new Uint8Array(32).fill(2),other=new Uint8Array(32).fill(3),hex=b=>Buffer.from(b).toString('hex');
  const active={slot:0,hash:old,confirmed:true,bootable:true};let inactive={slot:1,hash:inactiveMatches?target:other,bootable:true},pending=false;
  const events=[],saved={};const ctx=vm.createContext({fwId:'sensor',knownMac:()=> 'mac',sensorNames:{},savedPower:()=>null,rememberPower(){},imageState:x=>x,hex,Uint8Array,unhex:()=>target,
- fwStatus(){},fwProgress(){},fwControls(){},showFirmwareProgress(){},fwUploadAbort:null,AbortController,pendingFw:()=>saved,pendingKey:()=> 'mac',save(){events.push('save-verified-record');},
+ fwStatus(){},fwProgress(){},fwTransferProgress(){},fwByteProgress(){},fwControls(){},showFirmwareProgress(){},fwUploadAbort:null,AbortController,pendingFw:()=>saved,pendingKey:()=> 'mac',save(){events.push('save-verified-record');},
  describeFirmware(){ctx.fwCanReset=pending;},fwCanReset:false,fwFinishing(){events.push('post');},requestFirmwareRestart:async()=>{events.push('restart');return ''; }});
  const smp={state:async()=>({active,images:[active,{...inactive,pending}]}),upload:async()=>{events.push('upload');inactive={slot:1,hash:uploadMatches?target:other,bootable:true};},test:async hash=>{assert.deepEqual(hash,target);events.push('test');pending=true;}};
  vm.runInContext(code,ctx);

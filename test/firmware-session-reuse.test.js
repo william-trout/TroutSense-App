@@ -20,14 +20,14 @@ test('firmware decision is explicit and releases on cancellation, timeout or dis
 });
 
 const source=readFileSync(new URL('../src/app.js',import.meta.url),'utf8');
-const inspect=source.slice(source.indexOf('async function inspectFirmware(local)'),source.indexOf('async function uploadFirmware('));
+const inspect=source.slice(source.indexOf('async function inspectFirmware('),source.indexOf('async function uploadFirmware('));
 function harness(decision,available=true){
  const events=[],nodes=new Map(),active={version:'0.1.18',hash:new Uint8Array(32),confirmed:true};
  const session={closed:false,state:async()=>{events.push('read-state');return {active,images:[active]}}};
  const scope={signal:new AbortController().signal,check(){},setPresentationVisible(v){events.push(v?'resume-progress':'show-decision')}};
  const ctx=vm.createContext({relayMode:()=>false,
   fwId:'sensor',fwCandidate:null,fwCanConfirm:false,fwCanReset:false,fwDecision:null,
-  startFirmwareProgress(){},fwOperation:{phase(){}},fwOperationCancelled:false,fwProgress(){},fwStatus(){},fwControls(){},showFirmwareProgress(){},showNoUpdates(){events.push('no-update')},
+  startFirmwareProgress(){},rememberFirmwareTransfer(){},fwOperation:{phase(){}},fwOperationCancelled:false,fwProgress(){},fwStatus(){},fwControls(){},showFirmwareProgress(){},showNoUpdates(){events.push('no-update')},
   sensorFirmwareSession:async fn=>{events.push('connect');try{return await fn(session,null,null,{})}finally{events.push('disconnect')}},
   imageState:x=>x,describeFirmware:({active})=>({active,staged:null,matchesActive:false}),hex:()=> 'old',
   MODEL:'model',fetchSensorCatalog:async()=>({url:'https://test.invalid/',catalog:{available,schema:1,model:'model',version:'0.1.19',url:'firmware.bin'}}),
