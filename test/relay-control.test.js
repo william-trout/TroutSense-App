@@ -150,3 +150,13 @@ test('a lost polling connection does not close an outstanding relay firmware job
  const commands=relayCommands({cloud,relayId:'relay',mac:'AA:BB:CC:DD:EE:FF'});
  await assert.rejects(commands.command('control-upload',{}),/Sign in again/);await commands.close();assert.deepEqual(actions,['control-upload']);await commands.close({cancel:true});assert.deepEqual(actions,['control-upload','close']);
 });
+
+test('fixed-advertising sensor restores selected cadence using compatible wire bytes through the relay',async()=>{
+ const {cloud,actions}=mockCloud(4),transport=createRelayTransport({cloud,selectRelay:()=> 'AABBCCDDEEFF',resolveMac:x=>x});
+ const mac='AA:BB:CC:DD:EE:FF';
+ const result=await transport.restoreSensor(mac,mac,{radarMinutes:30,windowSeconds:10,quietSeconds:60});
+ assert.equal(result.settings.radarMinutes,30);
+ assert.equal(result.settings.fixedAdvertising,true);
+ assert.deepEqual(actions.find(a=>a.action==='control-write').payload,{characteristic:21,value:'011e021e'});
+ assert.equal(actions.filter(a=>a.action==='control-open').length,1);
+});
