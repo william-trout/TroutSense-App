@@ -25,6 +25,7 @@ import {setupPwaInstall} from './pwa-install.js';
 import {fields,defaults,decodeDetector,encodeDetector} from './detector.js';
 import * as realTransport from './ble.js';
 import {bluetoothAction,bluetoothBusy,bluetoothScope,configureBluetoothSessions} from './bluetooth-session.js';
+import {removeRelaySensor} from './relay-removal.js';
 import {ownershipCode} from './relay-secure.js';
 import {createOperationProgress,operationEstimate,paintOperationProgress} from './operation-progress.js';
 import {installOwnershipInputMask} from './ownership-input.js';
@@ -393,10 +394,10 @@ configureBluetoothSessions((scope,cancel)=>{
  $('bluetoothSessionTitle').textContent=scope.title;
  const tick=()=>paintOperationProgress(root,scope.progress);
  scope.update=text=>{message.textContent=text.replace(/ \(up to \d+ s\)/,'');tick();};
- message.textContent='Connecting…';tick();button.onclick=cancel;dialog.oncancel=e=>{e.preventDefault();cancel();};
+ message.textContent='Connecting…';tick();button.disabled=false;button.onclick=cancel;scope.setCancelEnabled=enabled=>{button.disabled=!enabled;};dialog.oncancel=e=>{e.preventDefault();cancel();};
  dialog.showModal();const timer=setInterval(tick,250);
  scope.setPresentationVisible=visible=>{scope.check();if(visible&&!dialog.open)dialog.showModal();else if(!visible&&dialog.open)dialog.close();};
- return ()=>{clearInterval(timer);if(dialog.open)dialog.close();};
+ return ()=>{clearInterval(timer);if(dialog.open)dialog.close();button.disabled=false;};
 },()=>{renderTanks();autoAttempted=false;void autoMonitor();});
 const status=s=>{ $('status').textContent=s;$('status').hidden=!s; const d=document.querySelector('#cloudAccountDialog[open] .dialog-status')??document.querySelector('dialog[open] .dialog-status');if(d)d.textContent=s; };
 const androidMonitor=Capacitor.getPlatform()==='android'&&!demoMode?registerPlugin('TankMonitor'):null;
@@ -628,13 +629,13 @@ let discoveryBusy=false,relaySensorTarget=null,relaySensorBusy=false,relayDiscov
 const relaySensorAuth=sensorAuthorization({url:deployment.cloudUrl,account:()=>demoCloud?.active,accountRequest:(action,body)=>demoCloud.sensorOwnership(action,body)});
 const sensorBytes=hex=>Uint8Array.from(hex.match(/../g)??[],x=>parseInt(x,16));
 const sensorHex=bytes=>Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('');
-async function relaySensorSession(relayId,mac,fn,report,cancelled=()=>false){
+async function relaySensorSession(relayId,mac,fn,report,cancelled=()=>false,onConnected=()=>{}){
  const session=sensorHex(crypto.getRandomValues(new Uint8Array(16))),owner=demoCloud.active;
  const {command,close}=relaySessionCommands({cloud:demoCloud,relayId,mac,session,owner,report,cancelled,confirmRecovery:()=>confirm('A previous relay session finished but did not close. If no other phone is using the relay, select OK to release that session and continue.')} );
  report('Waiting for the sensor’s Bluetooth announcement…');
  let initial=null,chunks=[];
  try{
-  initial=await command('open');
+  initial=await command('open');onConnected();
   const io={read:async()=>{if(initial){const v=initial;initial=null;return sensorBytes(v);}const batch=chunks;chunks=[];return sensorBytes(await command('exchange',batch));},write:async data=>{chunks.push(sensorHex(data));}};
   report('Sensor connected. Verifying ownership…');
   const result=await fn(io);if(chunks.length)await command('exchange',chunks.splice(0));return result;
@@ -1617,31 +1618,45 @@ $('tankForm').onsubmit=async e=>{e.preventDefault();try{const f=e.currentTarget.
  const rangeResult=await configureTankRadar(t,tankMacs[id]||powerMac);$('editor').close();if(rangeResult)status(rangeResult);
  if(updatedRelay&&demoMode&&(!demoCloud.online||accountConfigSync?.blocked))status('Relay assignment saved locally. Cloud sync is pending.');}catch(error){status('Could not save tank: '+(error.message??String(error)));}};
 $('cancel').onclick=()=>$('editor').close();
-async function releaseTankOwnership(t){
- if(demoMode)return;
+async function releaseTankOwnership(t,finish=async()=>{}){
+ if(demoMode)return finish();
  const mac=t.sensorMac||tankMacs[t.id];
  const attached=relayMode()?{relayId:selectSensorRelay(mac)}:realAccountMode&&cloudView?.relays.find(r=>r.tankIds.includes(t.id));
  if(attached){
   if(!demoCloud?.signedIn||!demoCloud.owned(attached.relayId))throw Error('Sign in to your Cloud account to reset the sensor.');
-  if(!relaySensorAuth.owns(mac))await relaySensorAuth.syncAccount([mac]);
-  if(!relaySensorAuth.owns(mac))throw Error('This sensor is not linked to your Cloud account.');
-  if(!relaySensorAuth.factoryConfirmed(mac)){
-   if(!relaySensorAuth.factoryResetPending(mac)){
-    await relaySensorSession(attached.relayId,mac,io=>relaySensorAuth.factoryReset(mac,io),status);
-    status('Waiting for sensor factory reboot…');await new Promise(r=>setTimeout(r,5000));
-   }else status('Resuming confirmation of the sensor factory reboot…');
-   await relaySensorSession(attached.relayId,mac,io=>relaySensorAuth.confirmFactoryReset(mac,io),status);
-  }
-  await relaySensorAuth.release(mac);return;
+  return bluetoothAction('Remove Tank','sensor',scope=>removeRelaySensor({
+   scope,auth:relaySensorAuth,mac,finish,
+   withSession:(fn,verifying=false)=>relaySensorSession(attached.relayId,mac,fn,message=>scope.report(verifying?'Verifying reset: '+message:message),()=>scope.signal.aborted,()=>scope.ready())
+  }),{operation:'releaseSensor',throughRelay:true,expectedSeconds:expectedSensorConnectionSeconds(mac)});
  }
- if(!realBle.sensorOwned(mac)){const version=sensorVersions[mac]?.version;if(version&&validFirmwareVersion(version)&&!newer('0.1.17',version))throw Error('This phone does not hold the sensor ownership credential. Release the sensor using the phone that registered it.');return;}
+ if(!realBle.sensorOwned(mac)){const version=sensorVersions[mac]?.version;if(version&&validFirmwareVersion(version)&&!newer('0.1.17',version))throw Error('This phone does not hold the sensor ownership credential. Release the sensor using the phone that registered it.');return finish();}
  let transport=[...devices.keys()].find(key=>knownMac(key,sensorNames)===mac)||editingSensor;
  if(!ble.native){const chosen=await ble.pairDiagnostics();if(sensorMac(chosen.name)!==mac)throw Error('Select the assigned sensor. Nothing was changed.');transport=chosen.id;onDevice({...chosen,paired:true,reading:null});}
  if(!transport)throw Error('Bring the phone near the sensor to release its ownership code.');
- status('Releasing sensor ownership…');await realBle.releaseSensor(transport,mac,status);
+ status('Releasing sensor ownership…');await realBle.releaseSensor(transport,mac,status);await finish();
 }
 let tankRemovalBusy=false;
-$('removeTank').onclick=()=>run(async()=>{if(tankRemovalBusy)return;tankRemovalBusy=true;$('removeTank').disabled=true;try{if(remoteTankEdit){const edit=remoteTankEdit;if(!confirm('Remove this tank from the shared Cloud account and all its relays?'))return;await releaseTankOwnership(edit.tanks.find(t=>t.id===edit.id));await saveCloudTankEdit(edit,null);remoteTankEdit=null;$('editor').close();return;}const id=$('tankForm').elements.id.value,t=tanks.find(x=>x.id===id);if(!t||!confirm(demoMode?'Remove virtual tank '+t.name+'?':realAccountMode&&demoCloud?.signedIn?'Remove '+t.name+' from this phone and Cloud account?':'Remove '+t.name+' locally?'))return;await releaseTankOwnership(t);queueTankSync(id,null);tanks=tanks.filter(x=>x.id!==id);delete aliases[id];delete tankMacs[id];delete readings[id];delete states[id];relays=relays.map(r=>({...r,tankIds:r.tankIds.filter(x=>x!==id)}));save('relays',relays);history.delete(id);persist();$('editor').close();if(demoMode){deliverDemoRelay();drawDemo();}renderTanks();renderDevices();}finally{tankRemovalBusy=false;$('removeTank').disabled=false;}});
+$('removeTank').onclick=()=>run(async()=>{
+ if(tankRemovalBusy)return;
+ requireCaptureTransportIdle();
+ tankRemovalBusy=true;$('removeTank').disabled=true;
+ try{
+  if(remoteTankEdit){
+   const edit=remoteTankEdit;
+   if(!confirm('Remove this tank from the shared Cloud account and all its relays?'))return;
+   await releaseTankOwnership(edit.tanks.find(t=>t.id===edit.id),()=>saveCloudTankEdit(edit,null));
+   remoteTankEdit=null;$('editor').close();status('Tank removed from Cloud.');return;
+  }
+  const id=$('tankForm').elements.id.value,t=tanks.find(x=>x.id===id);
+  if(!t||!confirm(demoMode?'Remove virtual tank '+t.name+'?':realAccountMode&&demoCloud?.signedIn?'Remove '+t.name+' from this phone and Cloud account?':'Remove '+t.name+' locally?'))return;
+  await releaseTankOwnership(t,async()=>{
+   queueTankSync(id,null);tanks=tanks.filter(x=>x.id!==id);delete aliases[id];delete tankMacs[id];delete readings[id];delete states[id];
+   relays=relays.map(r=>({...r,tankIds:r.tankIds.filter(x=>x!==id)}));save('relays',relays);history.delete(id);persist();
+   if(demoMode){deliverDemoRelay();drawDemo();}renderTanks();renderDevices();
+  });
+  $('editor').close();status('Tank removed.');
+ }finally{tankRemovalBusy=false;$('removeTank').disabled=false;}
+});
 function openAlerts(t){remoteAlertEdit=cloudView?.tanks.includes(t)?cloudEditSnapshot(t.id):null;dialogStatus();const f=$('alertForm'),v=t.alert;f.elements.id.value=t.id;$('alertTitle').textContent=t.name+' alerts';f.elements.enabled.checked=v.enabled;f.elements.direction.value=v.direction;f.elements.threshold.value=v.threshold;f.elements.confirm.value=v.confirm;f.elements.repeat.value=v.repeatMinutes;$('alertsDialog').showModal();}
 $('alertForm').onsubmit=async e=>{e.preventDefault();const f=e.currentTarget.elements,list=remoteAlertEdit?.tanks??tanks,t=list.find(x=>x.id===f.id.value);if(!t)return;const updated={...t,alert:{enabled:f.enabled.checked,direction:f.direction.value,threshold:+f.threshold.value,confirm:+f.confirm.value,repeatMinutes:+f.repeat.value,hysteresis:DEFAULT_ALERT.hysteresis}};if(!validTank(updated)){status('Invalid alert settings');return;}if(remoteAlertEdit){try{await saveCloudTankEdit(remoteAlertEdit,updated);remoteAlertEdit=null;$('alertsDialog').close();}catch(error){status(error.message);}return;}tanks=tanks.map(x=>x.id===t.id?updated:x);if(Object.keys(updated.alert).some(k=>updated.alert[k]!==t.alert[k]))states[t.id]=resetAlertState(states[t.id]);persist();queueTankSync(t.id,definition(updated));if(demoMode){deliverDemoRelay();drawDemo();}else renderTanks();$('alertsDialog').close();};
 $('alertsDialog').addEventListener('close',()=>{remoteAlertEdit=null;});

@@ -103,9 +103,10 @@ export function sensorAuthorization({url,storage=localStorage,fetcher=fetch,acco
   const auth=await connect(io,mac);await auth.authorize(0x30,new Uint8Array());
   const rec=local(mac);save(storage,mac,{...rec,key:undefined,nonce:undefined,cleared:true});
  }
- async function factoryReset(mac,io){
+ async function factoryReset(mac,io,{beforeReset=()=>{}}={}){
   mac=normalized(mac);if(!owns(mac))throw Error('Sign in to the owning account before resetting this sensor.');
   const auth=await connect(io,mac);const before=parseStatus(await io.read());
+  beforeReset();
   await auth.authorize(0x31,new Uint8Array());
   const acknowledged=parseStatus(await io.read());
   if(acknowledged.sensorPublic!==before.sensorPublic||acknowledged.activeNonce!=='0'.repeat(32))throw Error('Sensor did not acknowledge factory reset. Update sensor firmware to 0.1.20 or newer.');

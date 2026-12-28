@@ -69,7 +69,9 @@ test('factory release requires acknowledgement and a new sensor public key after
  };
  const auth=sensorAuthorization({url:'https://test.invalid',storage:store,fetcher});
  await auth.connect(hw.io,mac,{claim:true,code:'TEST-CODE'});
- await auth.factoryReset(mac,hw.io);assert.equal(auth.factoryResetPending(mac),true);
+ await assert.rejects(auth.factoryReset(mac,hw.io,{beforeReset:()=>{throw Error('Cancelled before reset');}}),/Cancelled before reset/);
+ assert.equal(auth.factoryResetPending(mac),false);
+ let locked=false;await auth.factoryReset(mac,hw.io,{beforeReset:()=>{locked=true;}});assert.equal(locked,true);assert.equal(auth.factoryResetPending(mac),true);
  await assert.rejects(auth.release(mac),/clear its authorization/);
  await assert.rejects(auth.confirmFactoryReset(mac,hw.io),/not confirmed/);assert.equal(released,false);
  hw.reboot();await auth.confirmFactoryReset(mac,hw.io);assert.equal(auth.factoryResetPending(mac),false);await auth.release(mac);assert.equal(released,true);
