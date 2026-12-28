@@ -3,6 +3,10 @@ export const PHASE_LABELS=Object.freeze(['Connecting','Performing action','Finis
 const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,v));
 export function operationEstimate({operation='',device='sensor',throughRelay=false,connectionSeconds=null,count=1,curve=false,firmwareMode='check'}={}){
  const relay=device==='relay';
+ // Fixed 500 ms advertising uses a short single-sample target rather than
+ // the old configurable multi-second advertising-window budget. This is a
+ // display estimate only; the relay still reports actual phase progress.
+ if(!relay&&operation==='capture'&&count===1&&!curve&&connectionSeconds!==null&&connectionSeconds<=0.5)return throughRelay?[4,5,2]:[2,5,1];
  // Budget a full broadcast cycle, plus connection, service discovery, and authorization.
  const connection=relay?25:clamp((connectionSeconds??35)+(throughRelay?20:12),throughRelay?20:15,throughRelay?210:180);
  let action=throughRelay?25:15,post=throughRelay?15:8;

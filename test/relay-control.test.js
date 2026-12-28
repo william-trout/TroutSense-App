@@ -175,3 +175,32 @@ test('relay 1.32 bundles power read/restore and read now into self-contained job
  assert.deepEqual(actions[1].payload,{mode:'restore',power:'01050a3c',advertising:false});
  assert.equal(actions[2].payload.publish,true);
 });
+
+
+test('standalone failed polling closes its own pending read, not another session',async()=>{
+ const calls=[];let own;
+ const cloud={active:'owner',signedIn:true,async sensorExchange(id,b){calls.push(b);if(b.action==='control-sample')own=b.session;return {jobId:'sample'};},async sensorExchangeState(){throw Object.assign(Error('Sign in again'),{status:401});}};
+ const transport=createRelayTransport({cloud,selectRelay:()=> 'relay',resolveMac:x=>x,supportsCombined:()=>true});
+ await assert.rejects(transport.capture('AA:BB:CC:DD:EE:FF',{count:1,publish:true}),/Sign in again/);
+ assert.deepEqual(calls.map(x=>x.action),['control-sample','close']);
+ assert.equal(calls[1].session,own);
+});
+test('same-tank Read Now reattaches to a pending read without cancelling it or issuing a second read',async()=>{
+ const calls=[],raw=new Uint8Array(330),v=new DataView(raw.buffer);raw[4]=2;v.setUint32(0,42,true);v.setUint32(296,42,true);
+ let reads=0;const job={id:'sample',state:'pending',action:'control-sample',readNow:true,sensorMac:'AABBCCDDEEFF'};
+ const cloud={active:'owner',signedIn:true,async sensorExchange(id,b){calls.push(b.action);throw Object.assign(Error('Busy'),{code:'RELAY_BUSY',status:409});},async sensorExchangeState(){return {job:++reads===1?job:{...job,state:'done',result:{ok:true,data:hex(raw)}}};}};
+ const transport=createRelayTransport({cloud,selectRelay:()=> 'relay',resolveMac:x=>x,supportsCombined:()=>true});
+ let batch;await transport.capture('AA:BB:CC:DD:EE:FF',{count:1,publish:true,onBatch:x=>batch=x});assert.equal(batch.seq,42);assert.deepEqual(calls,['control-sample']);
+});
+test('a different tank or firmware operation cannot be cancelled by Read Now',async()=>{
+ const calls=[];
+ const cloud={active:'owner',signedIn:true,async sensorExchange(id,b){calls.push(b.action);throw Object.assign(Error('Busy'),{code:'RELAY_BUSY',status:409});},async sensorExchangeState(){return {job:{id:'upload',state:'pending',action:'control-upload',sensorMac:'AABBCCDDEEFF',result:{message:'Uploading firmware'},expiresAt:Date.now()+60000}};}};
+ const transport=createRelayTransport({cloud,selectRelay:()=> 'relay',resolveMac:x=>x,supportsCombined:()=>true});
+ await assert.rejects(transport.capture('AA:BB:CC:DD:EE:FF',{count:1,publish:true}),/Uploading firmware/);assert.deepEqual(calls,['control-sample']);
+});
+test('fast Read Now is enabled only through a compatible relay and fixed-advertising sensor',async()=>{
+ const calls=[],raw=new Uint8Array(330),v=new DataView(raw.buffer);raw[4]=2;v.setUint32(0,42,true);v.setUint32(296,42,true);
+ const cloud={active:'owner',signedIn:true,async sensorExchange(id,b){calls.push(b);return {jobId:'sample'};},async sensorExchangeState(){return {job:{id:'sample',state:'done',result:{ok:true,data:hex(raw)}}};}};
+ const transport=createRelayTransport({cloud,selectRelay:()=> 'relay',resolveMac:x=>x,supportsCombined:()=>true,supportsFastRead:()=>true});
+ await transport.capture('AA:BB:CC:DD:EE:FF',{count:1,publish:true});assert.equal(calls[0].payload.fast,true);
+});

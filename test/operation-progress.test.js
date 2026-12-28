@@ -39,3 +39,10 @@ test('firmware transfer bar uses actual measured percentages and does not advanc
  p.measure('Uploading firmware',1);assert.equal(p.snapshot().value,100);p.phase(2);assert.equal(p.snapshot().measured,undefined);assert.equal(p.snapshot().phaseLabel,'Finishing');
  p.complete();assert.equal(p.snapshot().value,100);
 });
+
+test('single read on a 500 ms fixed-advertising sensor uses a short target, not a legacy window',()=>{
+ assert.deepEqual(operationEstimate({operation:'capture',throughRelay:true,connectionSeconds:0.5,count:1}),[4,5,2]);
+ assert.deepEqual(operationEstimate({operation:'capture',connectionSeconds:0.5,count:1}),[2,5,1]);
+ assert(operationEstimate({operation:'capture',throughRelay:true,connectionSeconds:35,count:1})[0]>4);
+ assert(operationEstimate({operation:'capture',throughRelay:true,connectionSeconds:0.5,count:10})[1]>5);
+});

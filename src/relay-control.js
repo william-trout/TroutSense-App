@@ -34,7 +34,7 @@ export async function watchRelayFirmwareTransfer({cloud,relayId,mac,signal,onSta
 }
 export function relayCommands({cloud,relayId,mac,scope=bluetoothScope(),report=()=>{},cancelled=()=>false,confirmRecovery=()=>false}) {
  const owner=cloud.active,session=uniqueSession();
- let closing=false,started=false,closePromise=null,pendingPost=null,preservePending=false;
+ let closing=false,started=false,closePromise=null,pendingPost=null,preservePending=false,terminal=false;
  const check=()=>{scope?.check();if(cancelled())throw cancelError();if(!cloud.signedIn||cloud.active!==owner)throw Error('Sign in to the relay account.');};
  const post=(action,payload,recoverJobId)=>{
   const body={sensorMac:mac,session,action,payload,...(recoverJobId?{recoverJobId}:{})};
@@ -43,7 +43,8 @@ export function relayCommands({cloud,relayId,mac,scope=bluetoothScope(),report=(
  };
  // Share cleanup between Cancel and finally. Wait for an in-flight POST
  // before closing, so a delayed open cannot leave an orphaned lease.
- const close=({cancel=false}={})=>{
+ const close=({cancel=false,onlyPending=false}={})=>{
+  if(onlyPending&&terminal)return Promise.resolve();
   // A lost browser or polling connection is not a request to cancel a
   // firmware job that is already running on the relay.
   if(preservePending&&!cancel)return Promise.resolve();
@@ -57,13 +58,26 @@ export function relayCommands({cloud,relayId,mac,scope=bluetoothScope(),report=(
   })();return closePromise;
  };
  const notify=(m,p)=>{if(!scope?.signal.aborted){scope?.report(m);report(m,p);}};
- async function command(action,payload={},onProgress){
-  check();if(closing)throw cancelError();started=true;
+ async function command(action,payload={},onProgress,onResult){
+  check();if(closing)throw cancelError();started=true;terminal=false;
   if(firmwareAction(action))preservePending=true;
   let reply;
   try{reply=await post(action,payload);}
   catch(e){
-   if(action!=='control-open'||e.code!=='RELAY_BUSY')throw e;
+   if(e.code!=='RELAY_BUSY')throw e;
+   // A competing session is not ours to close. A second Read Now for the
+   // same tank can watch the original read-only job without requeuing it.
+   started=false;check();
+   if(action!=='control-open'){
+    const {job}=await withRelayRequestTimeout(signal=>cloud.sensorExchangeState(relayId,{signal}));
+    check();
+    if(action==='control-sample'&&payload.publish===true&&job?.readNow===true&&job.action===action&&job.sensorMac===mac.replace(/:/g,'').toUpperCase()&&['pending','done'].includes(job.state)){
+     reply={jobId:job.id};notify('Resuming the relay’s existing Read Now operation…');
+    }else{
+     const remaining=job?.state==='pending'&&Number.isFinite(job.expiresAt)?Math.max(1,Math.ceil((job.expiresAt-Date.now())/1000)):null;
+     throw Error((job?.result?.message??'Another relay operation is active.')+(remaining?' Session expires in up to '+remaining+' seconds.':' Check My Relays → Health.')+' No phone Bluetooth fallback was attempted.');
+    }
+   }else{
    // The Cloud reports whether work is pending or the earlier command ended.
    // Only the owner can explicitly recover a completed session; never cancel
    // pending work or retry a firmware transfer automatically.
@@ -82,11 +96,12 @@ export function relayCommands({cloud,relayId,mac,scope=bluetoothScope(),report=(
     const detail=job.result?.message|| (job.action==='control-upload'?'Firmware transfer in progress.':'Relay operation in progress.');
     throw Error(detail+' Wait for the previous operation to finish'+(remaining?' (session expires in up to '+remaining+' seconds)':'')+'.');
    }
+   }
   }
   check();if(closing)throw cancelError();
   const {jobId}=reply;
   if(!jobId)throw Error('Cloud did not return a relay job ID.');
-  const end=Date.now()+(deadlines[action]??35000);let last='',errors=0;
+  const end=Date.now()+(action==='control-sample'&&payload.fast===true?55000:deadlines[action]??35000);let last='',errors=0;
   while(Date.now()<end){
    check();let job;
    try{({job}=await withRelayRequestTimeout(signal=>cloud.sensorExchangeState(relayId,{signal})));errors=0;}
@@ -94,12 +109,13 @@ export function relayCommands({cloud,relayId,mac,scope=bluetoothScope(),report=(
    if(job?.id!==jobId){throw Error('Relay command was replaced. Reopen the operation.');}
    const result=job.result;
    if(job.state==='done'){
+    terminal=true;
     if(firmwareAction(action))preservePending=false;
     if(!result?.ok)throw Object.assign(Error((result?.code?result.code+' · ':'')+(result?.message??'Relay operation failed.')),{code:result?.code});
-    return result.data;
+    onResult?.(result);return result.data;
    }
-   if(job.state==='expired')break;
-   if(result?.code){if(['control-sample','control-settings'].includes(action)&&['READY','READ','WRITE','MEASURE','CURVE'].includes(result.code)&&scope&&!scope.connected)scope.ready();const progress=result.progress??0,m=result.code+' · '+(result.message??'');if(last!==m+progress){notify(m,progress);onProgress?.(progress,result.code);last=m+progress;}}
+   if(job.state==='expired'){terminal=true;break;}
+   if(result?.code){if(['control-sample','control-settings'].includes(action)&&['CONNECTED','DISCOVER','AUTHORIZING','READY','READ','WRITE','MEASURE','CURVE'].includes(result.code)&&scope&&!scope.connected)scope.ready();const progress=result.progress??0,m=result.code+' · '+(result.message??'');if(last!==m+progress){notify(m,progress);onProgress?.(progress,result.code);last=m+progress;}}
    await sleep(['control-upload','control-download'].includes(action)?1000:500);
   }
   throw Error('Relay operation timed out. Check My Relays → Health. No phone Bluetooth fallback was attempted.');
@@ -163,22 +179,23 @@ export function decodeSettingsTask(data){
  return {settings,radar,geometry,authorized:true};
 }
 const savedPowerPayload=p=>p?{power:hex(encodePower(p)),advertising:!!p.advertising}:{};
-export function createRelayTransport({cloud,selectRelay,resolveMac,confirmRecovery,supportsCombined=()=>false}){
+export function createRelayTransport({cloud,selectRelay,resolveMac,confirmRecovery,supportsCombined=()=>false,supportsFastRead=()=>false}){
  function combined(id){const mac=resolveMac(id);return !!mac&&supportsCombined(selectRelay(mac));}
- async function standalone(id,action,payload,report=()=>{},cancelled=()=>false){
+ async function standalone(id,action,payload,report=()=>{},cancelled=()=>false,onResult){
   const mac=resolveMac(id);if(!mac)throw Error('Select a registered sensor.');
   const scope=bluetoothScope(),commands=relayCommands({cloud,relayId:selectRelay(mac),mac,scope,report,cancelled});
-  const off=scope?.onCancel(()=>commands.close({cancel:true}));
+  const off=scope?.onCancel(()=>commands.close({cancel:true,onlyPending:true}));
   try{
    scope?.waiting(210000);report('Waiting for relay-to-sensor connection…');
-   const data=await commands.command(action,payload);
+   const data=await commands.command(action,payload,undefined,onResult);
    if(scope&&!scope.connected)scope.ready();
    return data;
   }finally{
    if(scope?.connected)scope.finishing();off?.();
-   // A standalone job owns and closes its BLE link on the relay. Never
-   // enqueue a second close after success, or cancel work on a lost poll.
-   if(scope?.signal.aborted||cancelled())await commands.close({cancel:true});
+   // A terminal standalone job has already closed its BLE link. A failed
+   // poll/timeout must release our still-pending job; an attached or competing
+   // job is not ours to cancel.
+   await commands.close({cancel:true,onlyPending:true});
   }
  }
  const settings=(id,mode,payload={},report)=>standalone(id,'control-settings',{mode,...payload},report).then(decodeSettingsTask);
@@ -260,8 +277,10 @@ export function createRelayTransport({cloud,selectRelay,resolveMac,confirmRecove
   watchFirmwareTransfer:(id,options={})=>{const mac=resolveMac(id);if(!mac)throw Error('Select a registered sensor.');return watchRelayFirmwareTransfer({cloud,relayId:selectRelay(mac),mac,...options});},
   diagnosticCapture,
   capture:async(id,{count=10,includeCurve=false,includeTelemetry=false,publish=false,onBatch=()=>{},cancelled=()=>false,onStatus=()=>{}}={})=>{
-   if(count===1&&combined(id)){const data=await standalone(id,'control-sample',{curve:includeCurve,telemetry:includeTelemetry,publish},onStatus,cancelled);if(cancelled())return {count:0,stopped:true,timedOut:false};onBatch(decodeRelayCapture(data),1);return {count:1,stopped:false,timedOut:false};}
-   return session(id,async(io)=>{let n=0;for(;n<count&&!cancelled();n++){const data=await io.command('control-capture',{curve:includeCurve,telemetry:includeTelemetry,publish});if(cancelled())break;onBatch(decodeRelayCapture(data),n+1);}return {count:n,stopped:cancelled(),timedOut:false};},onStatus,cancelled);},
+   let observedAt;const completed=r=>{observedAt=r.observedAt;};
+   const batch=data=>{const b=decodeRelayCapture(data);if(Number.isFinite(observedAt)&&observedAt>0){b.ts=observedAt;b.relayObservedAt=observedAt;}return b;};
+   if(count===1&&combined(id)){const data=await standalone(id,'control-sample',{curve:includeCurve,telemetry:includeTelemetry,publish,...(!includeCurve&&publish&&supportsFastRead(selectRelay(resolveMac(id)),id)?{fast:true}:{})},onStatus,cancelled,completed);if(cancelled())return {count:0,stopped:true,timedOut:false};onBatch(batch(data),1);return {count:1,stopped:false,timedOut:false};}
+   return session(id,async(io)=>{let n=0;for(;n<count&&!cancelled();n++){observedAt=undefined;const data=await io.command('control-capture',{curve:includeCurve,telemetry:includeTelemetry,publish},undefined,completed);if(cancelled())break;onBatch(batch(data),n+1);}return {count:n,stopped:cancelled(),timedOut:false};},onStatus,cancelled);},
   readPowerSettings:(id,report)=>combined(id)?settings(id,'read-power',{},report).then(r=>r.settings):session(id,(_,power)=>power.readPower(),report),
   writePowerSettings:(id,p,report)=>combined(id)?settings(id,'write-power',savedPowerPayload(p),report).then(r=>{if(!r.settings||!samePower(powerForSensor(p,r.settings),r.settings))throw Error('Missing or unverified power settings');return r.settings;}):session(id,(_,power)=>power.writePower(p),report),
   readDetector:id=>combined(id)?settings(id,'read-detector').then(r=>{if(!r.radar)throw Error('Missing detector settings');return r.radar;}):session(id,io=>io.readCfg()),

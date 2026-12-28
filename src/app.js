@@ -158,7 +158,7 @@ function selectSensorRelay(mac){
  const chosen=$('relayDiscoveryChoice').value;if(available.some(r=>r.relayId===chosen))return chosen;
  throw Error('Select a relay under Nearby Devices or assign the tank to a relay.');
 }
-const relayBle=sessionTransport(createRelayTransport({cloud:demoCloud,selectRelay:selectSensorRelay,supportsCombined:id=>{const v=registeredDiscoveryRelays().find(r=>r.relayId===id)?.health?.firmwareVersion;return validFirmwareVersion(v)&&!newer('0.1.32',v);},resolveMac:id=>knownMac(id,sensorNames)||(/^(?:[0-9A-F]{2}:){5}[0-9A-F]{2}$/i.test(id??'')?id:null),confirmRecovery:()=>confirm('The previous relay command finished, but its session was not closed. If no other phone is using this relay for a sensor operation, select OK to release the old session and reconnect.')}));
+const relayBle=sessionTransport(createRelayTransport({cloud:demoCloud,selectRelay:selectSensorRelay,supportsCombined:id=>{const v=registeredDiscoveryRelays().find(r=>r.relayId===id)?.health?.firmwareVersion;return validFirmwareVersion(v)&&!newer('0.1.32',v);},supportsFastRead:(id,sensor)=>{const v=registeredDiscoveryRelays().find(r=>r.relayId===id)?.health?.firmwareVersion;return validFirmwareVersion(v)&&!newer('0.1.33',v)&&expectedSensorConnectionSeconds(sensor)<=0.5;},resolveMac:id=>knownMac(id,sensorNames)||(/^(?:[0-9A-F]{2}:){5}[0-9A-F]{2}$/i.test(id??'')?id:null),confirmRecovery:()=>confirm('The previous relay command finished, but its session was not closed. If no other phone is using this relay for a sensor operation, select OK to release the old session and reconnect.')}));
 let initialCoveragePending=realAccountMode,initialCoverageCheck=null;
 let remoteViewer=realAccountMode,cloudView=null,remoteRefresh=null,remoteTankEdit=null,remoteAlertEdit=null,remoteRelayEdit=null,remoteWriteBusy=false;
 let liveAssignmentBaseline=new Map();
@@ -1374,7 +1374,8 @@ async function readTankNow(t){
  if(!mac)throw Error('Discover and assign this sensor first.');
  manualReadBusy=true;renderTanks();
  const refreshCloud=!!(demoCloud?.signedIn||cloudMonitor?.available);
- const cloudTask=refreshCloud?refreshReadNowCloud().catch(()=>false):Promise.resolve(false);
+ const throughRelay=relayMode();
+ const cloudTask=refreshCloud&&!throughRelay?refreshReadNowCloud().catch(()=>false):Promise.resolve(false);
  const report=message=>status(message);
  try{
   let id;
@@ -1393,7 +1394,18 @@ async function readTankNow(t){
   if(!batch||result.timedOut)throw Error('No fresh radar response before timeout. Move closer to the sensor and try again.');
   const current=tanks.find(x=>x.id===t.id)??cloudView?.tanks.find(x=>x.id===t.id);
   if(!current||(tankMacs[current.id]||current.sensorMac)!==mac)throw Error('Tank assignment changed. Reopen the tank.');
-  if(relayMode()){await refreshReadNowCloud();status('Fresh radar reading received through the relay for '+t.name+'.');return;}
+  if(throughRelay){
+   // The authenticated relay result is returned only after Cloud publication.
+   // Update from its authoritative observedAt, then release the UI. Do not
+   // hold the Bluetooth dialog open for registry/tank/notification refreshes.
+   if(Number.isFinite(batch.relayObservedAt)){
+    const previous=newestReading(readings[t.id],cloudView?.readings[t.id],realAccountMode);
+    const reading=onDemandReading(batch,previous,Date.now());
+    if(reading!==previous){readings[t.id]={...reading,source:'Relay (Read Now)'};save('readings',readings);renderTanks();}
+   }
+   status('Fresh radar reading received through the relay for '+t.name+'.');
+   void refreshReadNowCloud().catch(()=>false);return;
+  }
   const previous=newestReading(readings[t.id],cloudView?.readings[t.id],realAccountMode);
   const reading=onDemandReading(batch,previous,demoMode?demo.now:Date.now(),demoMode);
   if(reading!==previous){
@@ -1414,7 +1426,8 @@ async function readTankNow(t){
 
  }catch(error){
   if(error.name==='AbortError'){status('Read Now Bluetooth request cancelled.');}
-  else{const cloudUpdated=await cloudTask;status((error.message??String(error))+(relayMode()?' Check My Relays → Health.':' A fresh radar reading needs a direct Bluetooth connection.')+(refreshCloud?(cloudUpdated?' Cloud readings refreshed.':' Cloud readings could not be refreshed.') :''));}
+  else if(throughRelay){status((error.message??String(error))+' Check My Relays → Health.');if(refreshCloud)void refreshReadNowCloud().catch(()=>false);}
+  else{const cloudUpdated=await cloudTask;status((error.message??String(error))+' A fresh radar reading needs a direct Bluetooth connection.'+(refreshCloud?(cloudUpdated?' Cloud readings refreshed.':' Cloud readings could not be refreshed.') :''));}
  }finally{
   manualReadBusy=false;renderTanks();scanActive=ble.isScanning();autoAttempted=false;updateScanButton();void autoMonitor();
  }
@@ -1480,7 +1493,7 @@ function savedDetector(mac){return load('sensorDetectorSettings',{})[mac]??null;
 function rememberDetector(mac,config){if(!mac||!/^([0-9a-f]{48})$/i.test(config??''))return;const all=load('sensorDetectorSettings',{});all[mac]=config;save('sensorDetectorSettings',all);}
 function savedPower(mac){const p=load('sensorPowerSettings',{})[mac];return validPower(p)?p:null;}
 function rememberObservedPower(mac,p){if(!mac||!validPower(p))return;const all=load('sensorObservedPower',{});all[mac]={...p};save('sensorObservedPower',all);}
-function expectedSensorConnectionSeconds(id){const mac=knownMac(id,sensorNames)||id;const observed=load('sensorObservedPower',{})[mac];const p=validPower(observed)?observed:sensorVersions[mac]?.version&&!newer('0.1.22',sensorVersions[mac].version)?DEFAULT_FIXED_POWER:sensorVersions[mac]?.version&&!newer('0.1.21',sensorVersions[mac].version)?DEFAULT_ADVERTISEMENT_POWER:savedPower(mac)??DEFAULT_POWER;return expectedConnectionSeconds(p);}
+function expectedSensorConnectionSeconds(id){const mac=knownMac(id,sensorNames)||id;const observed=load('sensorObservedPower',{})[mac];const local=sensorVersions[mac],remote=cloudView?.tanks.find(t=>t.sensorMac===mac),version=validFirmwareVersion(remote?.firmwareVersion)&&(remote.firmwareObservedAt??0)>=(local?.observedAt??0)?remote.firmwareVersion:local?.version;const p=validFirmwareVersion(version)&&!newer('0.1.22',version)?DEFAULT_FIXED_POWER:validPower(observed)?observed:version&&!newer('0.1.21',version)?DEFAULT_ADVERTISEMENT_POWER:savedPower(mac)??DEFAULT_POWER;return expectedConnectionSeconds(p);}
 function rememberPower(mac,p){if(!mac||!validPower(p))return;rememberObservedPower(mac,p);const all=load('sensorPowerSettings',{});all[mac]={...p};save('sensorPowerSettings',all);}
 // Store the observed cadence independently of the previous-power-settings backup.
 async function recordRadarForMac(mac,minutes){
@@ -2267,6 +2280,7 @@ function renderRelayHealth(){
  if(!healthRelayId)return;
  const cloudOwner=!!demoCloud?.owned(healthRelayId),physical=!demoMode;
  const snap=relayHealthSnapshot(healthRelayId),h=snap.health,root=$('relayHealthStats'),sensors=$('relayHealthSensors');
+ const logWasOpen=!!root.querySelector('#relayOperationLog')?.open;
  root.replaceChildren();sensors.replaceChildren();$('relayHealthReception').hidden=true;
  $('relayHealthCode').closest('label').hidden=!!cloudOwnedRelayCode(healthRelayId);
  $('relayRepairCloud').hidden=demoMode||!realAccountMode||!cloudOwner;$('relayRepairCloud').disabled=relaySetupBusy||!demoCloud?.online||!cloudOwner;
@@ -2289,7 +2303,14 @@ function renderRelayHealth(){
   if(h.freeHeap!==undefined)row('Free Memory',Math.round(h.freeHeap/1024)+' KB');
   if(h.droppedReadings!==undefined)row('Superseded or Rejected Readings',h.droppedReadings);
   if(relayMode()){
-   const log=el('details');log.append(el('summary','Relay Operation Log'));
+   const log=el('details');log.id='relayOperationLog';log.open=logWasOpen;log.append(el('summary','Relay Operation Log'));
+   if(h.operationLog?.length){
+    const copy=button('Copy Operation Log',async()=>{
+     const text=['Relay firmware: '+h.firmwareVersion,'Last HTTP status: '+(h.lastHttpStatus??'Unknown'),...h.operationLog.map(e=>[e.at?new Date(e.at).toISOString():'At boot',e.action,e.sensorMac??'',e.code,e.message??relayStatusMeaning(e.code)].filter(Boolean).join(' · '))].join('\n');
+     try{await navigator.clipboard.writeText(text);copy.textContent='Copied';}
+     catch{const fallback=el('textarea');fallback.value=text;fallback.readOnly=true;fallback.rows=8;log.append(fallback);fallback.select();}
+    });log.append(copy);
+   }
    if(!h.operationLog?.length)log.append(el('p','No operation log reported. Relay firmware 0.1.26 or later is required.','muted'));
    else for(const event of [...h.operationLog].reverse()){const r=el('p',event.code+' · '+(event.message||relayStatusMeaning(event.code)),'relay-health-row');r.append(el('small',' '+event.action+(event.sensorMac?' · '+event.sensorMac:'')+' · '+(event.at?new Date(event.at).toLocaleTimeString():'At boot'),'tank-meta'));log.append(r);}
    root.append(log);
