@@ -10,3 +10,5 @@ Keep private repo credentials and signing keys out of this directory.
 - XM126 0.1.22: source 09b406be47a7152e699798584aae1f4eb2256d8d, Actions run 52219413243, artifact 18018928484. Signed firmware size 331827 and SHA-256 d1a70795dedfb836c518b90ecfdf911c83727c4238ec26f5e73bc7d4f6fd1291 match the original CI manifest. Fixed 500 ms connectable advertising interval; hardware discovery latency and battery consumption remain to be measured.
 
 - Relay 0.1.32 (XIAO ESP32-S3): source d203b8ff95378da6bdb61b9d067bde81387bb3e2, Actions run 52227256600, artifact 18021144808. Firmware size 1673952 and SHA-256 b426e82e7acd6e0049fff6639cd540242f01c7c99f065facf3df358672ee5eb3 match the original CI flash manifest. Optimized transport for pilot hardware testing.
+
+Relay 0.1.33: built from relay commit a17dbc72f185d40cdb786bf85706722cd85792e8, CI run 52231391023, artifact 18022884563. Verified against original flash manifest: firmware.bin 1675248 bytes, SHA-256 62a1f5ed87d5053ffba016bf4a9169cbb5d8ed6f162376afeff2050a7bcb3754. Read Now completion recovery and bounded fast fixed-advertising sensor reads.

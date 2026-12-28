@@ -234,12 +234,14 @@ try{
  await wife.locator('#relayHealthDialog').waitFor();await wife.locator('#relayHealthClose').click();
  await wife.locator('#cloudDetails > summary').click();
  assert.equal(await wife.locator('#pull,#refreshCloudSettings,#disconnectMonitoring,#revokeMonitoring').count(),0);
- // Read Now refreshes cloud even if the direct BLE request cannot connect.
- await wife.evaluate(()=>Object.defineProperty(navigator,'bluetooth',{configurable:true,value:{requestDevice:async()=>{throw Error('No sensor nearby');}}}));
+ // A signed-out viewer must not use phone Bluetooth with a registered relay.
+ // Read Now reports its sign-in requirement and refreshes in the background.
+ await wife.evaluate(()=>{window.directReadCalls=0;Object.defineProperty(navigator,'bluetooth',{configurable:true,value:{requestDevice:async()=>{window.directReadCalls++;throw Error('No sensor nearby');}}});});
  const beforeRead=requests.filter(r=>r==='GET /monitoring').length;
- await wife.locator('#tanks article').getByRole('button',{name:'Read Now',exact:true}).click();
- await wife.getByText(/Cloud readings refreshed\./).waitFor();
+ await Promise.all([wife.waitForResponse(r=>r.url().endsWith('/api/v1/monitoring')&&r.request().method()==='GET'),wife.locator('#tanks article').getByRole('button',{name:'Read Now',exact:true}).click()]);
+ await wife.getByText(/Sign in to the Cloud account to use your relay/).waitFor();
  assert.ok(requests.filter(r=>r==='GET /monitoring').length>beforeRead);
+ assert.equal(await wife.evaluate(()=>window.directReadCalls),0);
  assert.equal(monitorRevoked,false);
  await wife.close();
  assert.deepEqual(errors,[]);
