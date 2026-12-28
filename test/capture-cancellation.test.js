@@ -43,12 +43,15 @@ test('production Bluetooth wrapper accepts a frozen module namespace',async()=>{
  const snippet=source.slice(source.indexOf('const actionTitles='),source.indexOf('const ble=demoMode?'));
  let calls=0;
  let relayRegistered=false;
- const ctx=vm.createContext({relayMode:()=>relayRegistered,navigator:{userAgent:"Android",platform:"Linux",maxTouchPoints:1},expectedSensorConnectionSeconds:()=>35,realTransport:Object.freeze({native:false,configureSensorAuthorization:()=>++calls,readDetector:async()=>42}),bluetoothAction:(_title,_device,fn)=>fn({ready(){}})});
+ const ctx=vm.createContext({initialCoveragePending:false,relayMode:()=>relayRegistered,navigator:{userAgent:"Android",platform:"Linux",maxTouchPoints:1},expectedSensorConnectionSeconds:()=>35,realTransport:Object.freeze({native:false,configureSensorAuthorization:()=>++calls,readDetector:async()=>42}),bluetoothAction:(_title,_device,fn)=>fn({ready(){}})});
  vm.runInContext(snippet,ctx);
  assert.equal(vm.runInContext('realBle.native',ctx),false);
  assert.equal(vm.runInContext('realBle.configureSensorAuthorization()',ctx),1);
  assert.equal(await vm.runInContext("realBle.readDetector('test')",ctx),42);
  assert.equal(calls,1);
+ ctx.initialCoveragePending=true;
+ await assert.rejects(vm.runInContext("realBle.readDetector('test')",ctx),/Checking for a registered relay/);
+ ctx.initialCoveragePending=false;
  relayRegistered=true;
  await assert.rejects(vm.runInContext("realBle.readDetector('test')",ctx),/Phone Bluetooth is not used/);
 });
