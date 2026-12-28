@@ -76,16 +76,16 @@ try{
  assert.match(await firstTank.innerText(),/Sensor Temperature: [\d.]+ °F/);
  assert.match(await firstTank.innerText(),/[\d.]+ V/);
  assert.doesNotMatch(await firstTank.innerText(),/last reported/);
- // Native-style simulated sensor reads unlock the real power settings controls.
+ // Read and apply the current radar interval through the simulated sensor.
  await page.locator('#tanks article').first().getByRole('button',{name:'Setup',exact:true}).click();
  await page.locator('#tankPowerSettings > summary').click();
  assert.equal(await page.locator('#bluetoothSessionDialog').isVisible(),false);
- assert.equal(await page.locator('#powerRadar').isDisabled(),true);
+ assert.equal(await page.locator('#powerRadar').isEnabled(),true);
  await page.locator('#powerRead').click();
- await page.waitForFunction(()=>!document.getElementById('powerRadar').disabled);
+ await page.waitForFunction(()=>document.querySelector('#powerStatus').textContent==='Current sensor interval: 15 min. Settings read.');
  await page.locator('#powerRadar').selectOption('60');
  await page.locator('#powerApply').click();
- await page.getByText('Power settings saved and verified on sensor.',{exact:true}).waitFor();
+ await page.getByText(/Radar reading interval applied and verified/).waitFor();
  assert.equal(await page.locator('#powerRadar').inputValue(),'60');
  await page.locator('#cancel').click();
  // Manual collapse must survive readings and discovery redraws.
