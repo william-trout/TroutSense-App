@@ -1,6 +1,6 @@
 {
   "name": "troutsense-app",
-  "version": "0.1.183",
+  "version": "0.1.184",
   "private": true,
   "type": "module",
   "scripts": {
@@ -29,4 +29,3 @@
     "node": ">=22.13"
   }
 }
-

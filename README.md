@@ -25,3 +25,11 @@ The regular Tank Monitor PWA at https://william-trout.github.io/TroutSense-App/ 
 The low-power Bluetooth pilot pairs sensor 0.1.21 with relay 0.1.29. The sensor announces availability every 2 seconds by default, sleeping between radio events rather than running repeated connection windows. Radar readings still default to every 15 minutes; legacy sensors retain their window and quiet-time settings. Install the relay update first, then the sensor update, and read Power Settings to verify the new Bluetooth Connection Interval. Hardware connection latency and battery savings still need measurement.
 
 Firmware remains a pilot until verified on the physical sensor and relay.
+
+### 0.1.184 relay-first operations
+Both PWA and native Android installations use their registered relay for sensor
+radio operations and suppress phone monitoring when a relay is registered.
+Phone-only installations retain direct Bluetooth. Relay 0.1.32 or newer uses
+self-contained capture and settings jobs (one secure sensor session per action);
+older relays retain the existing command sequence. Relay OTA and diagnostics
+continue to use their recoverable existing job protocols.

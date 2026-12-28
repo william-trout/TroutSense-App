@@ -31,6 +31,7 @@ import {installOwnershipInputMask} from './ownership-input.js';
 import {sensorAuthorization} from './sensor-auth.js';
 import {relayDiscoveryMessage} from './relay-discovery.js';
 import {relaySessionCommands} from './relay-session.js';
+import {relayRequired} from './relay-routing.js';
 import {createRelayTransport,relayCommands} from './relay-control.js';
 import {hotspotPassword,verifyHotspotTicket,buildHotspotPackage,factoryHotspotPassword,factoryTicket,parseFactoryDiscovery,factorySession,factoryWifiPackage,verifyFactoryWifi,factoryClaimPackage} from './relay-hotspot.js';
 import {hex,unhex,imageState,newer,validateManifest,verifyImage,MODEL} from './smp.js';
@@ -117,6 +118,7 @@ const directBtActions=new Set([...Object.keys(actionTitles),'scan','initialize',
 const realBle=sessionTransport(new Proxy({...realTransport},{get(target,key){
  const v=target[key];
  if(directBtActions.has(key)&&typeof v==='function')return (...args)=>{
+  if(initialCoveragePending)throw Error('Checking for a registered relay. Please wait a moment.');
   if(relayMode()||phoneIsIOS())throw Error('Phone Bluetooth is not used. Connect through a registered relay.');
   return v(...args);
  };
@@ -143,7 +145,7 @@ const cloudMonitor=realAccountMode?new CloudMonitor(new LiveDemoApi(deployment),
 const relayPresenceKey='troutsense.relay-presence';
 function cachedRelayPresence(){try{return JSON.parse(localStorage.getItem(relayPresenceKey)||'false')===true;}catch{return false;}}
 function persistRelayPresence(present){try{localStorage.setItem(relayPresenceKey,JSON.stringify(present));}catch{}}
-function relayMode(){return !demoMode&&!realTransport.native&&realAccountMode&&(cachedRelayPresence()||!!cloudView?.relays?.length||!!demoCloud?.account?.relayIds?.length);}
+function relayMode(){return relayRequired({realAccountMode,demoMode,cached:cachedRelayPresence(),registry:cloudView?.relays,account:demoCloud?.account?.relayIds});}
 function relayHandle(mac){if(!mac)return '';const id=mac.toUpperCase();sensorNames[id]={...sensorNames[id],pairName:'XM126 - '+id};return id;}
 function selectSensorRelay(mac){
  if(!demoCloud?.signedIn)throw Error('Sign in to the Cloud account to use your relay.');
@@ -156,7 +158,7 @@ function selectSensorRelay(mac){
  const chosen=$('relayDiscoveryChoice').value;if(available.some(r=>r.relayId===chosen))return chosen;
  throw Error('Select a relay under Nearby Devices or assign the tank to a relay.');
 }
-const relayBle=sessionTransport(createRelayTransport({cloud:demoCloud,selectRelay:selectSensorRelay,resolveMac:id=>knownMac(id,sensorNames)||(/^(?:[0-9A-F]{2}:){5}[0-9A-F]{2}$/i.test(id??'')?id:null),confirmRecovery:()=>confirm('The previous relay command finished, but its session was not closed. If no other phone is using this relay for a sensor operation, select OK to release the old session and reconnect.')}));
+const relayBle=sessionTransport(createRelayTransport({cloud:demoCloud,selectRelay:selectSensorRelay,supportsCombined:id=>{const v=registeredDiscoveryRelays().find(r=>r.relayId===id)?.health?.firmwareVersion;return validFirmwareVersion(v)&&!newer('0.1.32',v);},resolveMac:id=>knownMac(id,sensorNames)||(/^(?:[0-9A-F]{2}:){5}[0-9A-F]{2}$/i.test(id??'')?id:null),confirmRecovery:()=>confirm('The previous relay command finished, but its session was not closed. If no other phone is using this relay for a sensor operation, select OK to release the old session and reconnect.')}));
 let initialCoveragePending=realAccountMode,initialCoverageCheck=null;
 let remoteViewer=realAccountMode,cloudView=null,remoteRefresh=null,remoteTankEdit=null,remoteAlertEdit=null,remoteRelayEdit=null,remoteWriteBusy=false;
 let liveAssignmentBaseline=new Map();
@@ -416,7 +418,7 @@ async function syncNativeMonitor(){
 }
 let nativeReadingBusy=false,lastNativeReadingRefresh=0;
 async function refreshNativeReadings(force=false){
- if(!installationEnabled||!androidMonitor||document.hidden||nativeReadingBusy||(!force&&Date.now()-lastNativeReadingRefresh<5000))return;
+ if(relayMode()||!installationEnabled||!androidMonitor||document.hidden||nativeReadingBusy||(!force&&Date.now()-lastNativeReadingRefresh<5000))return;
  nativeReadingBusy=true;lastNativeReadingRefresh=Date.now();
  try{
   const result=await androidMonitor.latestReadings();
@@ -1519,9 +1521,9 @@ async function powerOperation(action){
  powerActionTitle='Apply/Restore Settings';
  powerBusy=true;powerControls();let id=editingSensor;
  try{
-  if(ble.native)id=[...devices.keys()].find(key=>knownMac(key,sensorNames)===powerMac)||id;
+  if(ble.native&&!relayMode())id=[...devices.keys()].find(key=>knownMac(key,sensorNames)===powerMac)||id;
   if(relayMode())id=relayHandle(powerMac);else if(!ble.native){const chosen=await ble.pairDiagnostics();if(sensorMac(chosen.name)!==powerMac)throw Error('Select the assigned sensor. Nothing was changed.');id=chosen.id;onDevice({...chosen,paired:true,reading:null});}
-  if(!id||ble.native&&knownMac(id,sensorNames)!==powerMac)throw Error('Discover this sensor nearby, then try again.');
+  if(!id||ble.native&&!relayMode()&&knownMac(id,sensorNames)!==powerMac)throw Error('Discover this sensor nearby, then try again.');
   powerMessage('Connecting to sensor…');
   const tank=(remoteTankEdit?.tanks??tanks).find(t=>t.id===$('tankForm').elements.id.value);
   if(action==='read'){
@@ -1630,7 +1632,7 @@ $('alertsDialog').addEventListener('close',()=>{remoteAlertEdit=null;});
 $('relayDialog').addEventListener('close',()=>{remoteRelayEdit=null;});
 $('cancelAlerts').onclick=()=>$('alertsDialog').close();
 function onDevice(d){
- if(!d.id||demoMode!==!!d.simulated)return;
+ if(!d.id||demoMode!==!!d.simulated||relayMode()&&!d.paired)return;
  if(d.kind==='relay'){
   if(!d.paired&&(scanStarting||ble.isScanning())){qualifiedSeen.add('relay:'+d.id);renderScanStatus();}
   const old=nearbyRelays.get(d.id);nearbyRelays.set(d.id,d);if(!old||Math.abs((old.rssi??0)-(d.rssi??0))>=5)renderRelays();return;
@@ -2617,14 +2619,14 @@ async function refreshCloudRelayRegistry(owner=demoCloud?.active){
  const previous=cloudView?.owner===owner?cloudView:{owner,revision:null,tanks:[],readings:{},states:{}};
  cloudView={...previous,owner,relaySource:'account',relays:registry};
  // A confirmed Cloud release must not leave a ghost local card on this or another phone.
- if(realAccountMode&&!realTransport.native){
+ if(realAccountMode){
   const ids=new Set(registry.map(r=>r.relayId));
   const kept=relays.filter(r=>ids.has(r.id)||!(r.cloudOwner===owner||knownIds.has(r.id)));
   let changed=kept.length!==relays.length;
   for(const r of kept)if(ids.has(r.id)&&r.cloudOwner!==owner){r.cloudOwner=owner;changed=true;}
   if(changed){relays=kept;save('relays',relays);}
  }
- if(!realTransport.native){persistRelayPresence(registry.length>0);if(relayMode())void realBle.stop();}
+ if(realAccountMode){persistRelayPresence(registry.length>0);if(relayMode())void realBle.stop();void syncNativeMonitor();}
  reconcileLegacyRelayReleases(owner,registry);
  renderRelays();
  return registry;
@@ -2641,7 +2643,8 @@ async function refreshMonitoringOnly(allowSignedIn=false){
   const keepAccountRelays=demoCloud?.signedIn&&cloudView?.owner===snap.accountId&&cloudView?.relaySource==='account';
   const registry=keepAccountRelays?cloudView.relays:snap.relays;
   cloudView={owner:snap.accountId,relaySource:keepAccountRelays?'account':'monitor',revision:snap.configuration.revision,tanks:snap.configuration.tanks,readings:Object.fromEntries(Object.entries(snap.readings).map(([id,r])=>[id,{...r,source:cloudReadingSource(r)}])),states:snap.alertStates??{},relays:registry};
-  void syncNativeMonitor();void flushPhoneReadings();renderTanks();renderRelays();if(healthRelayId)renderRelayHealth();return true;
+  if(registry.length&&realAccountMode)persistRelayPresence(true);
+  if(relayMode())void realBle.stop();void syncNativeMonitor();void flushPhoneReadings();renderTanks();renderRelays();if(healthRelayId)renderRelayHealth();return true;
  }catch(error){
   if(error.status===401){if(!demoCloud?.signedIn||cloudView?.owner!==demoCloud.active){const prior=cloudView?.tanks??[];for(const t of prior)if(!aliases[t.id])dropCloudOnlyTanks(tankCloudOwners[t.id]);cloudView=null;renderTanks();renderRelays();}status('Cloud monitoring access revoked. Connect to Cloud to authorize this phone again.');}
   else status('Cloud readings could not be refreshed: '+error.message);
@@ -3305,4 +3308,3 @@ setupAppUpdates({native:Capacitor.getPlatform()==='android'&&!demoMode,plugin:Ca
 // Cold launches, visibility changes, and restored app focus share the same refresh path.
 if(!demoMode)void setInstallationPushPaused(!installationEnabled).catch(error=>status('Monitoring preference needs attention: '+error.message));
 foregroundMonitoring();
-

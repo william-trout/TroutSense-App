@@ -2,14 +2,14 @@
 import {withRelayRequestTimeout} from './relay-session.js';
 import {bluetoothScope} from './bluetooth-session.js';
 import {GATT,view,hex,decodeSnapshot,decodeReadNowTelemetry,decodeCurvePage,configBytes,u32} from './protocol.js';
-import {powerTransport,legacyPower,powerForSensor} from './power-settings.js';
+import {powerTransport,legacyPower,powerForSensor,encodePower,decodePower,samePower} from './power-settings.js';
 import {tankRangeConfig} from './detector.js';
 import {packet,decode,unhex} from './smp.js';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const charId=uuid=>parseInt(uuid.slice(-2),16);
 const cancelError=()=>new DOMException('Relay operation cancelled.','AbortError');
 const uniqueSession=()=>hex(crypto.getRandomValues(new Uint8Array(16)));
-const deadlines={'control-open':210000,'control-capture':95000,'control-upload':1800000,'control-download':360000,'relay-health':65000,'relay-restart':65000};
+const deadlines={'control-open':210000,'control-capture':95000,'control-sample':285000,'control-settings':285000,'control-upload':1800000,'control-download':360000,'relay-health':65000,'relay-restart':65000};
 const firmwareAction=a=>a==='control-upload'||a==='control-download';
 const retryable=e=>[502,503,504,429].includes(e?.status)||e?.code==='API_UNAVAILABLE'||e instanceof TypeError;
 // Reattach to an existing job using GET only: no new upload, close, or
@@ -99,8 +99,8 @@ export function relayCommands({cloud,relayId,mac,scope=bluetoothScope(),report=(
     return result.data;
    }
    if(job.state==='expired')break;
-   if(result?.code){const progress=result.progress??0,m=result.code+' · '+(result.message??'');if(last!==m+progress){notify(m,progress);onProgress?.(progress,result.code);last=m+progress;}}
-   await sleep(1000);
+   if(result?.code){if(['control-sample','control-settings'].includes(action)&&['READY','READ','WRITE','MEASURE','CURVE'].includes(result.code)&&scope&&!scope.connected)scope.ready();const progress=result.progress??0,m=result.code+' · '+(result.message??'');if(last!==m+progress){notify(m,progress);onProgress?.(progress,result.code);last=m+progress;}}
+   await sleep(['control-upload','control-download'].includes(action)?1000:500);
   }
   throw Error('Relay operation timed out. Check My Relays → Health. No phone Bluetooth fallback was attempted.');
  }
@@ -153,7 +153,35 @@ class RelaySmp{
   }finally{signal?.removeEventListener('abort',abort);}
  }
 }
-export function createRelayTransport({cloud,selectRelay,resolveMac,confirmRecovery}){
+export function decodeSettingsTask(data){
+ const b=unhex(data),d=view(b);
+ if(b.length!==42||b[0]>7)throw Error('Invalid combined settings response');
+ let settings=null,radar=null,geometry=null;
+ if(b[0]&1){const cap=b[5];if(cap>4)throw Error('Invalid sensor capability');settings={...decodePower(b.subarray(1,5)),expanded:cap>=2,...(cap>=3?{advertising:true}:{}),...(cap===4?{fixedAdvertising:true}:{})};}
+ if(b[0]&2)radar=readConfig(b.subarray(6,34));
+ if(b[0]&4)geometry={floorMm:d.getUint32(34,true),diameterMm:d.getUint32(38,true)};
+ return {settings,radar,geometry,authorized:true};
+}
+const savedPowerPayload=p=>p?{power:hex(encodePower(p)),advertising:!!p.advertising}:{};
+export function createRelayTransport({cloud,selectRelay,resolveMac,confirmRecovery,supportsCombined=()=>false}){
+ function combined(id){const mac=resolveMac(id);return !!mac&&supportsCombined(selectRelay(mac));}
+ async function standalone(id,action,payload,report=()=>{},cancelled=()=>false){
+  const mac=resolveMac(id);if(!mac)throw Error('Select a registered sensor.');
+  const scope=bluetoothScope(),commands=relayCommands({cloud,relayId:selectRelay(mac),mac,scope,report,cancelled});
+  const off=scope?.onCancel(()=>commands.close({cancel:true}));
+  try{
+   scope?.waiting(210000);report('Waiting for relay-to-sensor connection…');
+   const data=await commands.command(action,payload);
+   if(scope&&!scope.connected)scope.ready();
+   return data;
+  }finally{
+   if(scope?.connected)scope.finishing();off?.();
+   // A standalone job owns and closes its BLE link on the relay. Never
+   // enqueue a second close after success, or cancel work on a lost poll.
+   if(scope?.signal.aborted||cancelled())await commands.close({cancel:true});
+  }
+ }
+ const settings=(id,mode,payload={},report)=>standalone(id,'control-settings',{mode,...payload},report).then(decodeSettingsTask);
  async function session(id,fn,report=()=>{},cancelled=()=>false){
   const mac=resolveMac(id);if(!mac)throw Error('Select a registered sensor.');
   const relayId=selectRelay(mac),scope=bluetoothScope(),commands=relayCommands({cloud,relayId,mac,scope,report,cancelled,confirmRecovery});
@@ -231,19 +259,20 @@ export function createRelayTransport({cloud,selectRelay,resolveMac,confirmRecove
   },
   watchFirmwareTransfer:(id,options={})=>{const mac=resolveMac(id);if(!mac)throw Error('Select a registered sensor.');return watchRelayFirmwareTransfer({cloud,relayId:selectRelay(mac),mac,...options});},
   diagnosticCapture,
-  capture:(id,{count=10,includeCurve=false,includeTelemetry=false,publish=false,onBatch=()=>{},cancelled=()=>false,onStatus=()=>{}}={})=>session(id,async(io)=>{let n=0;for(;n<count&&!cancelled();n++){const data=await io.command('control-capture',{curve:includeCurve,telemetry:includeTelemetry,publish});if(cancelled())break;onBatch(decodeRelayCapture(data),n+1);}return {count:n,stopped:cancelled(),timedOut:false};},onStatus,cancelled),
-  readPowerSettings:(id,report)=>session(id,(_,power)=>power.readPower(),report),
-  writePowerSettings:(id,p,report)=>session(id,(_,power)=>power.writePower(p),report),
-  readDetector:id=>session(id,io=>io.readCfg()),
-  applyDetector:(id,s,report)=>session(id,(_,power)=>power.applyDetector(s,report)),
-  applyTankRange:(id,mm,report)=>session(id,(_,power)=>power.applyTankRange(mm,report),report),
-  restoreSensor:(id,mac,p,mm,report=()=>{},config)=>session(id,async(io,power)=>{
+  capture:async(id,{count=10,includeCurve=false,includeTelemetry=false,publish=false,onBatch=()=>{},cancelled=()=>false,onStatus=()=>{}}={})=>{
+   if(count===1&&combined(id)){const data=await standalone(id,'control-sample',{curve:includeCurve,telemetry:includeTelemetry,publish},onStatus,cancelled);if(cancelled())return {count:0,stopped:true,timedOut:false};onBatch(decodeRelayCapture(data),1);return {count:1,stopped:false,timedOut:false};}
+   return session(id,async(io)=>{let n=0;for(;n<count&&!cancelled();n++){const data=await io.command('control-capture',{curve:includeCurve,telemetry:includeTelemetry,publish});if(cancelled())break;onBatch(decodeRelayCapture(data),n+1);}return {count:n,stopped:cancelled(),timedOut:false};},onStatus,cancelled);},
+  readPowerSettings:(id,report)=>combined(id)?settings(id,'read-power',{},report).then(r=>r.settings):session(id,(_,power)=>power.readPower(),report),
+  writePowerSettings:(id,p,report)=>combined(id)?settings(id,'write-power',savedPowerPayload(p),report).then(r=>{if(!r.settings||!samePower(powerForSensor(p,r.settings),r.settings))throw Error('Missing or unverified power settings');return r.settings;}):session(id,(_,power)=>power.writePower(p),report),
+  readDetector:id=>combined(id)?settings(id,'read-detector').then(r=>{if(!r.radar)throw Error('Missing detector settings');return r.radar;}):session(id,io=>io.readCfg()),
+  applyDetector:(id,s,report)=>combined(id)?settings(id,'apply-detector',{detector:hex(configBytes(s))}).then(r=>{if(!r.radar||r.radar.activeConfig!==s.toLowerCase()||r.radar.state!==0)throw Error('Detector settings were not verified');report?.(r.radar);return r.radar;}):session(id,(_,power)=>power.applyDetector(s,report)),
+  applyTankRange:(id,mm,report)=>combined(id)?settings(id,'apply-range',{emptyMm:mm},report).then(r=>{if(!r.radar||r.radar.state!==0)throw Error('Detector range not verified');return r.radar;}):session(id,(_,power)=>power.applyTankRange(mm,report),report),
+  restoreSensor:(id,mac,p,mm,report=()=>{},config)=>combined(id)?settings(id,'restore',{...savedPowerPayload(p),...(config?{detector:hex(configBytes(config))}:{}),...(mm?{emptyMm:mm}:{})},report).then(r=>{if(p&&r.settings&&!samePower(powerForSensor(p,r.settings),r.settings))throw Error('Power settings not verified');if((mm||config)&&(!r.radar||r.radar.state!==0))throw Error('Radar calibration not verified');return {settings:r.settings,radar:r.radar,authorized:true};}):session(id,async(io,power)=>{
    const current=await power.readPower();let settings=null,radar=null;if(p&&current){if(!current.expanded&&!legacyPower(powerForSensor(p,current)))throw Error('Saved power settings require newer sensor firmware.');settings=await power.writePower(p,current);}
    if(config||mm){const before=await io.readCfg();radar=await power.applyDetector(mm?tankRangeConfig(config??before.activeConfig,mm):config,()=>report('Restoring radar range…'));}
    return {settings,radar,authorized:true};
   },report),
-  geometry:(id,floor)=>session(id,async io=>{if(floor!==undefined)await io.write(GATT.floor,u32(floor));return {floorMm:(await io.read(GATT.floor)).getUint32(0,true),diameterMm:(await io.read(GATT.diameter)).getUint32(0,true)};}),
+  geometry:(id,floor)=>combined(id)?settings(id,'geometry',floor!==undefined?{floorMm:floor}:{}).then(r=>{if(!r.geometry)throw Error('Missing tank geometry');return r.geometry;}):session(id,async io=>{if(floor!==undefined)await io.write(GATT.floor,u32(floor));return {floorMm:(await io.read(GATT.floor)).getUint32(0,true),diameterMm:(await io.read(GATT.diameter)).getUint32(0,true)};}),
   firmwareSession:(id,fn,{onStatus=()=>{}}={})=>session(id,async(io,power)=>{const smp=new RelaySmp(io);try{return await fn(smp,async()=>decodeSnapshot(await io.read(GATT.snapshot)),io.requestMeasurement,power);}finally{smp.closed=true;}},onStatus)
  };
 }
-

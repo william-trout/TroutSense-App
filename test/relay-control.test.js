@@ -160,3 +160,18 @@ test('fixed-advertising sensor restores selected cadence using compatible wire b
  assert.deepEqual(actions.find(a=>a.action==='control-write').payload,{characteristic:21,value:'011e021e'});
  assert.equal(actions.filter(a=>a.action==='control-open').length,1);
 });
+
+test('relay 1.32 bundles power read/restore and read now into self-contained jobs',async()=>{
+ const actions=[];let job;
+ const record=new Uint8Array(42);record[0]=1;record.set([1,5,2,30,4],1);
+ const sample=new Uint8Array(330),v=new DataView(sample.buffer);sample[4]=2;v.setUint32(0,5,true);v.setUint32(296,5,true);
+ const cloud={active:'owner',signedIn:true,async sensorExchange(id,b){actions.push(b);job={id:String(actions.length),state:'done',result:{ok:true,data:hex(b.action==='control-sample'?sample:record)}};return {jobId:job.id};},async sensorExchangeState(){return {job};}};
+ const transport=createRelayTransport({cloud,selectRelay:()=> 'AABBCCDDEEFF',resolveMac:x=>x,supportsCombined:()=>true});
+ const mac='AA:BB:CC:DD:EE:FF',p={radarMinutes:5,windowSeconds:10,quietSeconds:60};
+ assert.equal((await transport.readPowerSettings(mac)).fixedAdvertising,true);
+ assert.equal((await transport.restoreSensor(mac,mac,p)).settings.radarMinutes,5);
+ let batch;await transport.capture(mac,{count:1,publish:true,onBatch:b=>{batch=b;}});assert.equal(batch.seq,5);
+ assert.deepEqual(actions.map(a=>a.action),['control-settings','control-settings','control-sample']);
+ assert.deepEqual(actions[1].payload,{mode:'restore',power:'01050a3c',advertising:false});
+ assert.equal(actions[2].payload.publish,true);
+});
