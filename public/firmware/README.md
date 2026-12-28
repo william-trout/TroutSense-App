@@ -6,3 +6,5 @@ Regular publishing of pilot hardware-test firmware. Physical verification is sti
 Keep private repo credentials and signing keys out of this directory.
 
 - Relay 0.1.29 (XIAO ESP32-S3): source 6fe491713ee59a965060ab8fc6f66253691f10a4, Actions run 52175629899, artifact 18002306586. Firmware size 1699200 and SHA-256 44b50c3b75255413ee9a36cad6704a70c2fe97c5fd9622ea9f1e1db7fc17edaa match the CI manifest.
+
+- XM126 0.1.22: source 09b406be47a7152e699798584aae1f4eb2256d8d, Actions run 52219413243, artifact 18018928484. Signed firmware size 331827 and SHA-256 d1a70795dedfb836c518b90ecfdf911c83727c4238ec26f5e73bc7d4f6fd1291 match the original CI manifest. Fixed 500 ms connectable advertising interval; hardware discovery latency and battery consumption remain to be measured.
