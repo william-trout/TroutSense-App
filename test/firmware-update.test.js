@@ -64,3 +64,9 @@ test('cancelling a pending GATT connection cleans up the late connection without
  cancelled=true;release('connected late');
  await assert.rejects(pending,{name:'AbortError'});assert.equal(attempts,1);assert.equal(cleanups,1);
 });
+
+test('direct initiation remains pending for a sparse sensor and does not pre-scan',async()=>{
+ const {connectSensorWindow}=await import('../src/firmware-update.js');const c=clock();let attempts=0;
+ const result=await connectSensorWindow(async ms=>{attempts++;assert(ms>=8000);await c.wait(4000);return 'connected';},async()=>assert.fail('unexpected cleanup'),c);
+ assert.equal(result,'connected');assert.equal(attempts,1);assert.equal(c.now(),4000);
+});

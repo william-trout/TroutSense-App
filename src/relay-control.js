@@ -173,7 +173,7 @@ export function decodeSettingsTask(data){
  const b=unhex(data),d=view(b);
  if(b.length!==42||b[0]>7)throw Error('Invalid combined settings response');
  let settings=null,radar=null,geometry=null;
- if(b[0]&1){const cap=b[5];if(cap>4)throw Error('Invalid sensor capability');settings={...decodePower(b.subarray(1,5)),expanded:cap>=2,...(cap>=3?{advertising:true}:{}),...(cap===4?{fixedAdvertising:true}:{})};}
+ if(b[0]&1){const cap=b[5];if(cap>5)throw Error('Invalid sensor capability');settings={...decodePower(b.subarray(1,5)),expanded:cap>=2,...(cap>=3?{advertising:true}:{}),...(cap>=4?{fixedAdvertising:true}:{}),...(cap===5?{fixedBurst:true}:{})};}
  if(b[0]&2)radar=readConfig(b.subarray(6,34));
  if(b[0]&4)geometry={floorMm:d.getUint32(34,true),diameterMm:d.getUint32(38,true)};
  return {settings,radar,geometry,authorized:true};

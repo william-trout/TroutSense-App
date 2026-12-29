@@ -3,7 +3,7 @@ import {setupAppUpdates} from './app-updates.js';
 import {refreshAfterPending} from './foreground-refresh.js';
 import {createDialogHistory,createDialogRestore} from './dialog-history.js';
 import {newestReading,onDemandReading,nativeReadingConfig,pendingRelayCloudStatus} from './reading-policy.js';
-import {DEFAULT_POWER,DEFAULT_ADVERTISEMENT_POWER,DEFAULT_FIXED_POWER,expectedConnectionSeconds,validPower,withRadarInterval,validRadarMinutes,freshnessMinutes} from './power-settings.js';
+import {DEFAULT_POWER,DEFAULT_ADVERTISEMENT_POWER,DEFAULT_FIXED_POWER,DEFAULT_BURST_POWER,expectedConnectionSeconds,validPower,withRadarInterval,validRadarMinutes,freshnessMinutes} from './power-settings.js';
 import {validFirmwareVersion,fetchSensorCatalog,fetchRelayCatalog} from './device-versions.js';
 import {mergeBackgroundReadings} from './background-readings.js';
 import {mergeTankOperation,enqueueTankOperation} from './account-sync.js';
@@ -1495,7 +1495,7 @@ function savedDetector(mac){return load('sensorDetectorSettings',{})[mac]??null;
 function rememberDetector(mac,config){if(!mac||!/^([0-9a-f]{48})$/i.test(config??''))return;const all=load('sensorDetectorSettings',{});all[mac]=config;save('sensorDetectorSettings',all);}
 function savedPower(mac){const p=load('sensorPowerSettings',{})[mac];return validPower(p)?p:null;}
 function rememberObservedPower(mac,p){if(!mac||!validPower(p))return;const all=load('sensorObservedPower',{});all[mac]={...p};save('sensorObservedPower',all);}
-function expectedSensorConnectionSeconds(id){const mac=knownMac(id,sensorNames)||id;const observed=load('sensorObservedPower',{})[mac];const local=sensorVersions[mac],remote=cloudView?.tanks.find(t=>t.sensorMac===mac),version=validFirmwareVersion(remote?.firmwareVersion)&&(remote.firmwareObservedAt??0)>=(local?.observedAt??0)?remote.firmwareVersion:local?.version;const p=validFirmwareVersion(version)&&!newer('0.1.22',version)?DEFAULT_FIXED_POWER:validPower(observed)?observed:version&&!newer('0.1.21',version)?DEFAULT_ADVERTISEMENT_POWER:savedPower(mac)??DEFAULT_POWER;return expectedConnectionSeconds(p);}
+function expectedSensorConnectionSeconds(id){const mac=knownMac(id,sensorNames)||id;const observed=load('sensorObservedPower',{})[mac];const local=sensorVersions[mac],remote=cloudView?.tanks.find(t=>t.sensorMac===mac),version=validFirmwareVersion(remote?.firmwareVersion)&&(remote.firmwareObservedAt??0)>=(local?.observedAt??0)?remote.firmwareVersion:local?.version;const p=validFirmwareVersion(version)&&!newer('0.1.23',version)?DEFAULT_BURST_POWER:validFirmwareVersion(version)&&!newer('0.1.22',version)?DEFAULT_FIXED_POWER:validPower(observed)?observed:version&&!newer('0.1.21',version)?DEFAULT_ADVERTISEMENT_POWER:savedPower(mac)??DEFAULT_POWER;return expectedConnectionSeconds(p);}
 function rememberPower(mac,p){if(!mac||!validPower(p))return;rememberObservedPower(mac,p);const all=load('sensorPowerSettings',{});all[mac]={...p};save('sensorPowerSettings',all);}
 // Store the observed cadence independently of the previous-power-settings backup.
 async function recordRadarForMac(mac,minutes){
@@ -3170,7 +3170,7 @@ $('fwSelect').onclick=()=>fwRun(async()=>{
  $('fwNativeLabel').hidden=false;
  $('fwNativeTarget').replaceChildren(new Option('Choose a sensor',''),...fwWebTargets.map(x=>new Option(x.name,x.id)));
  $('fwNativeTarget').value=d.id;
- // The chooser grants access only. Immediately connect while the advertising
+ // The chooser grants access only. Immediately initiate GATT; the controller waits for the next advertising
  // window may still be open, rather than waiting for a second button press.
  if($('fwLocalFiles').hidden&&realBle.sensorOwned(knownMac(fwId,sensorNames))){
   firmwareActionTitle='Check for Sensor Updates';await withFirmwareAwake(()=>inspectFirmware(false));

@@ -2,7 +2,8 @@ import {hex,imageState} from './smp.js';
 export const firmwareWait=ms=>new Promise(r=>setTimeout(r,ms));
 export const SENSOR_CONNECT_WINDOW_MS=180000;
 export const SENSOR_RADAR_VERIFY_MS=630000;
-// Cover up to two 80-second power cycles with bounded retries. On Android, wait for the connectable advertisement before starting GATT.
+// Keep direct GATT initiation pending across sparse advertising events. Bounded retries
+// also preserve compatibility with older long-window sensors.
 // Never retry the operation body (particularly firmware upload) automatically.
 export async function connectSensorWindow(connect,cleanup,{timeout=SENSOR_CONNECT_WINDOW_MS,now=Date.now,wait=firmwareWait,status=()=>{},awaitWindow=null,cancelled=()=>false}={}){
  const deadline=now()+timeout;let lastError='';
@@ -49,8 +50,8 @@ export async function requestFirmwareRestart(s,{status=()=>{},wait=firmwareWait}
  catch(e){return e.message??String(e);}
 }
 
-// The sensor opens connectable advertising windows after a 60-second quiet period and
-// MCUboot may spend additional time swapping the slots. Allow either delay.
+// Both older long-window sensors and new two-event sensors may need time to
+// reboot; MCUboot may spend additional time swapping slots.
 export async function reconnectFirmware(session,inspect,{status=()=>{},wait=firmwareWait,attempts=4}={}){
  status('Restarting sensor; waiting for Bluetooth…');await wait(8000);
  let last=null,lastError='';
