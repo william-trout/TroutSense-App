@@ -3331,53 +3331,70 @@ async function activateFirmware(){
 $('fwReset').onclick=()=>{firmwareActionTitle='Restart to Apply Update';return fwRun(()=>withFirmwareAwake(async()=>{if(!fwCanReset)return;fwProgress(100);showFirmwareProgress();fwStatus('Connecting to activate verified firmware…');await activateFirmware();}));};
 async function inspectFirmware(local,resumeRecord=null){
  fwCandidate=null;fwCanConfirm=false;fwCanReset=false;fwProgress(0);fwStatus('Connecting and reading installed firmware…');
- const result=await sensorFirmwareSession(async(s,read,requestMeasurement,powerIO)=>{
- const current=imageState(await s.state()),info=describeFirmware(current);
- if(info.matchesActive){await finishFirmware(s,read,current,requestMeasurement,powerIO);return;}
- const {active,staged}=info;const summary='Installed: '+active.version+' · '+hex(active.hash).slice(0,12)+(active.confirmed?' · confirmed':' · not confirmed');
- if(staged){fwStatus(summary+(fwCanReset?'. Verified update staged; use Restart to Apply Update without uploading again.':'. Pending image is not verified against this app’s update record. No reset or upload requested.'));return;}
- if(!active.confirmed){fwStatus(summary+'. Active image is unconfirmed and is not verified against this app’s update record. No confirmation sent; contact support.');return;}
- let m,raw,relayUrl;if(local){if(relayMode())throw Error('Relay updates use the approved online catalog.');const f=$('fwManifestFile').files[0],b=$('fwBinFile').files[0];if(!f||!b||f.size>4096||b.size>=0x67000)throw Error('Select matching manifest.json and signed .bin from the build artifact');m=validateManifest(JSON.parse(await f.text()));raw=await b.arrayBuffer();}else{const {url,catalog}=await fetchSensorCatalog({native:ble.native,baseURL:location.href});if(catalog.available===false){fwStatus(summary+'. No approved update published yet.');showNoUpdates('Sensor',active.version,null);return;}if(catalog.schema===1&&catalog.available===true&&typeof catalog.model==='string'&&catalog.model!==MODEL){fwStatus(summary+'. No compatible approved firmware is available.');showNoUpdates('Sensor',active.version,null,false,'No compatible approved firmware is available for this sensor.');return;}m=validateManifest(catalog);if(!newer(m.version,active.version)){fwStatus(summary+'. No newer approved firmware.');showNoUpdates('Sensor',active.version,m.version);return;}relayUrl=new URL(m.url,url).href;const binaryUrl=new URL(relayUrl);if(m.sha256)binaryUrl.searchParams.set('sha256',m.sha256);const bin=await fetch(binaryUrl,{cache:'no-store',signal:AbortSignal.timeout(30000)});if(!bin.ok)throw Error('Update download failed');raw=await bin.arrayBuffer();}
+ // Keep the connection only for actual sensor traffic. Catalog and download
+ // latency, and the user's 90-second decision, must never hold the radio awake.
+ const inspection=await sensorFirmwareSession(async(s,read,requestMeasurement,powerIO)=>{
+  const current=imageState(await s.state()),info=describeFirmware(current);
+  if(info.matchesActive){await finishFirmware(s,read,current,requestMeasurement,powerIO);return;}
+  const {active,staged}=info;const summary='Installed: '+active.version+' · '+hex(active.hash).slice(0,12)+(active.confirmed?' · confirmed':' · not confirmed');
+  if(staged){fwStatus(summary+(fwCanReset?'. Verified update staged; use Restart to Apply Update without uploading again.':'. Pending image is not verified against this app’s update record. No reset or upload requested.'));return;}
+  if(!active.confirmed){fwStatus(summary+'. Active image is unconfirmed and is not verified against this app’s update record. No confirmation sent; contact support.');return;}
+  if(current.images.some(x=>x.pending))throw Error('Unexpected pending image. No upload requested.');
+  return {active,inactive:info.inactive,summary};
+ });
+ if(!inspection)return;
+ const {active,inactive,summary}=inspection;
+ fwOperation?.phase(1);
+ fwStatus(summary+'. Sensor disconnected. Checking approved firmware…');
+ let m,raw,relayUrl;
+ if(local){
+  if(relayMode())throw Error('Relay updates use the approved online catalog.');
+  const f=$('fwManifestFile').files[0],b=$('fwBinFile').files[0];if(!f||!b||f.size>4096||b.size>=0x67000)throw Error('Select matching manifest.json and signed .bin from the build artifact');
+  m=validateManifest(JSON.parse(await f.text()));raw=await b.arrayBuffer();
+ }else{
+  const {url,catalog}=await fetchSensorCatalog({native:ble.native,baseURL:location.href});
+  if(catalog.available===false){fwStatus(summary+'. No approved update published yet.');showNoUpdates('Sensor',active.version,null);return;}
+  if(catalog.schema===1&&catalog.available===true&&typeof catalog.model==='string'&&catalog.model!==MODEL){fwStatus(summary+'. No compatible approved firmware is available.');showNoUpdates('Sensor',active.version,null,false,'No compatible approved firmware is available for this sensor.');return;}
+  m=validateManifest(catalog);
+  if(!newer(m.version,active.version)){fwStatus(summary+'. No newer approved firmware.');showNoUpdates('Sensor',active.version,m.version);return;}
+  relayUrl=new URL(m.url,url).href;const binaryUrl=new URL(relayUrl);if(m.sha256)binaryUrl.searchParams.set('sha256',m.sha256);
+  fwPreparingDownload=true;fwUploadAbort=new AbortController();fwControls();showFirmwareProgress();
+  const timeout=setTimeout(()=>fwUploadAbort?.abort(),30000);
+  try{fwStatus('Downloading approved image while the sensor sleeps…');const bin=await fetch(binaryUrl,{cache:'no-store',signal:fwUploadAbort.signal});if(!bin.ok)throw Error('Update download failed');raw=await bin.arrayBuffer();}
+  finally{clearTimeout(timeout);fwPreparingDownload=false;fwUploadAbort=null;fwControls();}
+ }
  if(!newer(m.version,active.version)){fwStatus(summary+'. Selected version is not newer.');showNoUpdates('Sensor',active.version,m.version,true);return;}
- if(current.images.some(x=>x.pending))throw Error('Unexpected pending image. No upload requested.');
- const verifiedImage=await verifyImage(m,raw);$('fwImages').textContent+='\nAvailable Firmware: '+m.version;const image=relayMode()?{relayManifest:m,url:relayUrl}:verifiedImage;fwCandidate={m,image,old:hex(active.hash),id:fwId};fwStatus(summary+'. Available: '+m.version+' · verified download. Bluetooth connected. Choose Install Update or Cancel within 90 seconds.');
-  const scope=bluetoothScope(),candidate=fwCandidate;
-  // A previously approved, byte-for-byte verified inactive image can be
-  // activated without retransmitting it, including after a PWA restart.
-  const resumeApproved=relayMode()&&sameFirmwareTransfer(resumeRecord)&&resumeRecord.hash===m.imageHash&&resumeRecord.old===candidate.old&&resumeRecord.version===m.version&&info.inactive?.bootable&&info.inactive.hash instanceof Uint8Array&&hex(info.inactive.hash)===m.imageHash;
- scope?.setPresentationVisible?.(false);
+ const verifiedImage=await verifyImage(m,raw);$('fwImages').textContent+='\nAvailable Firmware: '+m.version;
+ const image=relayMode()?{relayManifest:m,url:relayUrl}:verifiedImage;fwCandidate={m,image,old:hex(active.hash),id:fwId};
+ const candidate=fwCandidate;
+ fwStatus(summary+'. Available: '+m.version+' · verified download. Sensor disconnected to conserve battery. Choose Install Update or Cancel within 90 seconds.');
+ // A previous authenticated transfer may already have a matching verified image.
+ const cached=inactive?.bootable&&inactive.hash instanceof Uint8Array&&hex(inactive.hash)===candidate.m.imageHash;
+ const resumeApproved=relayMode()&&sameFirmwareTransfer(resumeRecord)&&resumeRecord.hash===m.imageHash&&resumeRecord.old===candidate.old&&resumeRecord.version===m.version&&cached;
  let install;
-  try{install=resumeApproved||await firmwareDecision({signal:scope?.signal,connected:()=>!s.closed,onReady:choose=>{fwDecision=choose;fwControls();showFirmwareProgress();}});}
+ try{install=resumeApproved||await firmwareDecision({onReady:choose=>{fwDecision=choose;fwControls();showFirmwareProgress();}});}
  finally{fwDecision=null;fwCandidate=null;fwControls();}
- if(!install){fwOperationCancelled=true;fwStatus('Update cancelled. Disconnecting sensor.');return;}
- scope?.check();startFirmwareProgress('install');fwOperation?.phase(1);scope?.setPresentationVisible?.(true);
-  rememberFirmwareTransfer(candidate);
- fwStatus('Connected. Preparing firmware upload…');fwProgress(0);showFirmwareProgress();
- $('fwLocalFiles').hidden=true;$('fwLocalToggle').setAttribute('aria-expanded','false');
+ if(!install){fwOperationCancelled=true;fwStatus('Update cancelled. Sensor remains disconnected.');return;}
+ firmwareActionTitle='Install Sensor Firmware';startFirmwareProgress('install');rememberFirmwareTransfer(candidate);
+ fwProgress(0);showFirmwareProgress();$('fwLocalFiles').hidden=true;$('fwLocalToggle').setAttribute('aria-expanded','false');
  if(!relayMode()&&!realBle.sensorOwned(knownMac(fwId,sensorNames))&&!realBle.hasSensorMigration(knownMac(fwId,sensorNames)))throw Error('Sensor ownership must be verified before installing firmware.');
- // For a compatible relay, close this inspection session before the
- // HTTPS download. If the exact inactive image already exists, no download
- // or even second connection is necessary.
  if(relayMode()){
   const relayId=selectSensorRelay(knownMac(fwId,sensorNames)),version=relayHealthSnapshot(relayId).health?.firmwareVersion;
-  const cached=info.inactive?.bootable&&info.inactive.hash instanceof Uint8Array&&hex(info.inactive.hash)===candidate.m.imageHash;
-  if(version&&!newer('0.1.30',version)&&!cached)return {prepare:candidate};
- }
- const resetError=await uploadFirmware(s,powerIO,candidate);
- return {restart:true,resetError};
- });
- // firmwareSession has disconnected before the post-restart connection.
- if(result?.prepare){
-  fwPreparingDownload=true;fwUploadAbort=new AbortController();fwControls();showFirmwareProgress();
-  fwStatus('Preparing firmware on the relay. Sensor disconnected to conserve battery…');
-   fwTransferProgress(0,'Downloading firmware');
-   try{await relayBle.prepareFirmware(fwId,result.prepare.image,{signal:fwUploadAbort.signal,onStatus:fwStatus,onProgress:p=>{fwTransferProgress(p,'Downloading firmware');fwStatus('Relay firmware download: '+p+'% verified transfer');}});}
-  finally{fwPreparingDownload=false;fwUploadAbort=null;fwControls();}
+  if(version&&!newer('0.1.30',version)&&!cached){
+   fwPreparingDownload=true;fwUploadAbort=new AbortController();fwControls();showFirmwareProgress();
+   fwStatus('Preparing firmware on the relay. Sensor disconnected to conserve battery…');fwTransferProgress(0,'Downloading firmware');
+   try{await relayBle.prepareFirmware(fwId,candidate.image,{signal:fwUploadAbort.signal,onStatus:fwStatus,onProgress:p=>{fwTransferProgress(p,'Downloading firmware');fwStatus('Relay firmware download: '+p+'% verified transfer');}});}
+   finally{fwPreparingDownload=false;fwUploadAbort=null;fwControls();}
    fwOperation?.endMeasurement();
-  fwStatus('Relay download verified. Reconnecting to the sensor for upload…');
-  const resetError=await sensorFirmwareSession((s,read,requestMeasurement,powerIO)=>uploadFirmware(s,powerIO,result.prepare));
-  await verifyRestart(resetError);
- }else if(result?.restart)await verifyRestart(result.resetError);
+  }else if(!cached&&!newer('0.1.24',active.version)){
+   throw Error('Update the relay firmware before installing a sensor update. The sensor now disconnects after 10 seconds without Bluetooth activity.');
+  }
+ }
+ fwStatus('Reconnecting to the sensor for upload…');
+ // uploadFirmware independently rechecks installed hash, pending state and
+ // inactive image before any write, so changes made during the idle gap are safe.
+ const resetError=await sensorFirmwareSession((s,read,requestMeasurement,powerIO)=>uploadFirmware(s,powerIO,candidate));
+ await verifyRestart(resetError);
 }
 async function uploadFirmware(s,powerIO,c){
  const previousPower=await powerIO.readPower();if(previousPower&&!savedPower(knownMac(fwId,sensorNames)))rememberPower(knownMac(fwId,sensorNames),previousPower);
