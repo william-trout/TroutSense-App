@@ -482,7 +482,11 @@ try{
  assert.equal(await page.locator('#relayShowWifiPassword').getAttribute('aria-label'),'Hide Wi-Fi Password');
  await page.locator('#relayShowWifiPassword').click();
  await page.locator('#provisionRelay').click();
- await page.locator('#relaySubmitStatus').getByText(/Phone Bluetooth is not used/).waitFor();
+ const failedSession=page.locator('#bluetoothSessionDialog');
+ await failedSession.getByText(/Phone Bluetooth is not used/).waitFor();
+ assert.equal(await failedSession.getAttribute('data-failed'),'true');
+ await failedSession.getByRole('button',{name:'Close',exact:true}).click();
+ await failedSession.waitFor({state:'hidden'});
  assert.equal(await page.evaluate(()=>window.relayPhoneBtCalls),0);
  assert.equal(cloudPaths.some(p=>p.endsWith('/relay-claims')),false);
  assert.equal(await page.locator('#relayLocalCode').inputValue(),'2345-6789');
