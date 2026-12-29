@@ -13,7 +13,7 @@ function fixture({supported=true,respond=true}={}){
  vm.runInContext(capture,context);
  return {batches,statuses,writes:()=>writes,run:()=>context.capture('sensor',{count:3,onBatch:b=>batches.push(b.seq),onStatus:s=>statuses.push(s)})};
 }
-test('opening diagnostics starts direct capture or reconnects to a relay capture',()=>{assert.match(app,/diagDialog'\)\.showModal\(\);if\(relayMode\(\)\)\{rememberRelayDiagnostic\(\);void run\(\(\)=>captureRelayDiagnostics\(true\)\);\}else void run\(capture\)/);});
+test('opening diagnostics starts a capture, but restoring only reconnects to existing relay work and never replays a direct capture',()=>{assert.match(app,/diagDialog'\)\.showModal\(\);if\(relayMode\(\)\)\{rememberRelayDiagnostic\(\);void run\(\(\)=>captureRelayDiagnostics\(true,!restoring\)\);\}else if\(!restoring\)void run\(capture\)/);assert.match(app,/startIfMissing:startIfMissing&&!history\.get\(t\.id\)\.length/);});
 test('requests each fresh measurement; never counts old snapshot',async()=>{const f=fixture();assert.equal((await f.run()).count,3);assert.deepEqual(f.batches,[42,43,44]);assert.equal(f.writes(),3);assert.match(f.statuses.join(' '),/Requesting fresh/);});
 test('unsupported firmware fails promptly rather than waiting for scheduled measurements',async()=>{const f=fixture({supported:false});await assert.rejects(f.run(),/does not support on-demand/);assert.equal(f.writes(),1);assert.deepEqual(f.batches,[]);});
 test('unresponsive radar retries are bounded and old data is not counted',async()=>{const f=fixture({respond:false});assert.equal((await f.run()).timedOut,true);assert.equal(f.writes(),4);assert.deepEqual(f.batches,[]);});
