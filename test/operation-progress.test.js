@@ -46,3 +46,12 @@ test('single read on a 500 ms fixed-advertising sensor uses a short target, not 
  assert(operationEstimate({operation:'capture',throughRelay:true,connectionSeconds:35,count:1})[0]>4);
  assert(operationEstimate({operation:'capture',throughRelay:true,connectionSeconds:0.5,count:10})[1]>5);
 });
+
+test('four-second sparse sensor estimates account for multiple advertising opportunities, not a legacy window',()=>{
+ assert.deepEqual(operationEstimate({operation:'capture',connectionSeconds:4,throughRelay:true}),[10,8,4]);
+ assert.deepEqual(operationEstimate({operation:'capture',connectionSeconds:4}),[7,5,2]);
+ const removal=operationEstimate({operation:'releaseSensor',connectionSeconds:4,throughRelay:true});
+ assert.equal(removal.reduce((a,b)=>a+b),53);
+ assert(operationEstimate({operation:'capture',connectionSeconds:4,throughRelay:true,count:10})[1]>=25);
+ assert(operationEstimate({operation:'firmwareSession',connectionSeconds:4,firmwareMode:'install',throughRelay:true})[1]>=900);
+});

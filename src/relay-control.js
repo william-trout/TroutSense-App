@@ -101,6 +101,7 @@ export function relayCommands({cloud,relayId,mac,scope=bluetoothScope(),report=(
   check();if(closing)throw cancelError();
   const {jobId}=reply;
   if(!jobId)throw Error('Cloud did not return a relay job ID.');
+  scope?.trackRelayJob({relayId,mac:mac.replace(/:/g,'').toUpperCase(),jobId,session:started?session:null,action,standalone:['control-sample','control-settings','relay-health','relay-restart'].includes(action)});
   const end=Date.now()+(action==='control-sample'&&payload.fast===true?55000:deadlines[action]??35000);let last='',errors=0;
   while(Date.now()<end){
    check();let job;

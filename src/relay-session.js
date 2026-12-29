@@ -13,7 +13,7 @@ export async function withRelayRequestTimeout(fn,ms=8000) {
 }
 const transient=e=>e?.status===503||e?.status===502||e?.status===504||e?.status===429||e?.code==='API_UNAVAILABLE';
 export function relaySessionCommands({cloud,relayId,mac,session,owner,cancelled=()=>false,report=()=>{},
- now=Date.now,sleep=ms=>new Promise(r=>setTimeout(r,ms)),request=withRelayRequestTimeout,confirmRecovery=()=>false}) {
+ now=Date.now,sleep=ms=>new Promise(r=>setTimeout(r,ms)),request=withRelayRequestTimeout,confirmRecovery=()=>false,onJob=()=>{}}) {
  let started=false;
  const check=()=>{if(cancelled())throw new DOMException('Sensor connection cancelled.','AbortError');if(owner!==cloud.active)throw Error('Cloud account changed.');};
  const post=(action,chunks,signal,recoverJobId)=>cloud.sensorExchange(relayId,{sensorMac:mac,session,action,chunks,...(recoverJobId?{recoverJobId}:{})},{signal});
@@ -46,6 +46,7 @@ export function relaySessionCommands({cloud,relayId,mac,session,owner,cancelled=
   }
   const {jobId}=reply;
   if(typeof jobId!=='string'||!jobId)throw Error('Cloud did not return a sensor job ID.');
+  onJob({relayId,mac:mac.replace(/:/g,'').toUpperCase(),jobId,session,action,standalone:false});
   const limit=action==='open'?115000:25000,end=now()+limit;
   let failures=0,recovering=false;
   while(now()<end) {

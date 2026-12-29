@@ -133,3 +133,5 @@ button.tank-color-choice{min-width:0;min-height:50px;padding:4px 1px;font-size:c
 .operation-track::before,.operation-track::after{content:"";position:absolute;top:0;bottom:0;width:2px;background:white;z-index:1;pointer-events:none}
 .operation-track::before{left:var(--phase-one)}.operation-track::after{left:var(--phase-two)}
 .operation-time{margin:6px 0 0;font-size:.88rem}.operation-elapsed{font-size:.82rem}
+
+#bluetoothSessionDialog[data-failed="true"] #bluetoothSessionStatus{color:#934522;font-weight:600}
