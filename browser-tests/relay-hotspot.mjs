@@ -104,7 +104,7 @@ try{
  assert.equal(await page.locator('#relayDiscoveryLabel').isVisible(),false);
  assert.match(await page.locator('#relayDiscoveryHelp').innerText(),/Using Bluetooth on My Relay/);
  await page.locator('#relayDiscoverSensors').click();
- await page.waitForFunction(()=>document.getElementById('relayDiscoverStatus').textContent.includes('Relay scan received; waiting for a sensor'));
+ await page.waitForFunction(()=>document.getElementById('bluetoothSessionDialog').open&&document.getElementById('bluetoothSessionStatus').textContent.includes('Relay scan received; waiting for a sensor'));
  await page.waitForFunction(()=>document.getElementById('relayDiscoveryResults').textContent.includes('AA:BB:CC:DD:EE:FF'));
  assert.ok(requests.includes('GET /relays/'+id+'/nearby'));
  await page.locator('#relayDiscoveryResults').getByRole('button',{name:'Set Up Tank'}).click();
