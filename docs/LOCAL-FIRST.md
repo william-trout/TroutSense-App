@@ -62,7 +62,7 @@ This is NOT ready to publish or flash. Outstanding integration items:
 - An iPhone-only first sensor registration flow, account linking/unlinking, and hardware validation of service-based relay activation.
 - Automatic fallback/local access over the customer's ordinary Wi-Fi LAN,
   including when the relay also has an established Cloud account.
-- Local Restore Settings, diagnostics, firmware updates, local alerts and fully
+- Local diagnostics, firmware updates, local alerts and fully
   coordinated deletion of the phone/relay credential copies when only one device is transferred. Display removal is not
   a device release.
 - Hardware exercise of simultaneous Wi-Fi/AP and BLE, memory, blocking/cancel
@@ -109,3 +109,5 @@ This is NOT ready to publish or flash. Outstanding integration items:
   offline certificate can be replayed after a cold boot; the server blocks old
   registration credentials, but this is not the same as revocation of a copied
   offline signing key. Resetting the relay clears the sensor vault as well.
+
+The protected relay-hosted page now queues a local Restore Settings operation with validated radar interval and empty distance. It persists settings on the relay and applies them to a registered sensor through Bluetooth. This is not yet synchronized automatically with the phone’s primary app settings.
