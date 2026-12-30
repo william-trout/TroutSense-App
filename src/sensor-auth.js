@@ -17,8 +17,8 @@ const validCredential=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
 const load=(storage,mac)=>{try{return JSON.parse(storage.getItem(keyName(mac))||'null');}catch{return null;}};
 const save=(storage,mac,state)=>{storage.setItem(keyName(mac),JSON.stringify(state));};
 function parseStatus(raw){
- const b=bytes(raw);if(!((b.length===102&&b[0]===1)||(b.length===167&&b[0]===2))||b[17]!==4)throw Error('Invalid sensor authorization status.');
- return {challenge:hex(b.slice(1,17)),sensorPublic:hex(b.slice(17,82)),activeNonce:hex(b.slice(82,98)),counter:new DataView(b.buffer,b.byteOffset,b.byteLength).getUint32(98,true),localOwner:b[0]===2?hex(b.slice(102)):null};
+ const b=bytes(raw);if(!((b.length===102&&b[0]===1)||(b.length===167&&(b[0]===2||b[0]===3)))||b[17]!==4)throw Error('Invalid sensor authorization status.');
+ return {version:b[0],challenge:hex(b.slice(1,17)),sensorPublic:hex(b.slice(17,82)),activeNonce:hex(b.slice(82,98)),counter:new DataView(b.buffer,b.byteOffset,b.byteLength).getUint32(98,true),localOwner:b[0]>=2?hex(b.slice(102)):null};
 }
 const zeroOwner='0'.repeat(130);
 async function createOwner(){
@@ -86,15 +86,31 @@ export function sensorAuthorization({url,storage=localStorage,fetcher=fetch,acco
   const clientPublic=hex(await crypto.subtle.exportKey('raw',pair.publicKey));
   const key=hex(await crypto.subtle.digest('SHA-256',join(new TextEncoder().encode('TS-SESSION-1'),secret,fromHex(status.challenge),fromHex(status.sensorPublic),fromHex(clientPublic))));secret.fill(0);
   const action=claim&&!rec?.claimed?'claim':'authorize';
+  const transfer=rec?.transferToken&&rec.resetBoot!==status.sensorPublic&&status.localOwner===zeroOwner&&status.activeNonce==='0'.repeat(32)?{transferToken:rec.transferToken,resetBoot:rec.resetBoot}:{};
   let data;
-  try{data=localReady?{}:await request(action,{sensorMac:mac,...(hasCredential?{credential:rec.credential}:{}),challenge:status.challenge,sensorPublic:status.sensorPublic,clientPublic,...(enroll?{ownerPublic:rec.ownerKey.public}:{}),...(action==='claim'?{ownershipCode:code}:{})});}
+  try{data=localReady?{}:await request(action,{sensorMac:mac,...(hasCredential?{credential:rec.credential}:{}),challenge:status.challenge,sensorPublic:status.sensorPublic,clientPublic,...(enroll?{ownerPublic:rec.ownerKey.public}:{}),...(action==='claim'?{ownershipCode:code,...transfer}:{})});}
   catch(error){if(owner&&!hasCredential&&error.code==='INVALID_SENSOR_OWNERSHIP')throw Error('Sensor authorization is not linked to this Cloud account. Open the app that originally registered the sensor while signed in to this account, then retry.');throw error;}
   if(owner!==currentAccount())throw Error('Cloud account changed. Reconnect to the sensor.');
+  if(data.removalPending){
+   if(status.version<3)throw Error('This sensor needs the transfer-capable firmware before completing deferred removal.');
+   if(!/^[a-f0-9]{128}$/i.test(data.resetSignature??'')||!validCredential(data.transferToken))throw Error('Invalid reset-only authorization response.');
+   // Persist before writing so a dropped ATT response or power failure can
+   // recover on a new boot. A transfer is never represented as registered yet.
+   rec={...rec,transferToken:data.transferToken,resetBoot:status.sensorPublic};
+   save(storage,mac,rec);
+   await send(io,5,join(fromHex(clientPublic),fromHex(data.resetSignature)));
+   const verified=parseStatus(await io.read());
+   if(verified.activeNonce!==status.challenge)throw Error('Sensor rejected the reset authorization.');
+   await session(io,{key,nonce:status.challenge},verified.counter).authorize(0x31,new Uint8Array());
+   const ack=parseStatus(await io.read());
+   if(ack.activeNonce!=='0'.repeat(32)||ack.localOwner!==zeroOwner)throw Error('Sensor did not acknowledge transfer reset.');
+   throw Object.assign(Error('Previous ownership reset. Waiting for the sensor to reboot before registration.'),{code:'SENSOR_TRANSFER_REBOOT'});
+  }
   if(!localReady&&!/^[0-9a-f]{128}$/i.test(data.signature??''))throw Error('Invalid Cloud authorization response.');
   if(enroll){if(!/^[0-9a-f]{128}$/i.test(data.certificate??''))throw Error('Cloud has not enabled offline sensor registration.');rec={...rec,ownerKey:{...rec.ownerKey,certificate:data.certificate}};}
   // Persist the successful Cloud claim before BLE transfer: a failed write can
   // be safely retried using the same high-entropy credential.
-  rec={...rec,...(hasCredential?{credential:rec.credential,claimed:true}:{accountId:owner}),key,nonce:status.challenge};save(storage,mac,rec);if(owner&&!hasCredential)linked.set(mac,owner);
+  rec={...rec,transferToken:undefined,resetBoot:undefined,...(hasCredential?{credential:rec.credential,claimed:true}:{accountId:owner}),key,nonce:status.challenge};save(storage,mac,rec);if(owner&&!hasCredential)linked.set(mac,owner);
   if(localReady||enroll){
    // The certificate is public; the private key signs the fresh challenge.
    // Read after the certificate to flush batched relay transports.
@@ -163,13 +179,16 @@ export function sensorAuthorization({url,storage=localStorage,fetcher=fetch,acco
   const result=await request('release',{sensorMac:mac,...(validCredential(rec.credential)?{credential:rec.credential}:{}),...(removeTank?{removeTank:true}:{})});
   linked.delete(mac);storage.removeItem(keyName(mac));return result;
  }
- // Explicit cloud-only recovery requires the current owner; it does not
- // represent or pretend to verify a physical reset.
- async function releaseCloudOnly(mac){
-  mac=normalized(mac);if(!currentAccount()||!accountRequest)throw Error('Sign in to the Cloud account to remove this sensor.');
-  const result=await accountRequest('release',{sensorMac:mac,removeTank:true});
+ // Remote removal is an authenticated registration action; keep no usable
+ // credential on this installation after the server accepts it.
+ async function requestRelease(mac){
+  mac=normalized(mac);const rec=local(mac);
+  if(!validMac(mac)||(!validCredential(rec?.credential)&&!currentAccount()))throw Error('Use the phone that originally registered the sensor or sign in to its owning account.');
+  const result=await request('request-release',{sensorMac:mac,...(validCredential(rec?.credential)?{credential:rec.credential}:{})});
+  if(!result?.ok)throw Error('Registration service did not confirm removal.');
   linked.delete(mac);storage.removeItem(keyName(mac));return result;
  }
+ async function releaseCloudOnly(mac){return requestRelease(mac);}
  async function exportLocalCredential(mac){
   mac=normalized(mac);const rec=local(mac),owner=rec?.ownerKey;
   if(!validMac(mac)||!owner?.private?.d||!owner.certificate)throw Error('Register or restore this sensor’s offline credential first.');
@@ -177,5 +196,13 @@ export function sensorAuthorization({url,storage=localStorage,fetcher=fetch,acco
   if(d.length!==32||!/^[a-f0-9]{128}$/i.test(owner.certificate))throw Error('Invalid local sensor credential.');
   return {sensorMac:mac,privateKey:hex(d),certificate:owner.certificate};
  }
- return {owns,connect,check,clear,exportLocalCredential,factoryReset,confirmFactoryReset,release,releaseCloudOnly,syncAccount,factoryConfirmed:mac=>!!load(storage,normalized(mac))?.factoryConfirmed,factoryResetPending:mac=>!!load(storage,normalized(mac))?.resetPublic,cleared:mac=>!!load(storage,normalized(mac))?.cleared};
+ return {owns,connect,check,clear,exportLocalCredential,factoryReset,confirmFactoryReset,release,requestRelease,releaseCloudOnly,syncAccount,factoryConfirmed:mac=>!!load(storage,normalized(mac))?.factoryConfirmed,factoryResetPending:mac=>!!load(storage,normalized(mac))?.resetPublic,cleared:mac=>!!load(storage,normalized(mac))?.cleared};
+}
+
+// Allow one verified factory reboot between recipient registration attempts.
+export async function claimWithTransfer(withSession,connect,{report=()=>{},wait=()=>new Promise(r=>setTimeout(r,5000)),check=()=>{}}={}){
+ try{return await withSession(connect);}
+ catch(error){if(error?.code!=='SENSOR_TRANSFER_REBOOT')throw error;}
+ report('Previous ownership reset. Waiting for sensor to restart…');await wait();check();
+ return withSession(connect);
 }

@@ -1,15 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createECDH,createHash,createHmac,generateKeyPairSync,createPublicKey,sign,verify,randomBytes} from 'node:crypto';
-import {sensorAuthorization,commandProof} from '../src/sensor-auth.js';
+import {sensorAuthorization,commandProof,claimWithTransfer} from '../src/sensor-auth.js';
 const mac='123456789ABC',domain=Buffer.from('TS-SENSOR-GRANT-1');
 const keys=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
 const storage=()=>{const m=new Map();return {getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)};};
 function hardware(factoryCapable=true,localCapable=false){
- let privateKey,publicKey,challenge,active,key,last,stage,pending;let ownerPublic=Buffer.alloc(65),candidate=null;
- function reboot(){ownerPublic=Buffer.alloc(65);candidate=null;privateKey=createECDH('prime256v1');publicKey=privateKey.generateKeys();challenge=randomBytes(16);active=Buffer.alloc(16);key=null;last=0;stage=Buffer.alloc(0);pending=null;}
+ let privateKey,publicKey,challenge,active,key,last,stage,pending;let ownerPublic=Buffer.alloc(65),candidate=null,resetOnly=false;
+ function reboot(){resetOnly=false;ownerPublic=Buffer.alloc(65);candidate=null;privateKey=createECDH('prime256v1');publicKey=privateKey.generateKeys();challenge=randomBytes(16);active=Buffer.alloc(16);key=null;last=0;stage=Buffer.alloc(0);pending=null;}
  reboot();
- const io={read:async()=>{const counter=Buffer.alloc(4);counter.writeUInt32LE(last);return Buffer.concat([Buffer.from([localCapable?2:1]),challenge,publicKey,active,counter,...(localCapable?[ownerPublic]:[])]);},write:async input=>{
+ const io={read:async()=>{const counter=Buffer.alloc(4);counter.writeUInt32LE(last);return Buffer.concat([Buffer.from([localCapable===3?3:localCapable?2:1]),challenge,publicKey,active,counter,...(localCapable?[ownerPublic]:[])]);},write:async input=>{
   const b=Buffer.from(input);if(b[1]===0)stage=Buffer.alloc(0);
   assert.equal(b[1],stage.length);stage=Buffer.concat([stage,b.subarray(2)]);
   if(b[0]===3&&stage.length===129){
@@ -17,12 +17,12 @@ function hardware(factoryCapable=true,localCapable=false){
    const message=Buffer.concat([Buffer.from('TS-SENSOR-OWNER-1'),Buffer.from(mac,'hex'),pub]);
    assert(verify('sha256',message,{key:keys.publicKey,dsaEncoding:'ieee-p1363'},stage.subarray(65)));
    candidate=Buffer.from(pub);
-  }else if((b[0]===1||b[0]===4)&&stage.length===129){
+  }else if((b[0]===1||b[0]===4||b[0]===5)&&stage.length===129){
    const cp=stage.subarray(0,65),local=b[0]===4,pub=candidate??ownerPublic;
-   const message=Buffer.concat([domain,Buffer.from(mac,'hex'),challenge,publicKey,cp]);
+   const message=Buffer.concat([b[0]===5?Buffer.from('TS-SENSOR-RESET-1'):domain,Buffer.from(mac,'hex'),challenge,publicKey,cp]);
    const ownerKey=local?createPublicKey({key:{kty:'EC',crv:'P-256',x:pub.subarray(1,33).toString('base64url'),y:pub.subarray(33).toString('base64url')},format:'jwk'}):keys.publicKey;
    assert(verify('sha256',message,{key:ownerKey,dsaEncoding:'ieee-p1363'},stage.subarray(65)));
-   if(local){ownerPublic=Buffer.from(pub);candidate=null;}
+   if(local){ownerPublic=Buffer.from(pub);candidate=null;}resetOnly=b[0]===5;
    key=createHash('sha256').update(Buffer.concat([Buffer.from('TS-SESSION-1'),privateKey.computeSecret(cp),challenge,publicKey,cp])).digest();
    active=challenge;challenge=randomBytes(16);last=0;
   }else if(b[0]===2&&stage.length===39){
@@ -31,7 +31,7 @@ function hardware(factoryCapable=true,localCapable=false){
   }
  }};
  function check(target,payload){
-  if(!pending||!key)return false;
+  if(!pending||!key||(resetOnly&&target!==0x31))return false;
   const p=pending;pending=null;
   const h=p.subarray(0,7),counter=h.readUInt32LE(3);
   if(h[0]!==target||h.readUInt16LE(1)!==payload.length||counter<=last)return false;
@@ -113,4 +113,38 @@ test('v2 registration issues an offline certificate, then authorizes a new ECDH 
  assert.equal(calls,1);
  await offline.factoryReset(mac,hw.io);hw.reboot();await offline.confirmFactoryReset(mac,hw.io);
  assert.equal(calls,1);
+});
+
+test('recipient registration resets previous ownership and retries after a fresh boot',async()=>{
+ const hw=hardware(true,3),store=storage();
+ let pending=true,calls=0,resetBoot,credential;const token='aa'.repeat(32);
+ const sig=(domain,p)=>sign('sha256',Buffer.concat([Buffer.from(domain),Buffer.from(mac,'hex'),Buffer.from(p.challenge,'hex'),Buffer.from(p.sensorPublic,'hex'),Buffer.from(p.clientPublic,'hex')]),{key:keys.privateKey,dsaEncoding:'ieee-p1363'}).toString('hex');
+ const fetcher=async(url,opts)=>{
+  const p=JSON.parse(opts.body);calls++;
+  assert(url.endsWith('/claim'));assert.equal(p.ownershipCode,'TEST-CODE');credential??=p.credential;assert.equal(p.credential,credential);
+  if(pending){
+   if(!p.transferToken){resetBoot=p.sensorPublic;return Response.json({removalPending:true,resetSignature:sig('TS-SENSOR-RESET-1',p),transferToken:token});}
+   assert.equal(p.transferToken,token);assert.equal(p.resetBoot,resetBoot);assert.notEqual(p.sensorPublic,resetBoot);pending=false;
+  }
+  const certMessage=Buffer.concat([Buffer.from('TS-SENSOR-OWNER-1'),Buffer.from(mac,'hex'),Buffer.from(p.ownerPublic,'hex')]);
+  return Response.json({signature:sig('TS-SENSOR-GRANT-1',p),certificate:sign('sha256',certMessage,{key:keys.privateKey,dsaEncoding:'ieee-p1363'}).toString('hex'),transferCompleted:true});
+ };
+ const auth=sensorAuthorization({url:'https://test.invalid',storage:store,fetcher});
+ const session=await claimWithTransfer(fn=>fn(hw.io),io=>auth.connect(io,mac,{claim:true,code:'TEST-CODE'}),{wait:async()=>{assert(!auth.owns(mac));hw.reboot();}});
+ assert.equal(calls,2);assert.equal(pending,false);assert(auth.owns(mac));
+ const payload=Uint8Array.of(1,15,5,30);await session.authorize(0x15,payload);assert(hw.check(0x15,payload));
+});
+test('old phone remote removal uses its registration credential, not sensor availability or account',async()=>{
+ const hw=hardware(true,3),store=storage();let credential,requested=false;
+ const fetcher=async(url,opts)=>{
+  const p=JSON.parse(opts.body);if(url.endsWith('/request-release')){assert.equal(p.credential,credential);requested=true;return Response.json({ok:true,removalPending:true});}
+  credential=p.credential;
+  const msg=Buffer.concat([domain,Buffer.from(mac,'hex'),Buffer.from(p.challenge,'hex'),Buffer.from(p.sensorPublic,'hex'),Buffer.from(p.clientPublic,'hex')]);
+  const cert=Buffer.concat([Buffer.from('TS-SENSOR-OWNER-1'),Buffer.from(mac,'hex'),Buffer.from(p.ownerPublic,'hex')]);
+  const s=m=>sign('sha256',m,{key:keys.privateKey,dsaEncoding:'ieee-p1363'}).toString('hex');
+  return Response.json({signature:s(msg),certificate:s(cert)});
+ };
+ const auth=sensorAuthorization({url:'https://test.invalid',storage:store,fetcher});
+ await auth.connect(hw.io,mac,{claim:true,code:'TEST-CODE'});assert(auth.owns(mac));
+ assert.equal((await auth.requestRelease(mac)).removalPending,true);assert(requested);assert(!auth.owns(mac));
 });

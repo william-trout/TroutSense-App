@@ -1,4 +1,4 @@
-import {AUTH_SERVICE,AUTH_STATUS,AUTH_CONTROL,sensorAuthorization} from './sensor-auth.js';
+import {AUTH_SERVICE,AUTH_STATUS,AUTH_CONTROL,sensorAuthorization,claimWithTransfer} from './sensor-auth.js';
 import {tankRangeConfig} from './detector.js';
 import {powerTransport,legacyPower,powerForSensor} from './power-settings.js';
 import {decodeAdvertisedVersion} from './device-versions.js';
@@ -152,7 +152,7 @@ async function diagSession(id,fn,onStatus=()=>{},cancelled=()=>false){
  return await fn({...io,requestMeasurement:measurementRequest(io.read,io.write,cancelled)});
  }finally{scope?.finishing();await off();if(device.gatt?.connected)device.gatt.disconnect();}
 }
-export async function claimSensor(id,mac,code,onStatus){return diagSession(id,io=>sensorAuth.connect(io.authIO,mac,{code,claim:true}),onStatus);}
+export async function claimSensor(id,mac,code,onStatus){return claimWithTransfer(fn=>diagSession(id,io=>fn(io.authIO),onStatus),io=>sensorAuth.connect(io,mac,{code,claim:true}),{report:onStatus,check:()=>bluetoothScope()?.check()});}
 export async function releaseSensor(id,mac,onStatus){
  if(!sensorAuth?.owns(mac))return;
  if(!sensorAuth.factoryConfirmed(mac)){

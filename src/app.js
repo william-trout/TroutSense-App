@@ -1,3 +1,4 @@
+import {relayRegistration} from './relay-registration.js';
 import {CloudMonitor} from './cloud-monitor.js';
 import {setupAppUpdates} from './app-updates.js';
 import {refreshAfterPending} from './foreground-refresh.js';
@@ -31,7 +32,7 @@ import {removeRelaySensor} from './relay-removal.js';
 import {ownershipCode} from './relay-secure.js';
 import {createOperationProgress,operationEstimate,paintOperationProgress} from './operation-progress.js';
 import {installOwnershipInputMask} from './ownership-input.js';
-import {sensorAuthorization} from './sensor-auth.js';
+import {sensorAuthorization,claimWithTransfer} from './sensor-auth.js';
 import {relayDiscoveryMessage} from './relay-discovery.js';
 import {relaySessionCommands,withRelayRequestTimeout} from './relay-session.js';
 import {relayRequired} from './relay-routing.js';
@@ -148,10 +149,10 @@ const cloudMonitor=realAccountMode?new CloudMonitor(new LiveDemoApi(deployment),
 const relayPresenceKey='troutsense.relay-presence';
 function cachedRelayPresence(){try{return JSON.parse(localStorage.getItem(relayPresenceKey)||'false')===true;}catch{return false;}}
 function persistRelayPresence(present){try{localStorage.setItem(relayPresenceKey,JSON.stringify(present));}catch{}}
-function relayMode(){return relayRequired({realAccountMode,demoMode,cached:cachedRelayPresence(),registry:cloudView?.relays,account:demoCloud?.account?.relayIds});}
+function relayMode(){return relayRequired({realAccountMode,demoMode,cached:cachedRelayPresence(),registry:cloudView?.relays,account:demoCloud?.account?.relayIds,local:relays.some(r=>r.localRegistered)});}
 function relayHandle(mac){if(!mac)return '';const id=mac.toUpperCase();sensorNames[id]={...sensorNames[id],pairName:'XM126 - '+id};return id;}
 function selectSensorRelay(mac){
- if(!demoCloud?.signedIn)throw Error('Sign in to the Cloud account to use your relay.');
+ if(!demoCloud?.signedIn){if(relays.some(r=>r.localRegistered))throw Error('Open Local Relay Wi-Fi to use your registered relay.');throw Error('Sign in to the Cloud account to use your relay.');}
  const available=registeredDiscoveryRelays().filter(r=>demoCloud.owned(r.relayId));
  if(!available.length)throw Error('Relay registry unavailable. Refresh My Relays. Phone Bluetooth will not be used.');
  const t=cloudView?.tanks?.find(t=>sameRelaySensor(t.sensorMac,mac));
@@ -552,7 +553,9 @@ function renderRelays(){
  $('localRelayAccess').hidden=demoMode;
  $('refreshRelayRegistry').hidden=!realAccountMode||!demoCloud?.signedIn;
  if(!relays.length&&!cloudView?.relays.length)root.append(el('p',realAccountMode?'No relays configured. Add a relay by Wi-Fi or use Bluetooth discovery on supported devices.':'No relays configured. Start Bluetooth Scan to find a relay.','muted'));
- for(const r of relays){if(cloudView?.relays.some(c=>c.relayId===r.id))continue;const card=el('article',null,'tank');card.append(el('strong',r.name),el('p','Assigned Tanks: '+(tanks.filter(t=>r.tankIds.includes(t.id)).map(t=>t.name).join(', ')||'None')),el('p',demoMode?(r.provisioned?(demo.relayOnline?'Online · Simulated Wi-Fi':'Offline · Simulated Wi-Fi'):'Not Provisioned · Simulated'):(r.wifiIp?'Wi-Fi Verified · '+r.wifiIp:'Not Provisioned')+' · Phone Monitoring Continues','muted'));card.append(el('p',demoMode?(demoCloud.registered(r.id)?(demoCloud.owned(r.id)?'Cloud: Registered':'Cloud: Registered · Sign In to View'):'Cloud: Not Registered'):pendingRelayCloudStatus(r,{available:realAccountMode,signedIn:!!demoCloud?.signedIn,owned:!!demoCloud?.owned(r.id),monitoring:!!cloudMonitor?.available}),'muted'));const actions=el('div',null,'actions');actions.append(button('Setup',()=>openRelay(r.id)));if(demoMode&&demoCloud.owned(r.id)){const h=demoCloud.relayState(r.id)?.health;if(h)card.append(el('small','Firmware: '+h.firmwareVersion+' · Last Cloud Contact: '+demoAge(h.lastCloudContact??demoCloud.relayState(r.id)?.lastSeen),'tank-meta'));}if(canViewRelayHealth(r.id))actions.append(button('Health',()=>openRelayHealth(r.id)));card.append(actions);root.append(card);}
+ for(const r of relays){if(cloudView?.relays.some(c=>c.relayId===r.id))continue;
+ if(!demoMode&&r.localRegistered){const card=el('article',null,'tank');card.append(el('strong',r.name??'My Relay'),el('p','Local relay · '+(r.registrationStatus??'registered')),el('p','Readings via relay Wi-Fi · Cloud reporting off','muted'));const actions=el('div',null,'actions');actions.append(button('Local Relay Wi-Fi',()=>$('localRelayAccess').click()));card.append(actions);root.append(card);continue;}
+ const card=el('article',null,'tank');card.append(el('strong',r.name),el('p','Assigned Tanks: '+(tanks.filter(t=>r.tankIds.includes(t.id)).map(t=>t.name).join(', ')||'None')),el('p',demoMode?(r.provisioned?(demo.relayOnline?'Online · Simulated Wi-Fi':'Offline · Simulated Wi-Fi'):'Not Provisioned · Simulated'):(r.wifiIp?'Wi-Fi Verified · '+r.wifiIp:'Not Provisioned')+' · Phone Monitoring Continues','muted'));card.append(el('p',demoMode?(demoCloud.registered(r.id)?(demoCloud.owned(r.id)?'Cloud: Registered':'Cloud: Registered · Sign In to View'):'Cloud: Not Registered'):pendingRelayCloudStatus(r,{available:realAccountMode,signedIn:!!demoCloud?.signedIn,owned:!!demoCloud?.owned(r.id),monitoring:!!cloudMonitor?.available}),'muted'));const actions=el('div',null,'actions');actions.append(button('Setup',()=>openRelay(r.id)));if(demoMode&&demoCloud.owned(r.id)){const h=demoCloud.relayState(r.id)?.health;if(h)card.append(el('small','Firmware: '+h.firmwareVersion+' · Last Cloud Contact: '+demoAge(h.lastCloudContact??demoCloud.relayState(r.id)?.lastSeen),'tank-meta'));}if(canViewRelayHealth(r.id))actions.append(button('Health',()=>openRelayHealth(r.id)));card.append(actions);root.append(card);}
  for(const r of cloudView?.relays??[]){const card=el('article',null,'tank');card.append(el('strong',r.name??'My Relay'),el('p','Assigned Tanks: '+(cloudView.tanks.filter(t=>r.tankIds.includes(t.id)).map(t=>t.name).join(', ')||'None')),el('p',r.releasePending?'Factory reset pending. If already reset, select Reconnect Relay.':r.lastSeen?'Last Cloud Contact: '+new Date(r.lastSeen).toLocaleString():'Cloud: Registered · Waiting for first relay contact','muted'));const actions=el('div',null,'actions');actions.append(button('Setup',()=>relays.some(local=>local.id===r.relayId)?openRelay(r.relayId):openCloudRelay(r)),button('Health',()=>openRelayHealth(r.relayId)));if(realAccountMode&&demoCloud?.signedIn&&demoCloud.owned(r.relayId)&&(r.releasePending||!r.lastSeen||Date.now()-Number(new Date(r.lastSeen))>15*60000))actions.append(button('Reconnect Relay',()=>openNetworkRelay()));card.append(actions);root.append(card);}
  for(const [id,d] of nearbyRelays){const card=el('article',null,'tank scan-device'),r=relays.find(x=>x.id===id),shared=!demoMode&&cloudView?.relays.find(x=>x.relayId===id);card.append(el('strong',relayName(id)),el('small',(demoMode?'Virtual Relay':'Relay')+' · '+(d.rssi??'—')+' dBm','tank-meta'));if(shared||r)card.append(el('p','Already Defined As '+(shared?.name??r?.name??'My Relay'),'assigned'));else if(!demoMode&&demoCloud?.account?.relayIds?.includes(id))card.append(el('p','Already Registered to Your Cloud Account','assigned'));else card.append(button('Add Relay',()=>openRelay(id)));near.append(card);}
  renderCloud();
@@ -630,9 +633,25 @@ function openNetworkRelay(){
  if(demoCloud?.signedIn&&!linked)void networkRelayAction(findNetworkRelays);
 }
 $('addRelayHotspot').onclick=openNetworkRelay;
-const localRelayDialog=$('localRelayDialog'),localRelayFields=['localRelayCode','localRelayPasswordValue','localSensorMac','localRelayTicket','localRelayBundle'];
+const localRegistration=relayRegistration({url:deployment.cloudUrl});
+const localRelayDialog=$('localRelayDialog'),localRelayFields=['localRelaySetupId','localRelayCode','localRelayPasswordValue','localSensorMac','localRelayTicket','localRelayBundle'];
 function closeLocalRelay(){for(const id of localRelayFields)$(id).value='';$('localRelayStatus').textContent='';localRelayDialog.close();}
-$('localRelayAccess').onclick=()=>{for(const id of localRelayFields)$(id).value='';$('localRelayStatus').textContent='';localRelayDialog.showModal();};
+function renderLocalRegistrations(){
+ const root=$('localRegisteredRelays');root.replaceChildren();
+ for(const row of relays.filter(r=>r.localRegistered&&localRegistration.registered(r.id))){
+  const card=el('article',null,'tank');card.append(el('strong',row.name??'My Relay'),el('p',row.id+' · '+(row.registrationStatus??'registered')));
+  card.append(button('Check registration',async()=>{try{const result=await localRegistration.status(row.id);row.registrationStatus=result.status;save('relays',relays);renderLocalRegistrations();}catch(e){$('localRelayStatus').textContent=e.message;}}),
+   button('Remove Relay',async()=>{if(!confirm('Request removal of this relay even if it is unavailable? The next owner will need to reset it and register again.'))return;try{const result=await localRegistration.remove(row.id);relays=relays.filter(r=>r.id!==row.id);save('relays',relays);renderLocalRegistrations();renderRelays();$('localRelayStatus').textContent='Removal pending. The next owner may reset and register the relay.';}catch(e){$('localRelayStatus').textContent=e.message;}}));
+  root.append(card);
+ }
+}
+$('localRelayRegister').onclick=async()=>{const b=$('localRelayRegister');if(b.disabled)return;b.disabled=true;
+ try{const result=await localRegistration.claim($('localRelaySetupId').value,$('localRelayCode').value);
+  const previous=relays.find(r=>r.id===result.relayId);relays=[...relays.filter(r=>r.id!==result.relayId),{...previous,id:result.relayId,name:previous?.name??'My Relay',tankIds:previous?.tankIds??[],localRegistered:true,registrationStatus:result.status}];save('relays',relays);
+  renderLocalRegistrations();renderRelays();$('localRelayStatus').textContent=result.status==='registered'?'Relay registered. Connect to its protected Wi-Fi.':'Registration accepted. Wait for the relay to restart in protected local-monitoring mode.';
+ }catch(e){$('localRelayStatus').textContent=e.message;}finally{b.disabled=false;}
+};
+$('localRelayAccess').onclick=()=>{for(const id of localRelayFields)$(id).value='';$('localRelayStatus').textContent='';renderLocalRegistrations();localRelayDialog.showModal();};
 $('localRelayClose').onclick=closeLocalRelay;
 localRelayDialog.addEventListener('cancel',e=>{e.preventDefault();closeLocalRelay();});
 $('localRelayPassword').onclick=async()=>{try{$('localRelayPasswordValue').value=await hotspotPassword($('localRelayCode').value);$('localRelayStatus').textContent='Connect to the protected relay Wi-Fi.';}catch(e){$('localRelayStatus').textContent=e.message;}};
@@ -807,7 +826,7 @@ $('relaySensorForm').onsubmit=e=>{e.preventDefault();void run(async()=>{
    await relaySensorAuth.syncAccount([mac]);checkCancelled();
    if(!relaySensorAuth.owns(mac))await relaySensorAuth.check(mac,code);
    checkCancelled();assertSensorAccount(owner);
-   await bluetoothAction('Verify Sensor Ownership','sensor',scope=>relaySensorSession(relayId,mac,io=>relaySensorAuth.connect(io,mac,{code,claim:!relaySensorAuth.owns(mac)}),m=>{report(m);scope.report(m);},()=>cancelled||scope.signal.aborted,()=>scope.ready()),{operation:'claimSensor',throughRelay:true,expectedSeconds:expectedSensorConnectionSeconds(mac)});
+   await bluetoothAction('Verify Sensor Ownership','sensor',scope=>claimWithTransfer(fn=>relaySensorSession(relayId,mac,fn,m=>{report(m);scope.report(m);},()=>cancelled||scope.signal.aborted,()=>scope.ready()),io=>relaySensorAuth.connect(io,mac,{code,claim:!relaySensorAuth.owns(mac)}),{report:m=>{report(m);scope.report(m);},check:()=>{checkCancelled();scope.check();}}),{operation:'claimSensor',throughRelay:true,expectedSeconds:expectedSensorConnectionSeconds(mac)});
    checkCancelled();assertSensorAccount(owner);
    const linked=await demoCloud.sensorOwnership('link',{sensorMac:mac});
    if(!linked.owned)throw Error('The sensor ownership is not linked to this Cloud account.');
@@ -846,7 +865,7 @@ function renderRelayDiscovery(){
   relayDiscoveryData=null;$('relayDiscoveryResults').replaceChildren();$('relayDiscoverStatus').textContent='';
  }
  $('relayDiscoveryLabel').hidden=available.length<2;
- $('relayDiscoveryHelp').textContent=!signedIn?'Connect to Cloud to find and claim sensors through your relay.':available.length===1?'Using Bluetooth on '+(available[0].name??relayName(available[0].relayId))+'.':available.length?'Choose a relay to find sensors in its Bluetooth range.':phoneIsIOS()&&!registered.length?'Add a relay for sensor discovery on iPhone or iPad.':'Waiting for the registered relay list.';
+ $('relayDiscoveryHelp').textContent=!signedIn&&relays.some(r=>r.localRegistered)?'Use Local Relay Wi-Fi to view registered sensors.':!signedIn?'Connect to Cloud to find and claim sensors through your relay.':available.length===1?'Using Bluetooth on '+(available[0].name??relayName(available[0].relayId))+'.':available.length?'Choose a relay to find sensors in its Bluetooth range.':phoneIsIOS()&&!registered.length?'Add a relay for sensor discovery on iPhone or iPad.':'Waiting for the registered relay list.';
  $('relayDiscoverSensors').hidden=!available.length;
  $('relayDiscoverSensors').disabled=discoveryBusy||!available.length;
  select.disabled=discoveryBusy;
@@ -1424,6 +1443,10 @@ $('removeRelay').onclick=()=>run(async()=>{
   }finally{relaySetupBusy=false;}
   return;
  }
+ if(!demoMode&&localRegistration.registered(editingRelay)){
+  if(relaySetupBusy||!confirm('Request removal of this registered relay? It can be reset and registered by its next owner.'))return;
+  await localRegistration.remove(editingRelay);relays=relays.filter(r=>r.id!==editingRelay);save('relays',relays);clearRelaySecrets();$('relayDialog').close();renderRelays();renderTanks();status('Relay removal pending.');return;
+ }
  if(realAccountMode&&relays.find(r=>r.id===editingRelay)?.cloudCredentialReady)throw Error('Sign in to the relay’s Cloud account before removing it, so its ownership code can be released.');
  if(liveDemo&&demoCloud.owned(editingRelay)){
  if(relaySetupBusy||!confirm('Release this virtual relay from the Cloud account? Its original ownership code can be reused for the same relay. Tank settings will be retained.'))return;
@@ -1692,7 +1715,7 @@ async function configureTankRadar(t,expected,{restore=false}={}){
  }catch(e){return 'Radar range not verified: '+(e.message??String(e))+' Use Apply/Restore Settings in Tank Setup to retry.';}
  finally{powerBusy=false;powerControls();scanActive=ble.isScanning();autoAttempted=false;updateScanButton();void autoMonitor();}
 }
-function openEditor(t=null,id='',{restoring=false}={}){remoteTankEdit=t&&cloudView?.tanks.includes(t)?cloudEditSnapshot(t.id):null;if(!t&&!id)throw Error('Scan for a sensor first');editingSensor=remoteTankEdit?cloudSensorHandle(t):t?aliases[t.id]??'':id;const f=$('tankForm');dialogStatus();f.elements.id.value=t?.id??'';f.elements.name.value=t?.name??'';colorEdited=!!t;setColorChoice(tankColorKey(t));f.elements.full.value=t?String(+(t.fullMm/25.4).toFixed(4)):'1.5';f.elements.empty.value=t?String(+(t.emptyMm/25.4).toFixed(4)):demoMode?'10':'';$('emptyCaptureStatus').textContent='';$('setupSensor').textContent=(remoteTankEdit?'Cloud tank · ':demoMode?'Virtual · ':'')+sensorIdentityLabel(editingSensor,t?.sensorMac||tankMacs[t?.id]);$('removeTank').hidden=!t;$('removeTankCloudOnly').hidden=!(t&&cloudTankRemovalEdit(t.id));$('sensorOwnershipCode').value='';$('sensorOwnershipField').hidden=demoMode||realBle.sensorOwned(t?.sensorMac||tankMacs[t?.id]||knownMac(editingSensor,sensorNames));$('tankDiagnostics').hidden=!t;$('tankFirmware').hidden=!t||demoMode;$('tankCloudAccount').open=false;$('tankInitialCalibration').open=!t;$('tankRelaySetup').open=false;resetPowerEditor(t);renderAccountPanels();renderTankRelayChoices(t?.id??'',true);$('editor').showModal();if(!t&&!demoMode&&!restoring)captureEmptyDistance();}
+function openEditor(t=null,id='',{restoring=false}={}){remoteTankEdit=t&&cloudView?.tanks.includes(t)?cloudEditSnapshot(t.id):null;if(!t&&!id)throw Error('Scan for a sensor first');editingSensor=remoteTankEdit?cloudSensorHandle(t):t?aliases[t.id]??'':id;const f=$('tankForm');dialogStatus();f.elements.id.value=t?.id??'';f.elements.name.value=t?.name??'';colorEdited=!!t;setColorChoice(tankColorKey(t));f.elements.full.value=t?String(+(t.fullMm/25.4).toFixed(4)):'1.5';f.elements.empty.value=t?String(+(t.emptyMm/25.4).toFixed(4)):demoMode?'10':'';$('emptyCaptureStatus').textContent='';$('setupSensor').textContent=(remoteTankEdit?'Cloud tank · ':demoMode?'Virtual · ':'')+sensorIdentityLabel(editingSensor,t?.sensorMac||tankMacs[t?.id]);$('removeTank').hidden=!t;$('removeTankCloudOnly').hidden=!(t&&!demoMode&&(cloudTankRemovalEdit(t.id)||relaySensorAuth.owns(t.sensorMac||tankMacs[t.id])));$('sensorOwnershipCode').value='';$('sensorOwnershipField').hidden=demoMode||realBle.sensorOwned(t?.sensorMac||tankMacs[t?.id]||knownMac(editingSensor,sensorNames));$('tankDiagnostics').hidden=!t;$('tankFirmware').hidden=!t||demoMode;$('tankCloudAccount').open=false;$('tankInitialCalibration').open=!t;$('tankRelaySetup').open=false;resetPowerEditor(t);renderAccountPanels();renderTankRelayChoices(t?.id??'',true);$('editor').showModal();if(!t&&!demoMode&&!restoring)captureEmptyDistance();}
 $('tankForm').onsubmit=async e=>{e.preventDefault();try{const f=e.currentTarget.elements,list=remoteTankEdit?.tanks??tanks,old=list.find(x=>x.id===f.id.value),id=old?.id??crypto.randomUUID();
  const color=$('tankColorValue').value;if(!Object.hasOwn(TANK_COLORS,color)){status('Choose a Tank Color.');return;}
  const t={...old,...(validRadarMinutes(powerCurrentRadar)?{radarMinutes:powerCurrentRadar}:{}),id,name:f.name.value.trim(),color,fullMm:+f.full.value*25.4,emptyMm:+f.empty.value*25.4,alert:old?.alert??{...DEFAULT_ALERT}};
@@ -1706,7 +1729,7 @@ $('tankForm').onsubmit=async e=>{e.preventDefault();try{const f=e.currentTarget.
    powerBusy=true;powerControls();
    try{
     let transport=editingSensor;
-    if(relayMode()){await relaySensorAuth.syncAccount([mac]);await relaySensorSession(selectSensorRelay(mac),mac,io=>relaySensorAuth.connect(io,mac,{code,claim:!relaySensorAuth.owns(mac)}),status);}
+    if(relayMode()){await relaySensorAuth.syncAccount([mac]);await claimWithTransfer(fn=>relaySensorSession(selectSensorRelay(mac),mac,fn,status),io=>relaySensorAuth.connect(io,mac,{code,claim:!relaySensorAuth.owns(mac)}),{report:status});}
     else if(!ble.native){const chosen=await ble.pairDiagnostics();if(sensorMac(chosen.name)!==mac)throw Error('Select the assigned sensor. Nothing was changed.');transport=chosen.id;onDevice({...chosen,paired:true,reading:null});}
     if(!relayMode()){status('Verifying sensor ownership…');await realBle.claimSensor(transport,mac,code,status);}
     editingSensor=transport;$('sensorOwnershipCode').value='';$('sensorOwnershipField').hidden=true;
@@ -1762,17 +1785,26 @@ async function finishRemoteTankRemoval(edit,receipt){
  if(cloudView?.tanks.some(t=>t.id===id))await refreshAfterPending(()=>remoteRefresh,refreshRemoteCloud);
 }
 $('removeTankCloudOnly').onclick=()=>run(async()=>{
- if(tankRemovalBusy||!realAccountMode||!demoCloud?.signedIn)return;
+ if(tankRemovalBusy||demoMode)return;
  requireCaptureTransportIdle();
- const edit=cloudTankRemovalEdit($('tankForm').elements.id.value);if(!edit)throw Error('Refresh Cloud settings before removing this sensor.');
- const t=edit.tanks.find(t=>t.id===edit.id);if(!t)return;
- if(!confirm('Remove '+t.name+' from Cloud without a physical factory reset? This releases its ownership code and removes account settings and relay assignments. If transferring the sensor, disconnect and reconnect its power before handing it over. Physical sensor settings are not erased.'))return;
+ const id=$('tankForm').elements.id.value,edit=cloudTankRemovalEdit(id);
+ const t=edit?.tanks.find(t=>t.id===id)??tanks.find(x=>x.id===id);
+ const mac=t?.sensorMac||tankMacs[id];if(!mac)throw Error('Sensor identity is missing.');
+ if(!confirm('Request removal of '+t.name+' without connecting to the sensor? The registration service will reserve the ownership code until the next owner resets the sensor. Your local credential will be deleted.'))return;
  tankRemovalBusy=true;$('removeTank').disabled=true;$('removeTankCloudOnly').disabled=true;
  try{
-  status('Releasing sensor from Cloud…');
-  const result=await relaySensorAuth.releaseCloudOnly(t.sensorMac);
-  await finishRemoteTankRemoval(edit,result);
-  remoteTankEdit=null;$('editor').close();status('Tank removed from Cloud. Physical sensor reset was not verified.');
+  status('Requesting device removal…');
+  const result=await relaySensorAuth.requestRelease(mac);
+  if(edit&&result.tankRemoved)await finishRemoteTankRemoval(edit,result);
+  else{
+   // The registration service already removed account settings when linked.
+   // Do not send a stale configuration write for a newly registered owner.
+   const owner=tankCloudOwners[id]??demoCloud?.active;
+   if(owner)tankSyncQueues[owner]=(tankSyncQueues[owner]??[]).filter(op=>op.id!==id);
+   tanks=tanks.filter(x=>x.id!==id);delete aliases[id];delete tankMacs[id];delete readings[id];delete states[id];delete tankCloudOwners[id];history.delete(id);
+   relays=relays.map(r=>({...r,tankIds:r.tankIds.filter(x=>x!==id)}));save('relays',relays);syncStorage();persist();renderTanks();renderDevices();
+  }
+  remoteTankEdit=null;$('editor').close();status(result.removalPending?'Removal pending. The next owner can complete reset and registration.':'Tank removed.');
  }finally{tankRemovalBusy=false;$('removeTank').disabled=false;$('removeTankCloudOnly').disabled=false;}
 });
 $('removeTank').onclick=()=>run(async()=>{
