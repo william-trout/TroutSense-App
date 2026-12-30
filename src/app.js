@@ -36,7 +36,7 @@ import {relayDiscoveryMessage} from './relay-discovery.js';
 import {relaySessionCommands,withRelayRequestTimeout} from './relay-session.js';
 import {relayRequired} from './relay-routing.js';
 import {createRelayTransport,relayCommands} from './relay-control.js';
-import {hotspotPassword,verifyHotspotTicket,buildHotspotPackage,factoryHotspotPassword,factoryTicket,parseFactoryDiscovery,factorySession,factoryWifiPackage,verifyFactoryWifi,factoryClaimPackage} from './relay-hotspot.js';
+import {hotspotPassword,verifyHotspotTicket,buildHotspotPackage,buildLocalSensorPackage,factoryHotspotPassword,factoryTicket,parseFactoryDiscovery,factorySession,factoryWifiPackage,verifyFactoryWifi,factoryClaimPackage} from './relay-hotspot.js';
 import {hex,unhex,imageState,newer,validateManifest,verifyImage,MODEL} from './smp.js';
 import {requestFirmwareRestart,reconnectFirmware,verifyAndConfirmFirmware,firmwareDecision} from './firmware-update.js';
 import {createDemo,DEMO_INTERVAL,DEMO_MINUTES_PER_STEP} from './demo.js';
@@ -549,6 +549,7 @@ function renderRelays(){
  updateDashboardPanels();
  const root=$('relays'),near=$('relayDevices');root.replaceChildren();near.replaceChildren();
  $('addRelayHotspot').hidden=!realAccountMode;
+ $('localRelayAccess').hidden=demoMode;
  $('refreshRelayRegistry').hidden=!realAccountMode||!demoCloud?.signedIn;
  if(!relays.length&&!cloudView?.relays.length)root.append(el('p',realAccountMode?'No relays configured. Add a relay by Wi-Fi or use Bluetooth discovery on supported devices.':'No relays configured. Start Bluetooth Scan to find a relay.','muted'));
  for(const r of relays){if(cloudView?.relays.some(c=>c.relayId===r.id))continue;const card=el('article',null,'tank');card.append(el('strong',r.name),el('p','Assigned Tanks: '+(tanks.filter(t=>r.tankIds.includes(t.id)).map(t=>t.name).join(', ')||'None')),el('p',demoMode?(r.provisioned?(demo.relayOnline?'Online · Simulated Wi-Fi':'Offline · Simulated Wi-Fi'):'Not Provisioned · Simulated'):(r.wifiIp?'Wi-Fi Verified · '+r.wifiIp:'Not Provisioned')+' · Phone Monitoring Continues','muted'));card.append(el('p',demoMode?(demoCloud.registered(r.id)?(demoCloud.owned(r.id)?'Cloud: Registered':'Cloud: Registered · Sign In to View'):'Cloud: Not Registered'):pendingRelayCloudStatus(r,{available:realAccountMode,signedIn:!!demoCloud?.signedIn,owned:!!demoCloud?.owned(r.id),monitoring:!!cloudMonitor?.available}),'muted'));const actions=el('div',null,'actions');actions.append(button('Setup',()=>openRelay(r.id)));if(demoMode&&demoCloud.owned(r.id)){const h=demoCloud.relayState(r.id)?.health;if(h)card.append(el('small','Firmware: '+h.firmwareVersion+' · Last Cloud Contact: '+demoAge(h.lastCloudContact??demoCloud.relayState(r.id)?.lastSeen),'tank-meta'));}if(canViewRelayHealth(r.id))actions.append(button('Health',()=>openRelayHealth(r.id)));card.append(actions);root.append(card);}
@@ -629,6 +630,15 @@ function openNetworkRelay(){
  if(demoCloud?.signedIn&&!linked)void networkRelayAction(findNetworkRelays);
 }
 $('addRelayHotspot').onclick=openNetworkRelay;
+const localRelayDialog=$('localRelayDialog'),localRelayFields=['localRelayCode','localRelayPasswordValue','localSensorMac','localRelayTicket','localRelayBundle'];
+function closeLocalRelay(){for(const id of localRelayFields)$(id).value='';$('localRelayStatus').textContent='';localRelayDialog.close();}
+$('localRelayAccess').onclick=()=>{for(const id of localRelayFields)$(id).value='';$('localRelayStatus').textContent='';localRelayDialog.showModal();};
+$('localRelayClose').onclick=closeLocalRelay;
+localRelayDialog.addEventListener('cancel',e=>{e.preventDefault();closeLocalRelay();});
+$('localRelayPassword').onclick=async()=>{try{$('localRelayPasswordValue').value=await hotspotPassword($('localRelayCode').value);$('localRelayStatus').textContent='Connect to the protected relay Wi-Fi.';}catch(e){$('localRelayStatus').textContent=e.message;}};
+$('localRelayGenerate').onclick=async()=>{try{const credential=await relaySensorAuth.exportLocalCredential($('localSensorMac').value);$('localRelayBundle').value=await buildLocalSensorPackage($('localRelayTicket').value,$('localRelayCode').value,credential);$('localRelayStatus').textContent='Encrypted package ready.';}catch(e){$('localRelayStatus').textContent=e.message;}};
+$('localRelayCopy').onclick=async()=>{try{await navigator.clipboard.writeText($('localRelayBundle').value);$('localRelayStatus').textContent='Copied.';}catch{$('localRelayBundle').focus();$('localRelayBundle').select();$('localRelayStatus').textContent='Select and copy the package.';}};
+for(const id of ['localRelayCode','localSensorMac','localRelayTicket'])$(id).addEventListener('input',()=>{$('localRelayBundle').value='';if(id==='localRelayCode')$('localRelayPasswordValue').value='';});
 $('networkRelayLegacy').onclick=()=>{$('networkRelayDialog').close();openHotspot();};
 $('networkRelayClose').onclick=()=>{if(!networkRelayBusy)$('networkRelayDialog').close();};
 $('networkRelayCancel').onclick=()=>{networkRelayCancelled=true;pairStatus('Cancelling claim…');};
@@ -731,7 +741,7 @@ async function relaySensorSession(relayId,mac,fn,report,cancelled=()=>false,onCo
  let initial=null,chunks=[];
  try{
   initial=await command('open');onConnected();
-  const io={read:async()=>{if(initial){const v=initial;initial=null;return sensorBytes(v);}const batch=chunks;chunks=[];return sensorBytes(await command('exchange',batch));},write:async data=>{chunks.push(sensorHex(data));}};
+  const io={read:async()=>{if(initial){const v=initial;initial=null;return sensorBytes(v);}const batch=chunks;chunks=[];return sensorBytes(await command('exchange',batch));},write:async data=>{if(chunks.length===8){await command('exchange',chunks.splice(0));initial=null;}chunks.push(sensorHex(data));}};
   report('Sensor connected. Verifying ownership…');
   const result=await fn(io);if(chunks.length)await command('exchange',chunks.splice(0));return result;
  }finally{off?.();await close();}

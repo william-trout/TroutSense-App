@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {pbkdf2Sync,createHmac,createDecipheriv,createECDH,createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {hotspotPassword,verifyHotspotTicket,buildHotspotPackage,parseHotspotTicket,factoryHotspotPassword,factoryTicket,parseFactoryDiscovery,factorySession,factoryWifiPackage,verifyFactoryWifi,factoryClaimPackage} from '../src/relay-hotspot.js';
+import {hotspotPassword,verifyHotspotTicket,buildHotspotPackage,buildLocalSensorPackage,parseHotspotTicket,factoryHotspotPassword,factoryTicket,parseFactoryDiscovery,factorySession,factoryWifiPackage,verifyFactoryWifi,factoryClaimPackage} from '../src/relay-hotspot.js';
 const code='BCDF-GHJK',id='AABBCCDDEEFF',nonce='0123456789abcdef0123456789abcdef';
 const key=pbkdf2Sync(code.replace('-',''),'TroutSense relay hotspot v1',120000,32,'sha256');
 const hmac=message=>createHmac('sha256',key).update(message).digest();
@@ -70,4 +70,13 @@ test('factory discovery shows saved and available networks while retaining the c
  assert.deepEqual(factoryTicket(value),factoryTicket(challenge));
  assert.equal((await factorySession(value,id)).id,id);
  assert.throws(()=>parseFactoryDiscovery(challenge+'\nNETS..bad'),/Invalid network list/);
+});
+
+test('registered sensor credential can be handed to a local relay without Cloud',async()=>{
+ const credential={sensorMac:'123456789ABC',privateKey:'ab'.repeat(32),certificate:'cd'.repeat(64)};
+ const bundle=await buildLocalSensorPackage(ticket,code,credential,iv);
+ assert(!bundle.includes(credential.privateKey));assert(!bundle.includes(credential.certificate));
+ assert.equal(decodePackage(bundle),'KEY '+credential.sensorMac+' '+credential.privateKey+' '+credential.certificate);
+ assert.throws(()=>decodePackage(bundle,'AABBCCDDEEFE'));
+ await assert.rejects(buildLocalSensorPackage(ticket,'2345-6789',credential,iv),/does not match/);
 });

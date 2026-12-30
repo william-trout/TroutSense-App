@@ -36,13 +36,21 @@ export async function verifyHotspotTicket(ticket,code){
 }
 export async function buildHotspotPackage(ticket,code,origin,token,iv=crypto.getRandomValues(new Uint8Array(12))){
  if(!ORIGINS.has(origin)||!/^[a-f0-9]{64}$/.test(token)||iv.length!==12)throw Error('Invalid relay-only Cloud credential.');
+ return encryptedRelayPackage(ticket,code,'CLOUD '+token+' '+origin,iv);
+}
+export async function buildLocalSensorPackage(ticket,code,credential,iv=crypto.getRandomValues(new Uint8Array(12))){
+ const {sensorMac,privateKey,certificate}=credential??{};
+ if(!/^[0-9A-F]{12}$/.test(sensorMac)||!/^[a-f0-9]{64}$/.test(privateKey)||!/^[a-f0-9]{128}$/i.test(certificate)||iv.length!==12)throw Error('Invalid local sensor credential.');
+ return encryptedRelayPackage(ticket,code,'KEY '+sensorMac+' '+privateKey+' '+certificate.toLowerCase(),iv);
+}
+async function encryptedRelayPackage(ticket,code,clear,iv){
  const {id,nonce}=await verifyHotspotTicket(ticket,code);
  const key=await deriveHotspotKey(code);
  let encryptionKey;
  try{
   encryptionKey=await mac(key,BUNDLE);
   const aes=await crypto.subtle.importKey('raw',encryptionKey,'AES-GCM',false,['encrypt']);
-  const sealed=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode(id+'|'+nonce),tagLength:128},aes,enc.encode('CLOUD '+token+' '+origin)));
+  const sealed=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode(id+'|'+nonce),tagLength:128},aes,enc.encode(clear)));
   return ['TSB1',nonce,toHex(iv),toHex(sealed.slice(-16)),toHex(sealed.slice(0,-16))].join('.');
  }finally{key.fill(0);encryptionKey?.fill(0);}
 }
