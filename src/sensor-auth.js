@@ -73,7 +73,10 @@ export function sensorAuthorization({url,storage=localStorage,fetcher=fetch,acco
   }
   const hasCredential=validCredential(rec?.credential)&&(rec.claimed||claim);
   const localReady=status.localOwner!==null&&!!rec?.ownerKey?.private&&/^[a-f0-9]{128}$/i.test(rec.ownerKey.certificate??'');
-  const enroll=status.localOwner!==null&&!localReady&&(hasCredential||!!owner);
+  // A second phone on a linked Cloud account may still use its ordinary
+  // online grant. Only enroll a new offline key for a fresh ownership claim
+  // or an empty RAM owner slot; never overwrite another controller's key.
+  const enroll=status.localOwner!==null&&!localReady&&(hasCredential||!!owner)&&(claim||status.localOwner===zeroOwner||status.localOwner===rec?.ownerKey?.public);
   if(enroll&&!rec?.ownerKey){
    rec={...rec,ownerKey:await createOwner()};
    save(storage,mac,rec); // persist before contacting registration or writing BLE
