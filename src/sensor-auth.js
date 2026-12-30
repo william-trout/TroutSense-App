@@ -192,6 +192,19 @@ export function sensorAuthorization({url,storage=localStorage,fetcher=fetch,acco
   linked.delete(mac);storage.removeItem(keyName(mac));return result;
  }
  async function releaseCloudOnly(mac){return requestRelease(mac);}
+ async function importLocalBackup(backup){
+  const m=String(backup??'').match(/^TSS1\.([A-F0-9]{12})\.([a-f0-9]{64})\.([a-f0-9]{64})\.(04[a-f0-9]{128})\.([a-f0-9]{128})$/);
+  if(!m)throw Error('Invalid sensor ownership backup.');
+  const [,mac,credential,d,pub,certificate]=m,prior=local(mac);
+  if(prior?.claimed&&prior.credential!==credential)throw Error('This phone already holds a different credential for this sensor. Remove its prior registration first.');
+  const b64=a=>btoa(String.fromCharCode(...a)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
+  const publicBytes=fromHex(pub),jwk={kty:'EC',crv:'P-256',x:b64(publicBytes.slice(1,33)),y:b64(publicBytes.slice(33)),d:b64(fromHex(d)),ext:true,key_ops:['sign']};
+  const key=await crypto.subtle.importKey('jwk',jwk,{name:'ECDSA',namedCurve:'P-256'},false,['sign']);
+  const verifier=await crypto.subtle.importKey('raw',publicBytes,{name:'ECDSA',namedCurve:'P-256'},false,['verify']);
+  const message=new TextEncoder().encode('TroutSense ownership backup validation');
+  if(!await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},verifier,await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},key,message),message))throw Error('Ownership backup private/public keys do not match.');
+  save(storage,mac,{credential,claimed:true,localEnrolled:true,ownerKey:{public:pub,private:jwk,certificate}});return mac;
+ }
  async function exportLocalCredential(mac){
   mac=normalized(mac);const rec=local(mac),owner=rec?.ownerKey;
   if(!validMac(mac)||!owner?.private?.d||!owner.certificate)throw Error('Register or restore this sensor’s offline credential first.');
@@ -199,7 +212,7 @@ export function sensorAuthorization({url,storage=localStorage,fetcher=fetch,acco
   if(d.length!==32||!/^[a-f0-9]{128}$/i.test(owner.certificate))throw Error('Invalid local sensor credential.');
   return {sensorMac:mac,privateKey:hex(d),certificate:owner.certificate};
  }
- return {owns,connect,check,clear,exportLocalCredential,factoryReset,confirmFactoryReset,release,requestRelease,releaseCloudOnly,syncAccount,factoryConfirmed:mac=>!!load(storage,normalized(mac))?.factoryConfirmed,factoryResetPending:mac=>!!load(storage,normalized(mac))?.resetPublic,cleared:mac=>!!load(storage,normalized(mac))?.cleared};
+ return {owns,connect,check,clear,exportLocalCredential,importLocalBackup,factoryReset,confirmFactoryReset,release,requestRelease,releaseCloudOnly,syncAccount,factoryConfirmed:mac=>!!load(storage,normalized(mac))?.factoryConfirmed,factoryResetPending:mac=>!!load(storage,normalized(mac))?.resetPublic,cleared:mac=>!!load(storage,normalized(mac))?.cleared};
 }
 
 // Allow one verified factory reboot between recipient registration attempts.

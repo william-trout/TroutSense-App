@@ -80,3 +80,29 @@ test('registered sensor credential can be handed to a local relay without Cloud'
  assert.throws(()=>decodePackage(bundle,'AABBCCDDEEFE'));
  await assert.rejects(buildLocalSensorPackage(ticket,'2345-6789',credential,iv),/does not match/);
 });
+
+test('relay registration backup decrypts only with the correct relay code and imports accountless ownership without BLE',async()=>{
+ const {createCipheriv}=await import('node:crypto');
+ const {openSensorBackup}=await import('../src/relay-hotspot.js');
+ const {sensorAuthorization}=await import('../src/sensor-auth.js');
+ const owner=createECDH('prime256v1');owner.generateKeys();
+ const sensor='D4C2D151CB2C',credential='12'.repeat(32);
+ const clear=['TSS1',sensor,credential,owner.getPrivateKey('hex').padStart(64,'0'),owner.getPublicKey('hex'),'ab'.repeat(64)].join('.');
+ const cipher=createCipheriv('aes-256-gcm',hmac('TroutSense sensor backup v1'),iv);
+ cipher.setAAD(Buffer.from(id+'|sensor-backup'));
+ const sealed=Buffer.concat([cipher.update(clear),cipher.final()]);
+ const text=['TSR1',id,iv.toString('hex'),cipher.getAuthTag().toString('hex'),sealed.toString('hex')].join('.');
+ assert.ok(!text.includes(credential));
+ assert.deepEqual(await openSensorBackup(text,code),{relayId:id,backup:clear});
+ await assert.rejects(openSensorBackup(text,'2345-6789'),/does not match/);
+ await assert.rejects(openSensorBackup(text.replace(id,'AABBCCDDEEFE'),code),/does not match/);
+ const rows=new Map(),storage={getItem:k=>rows.get(k),setItem:(k,v)=>rows.set(k,v),removeItem:k=>rows.delete(k)};
+ let requests=0;
+ const auth=sensorAuthorization({storage,url:origin,fetcher:async(u,opts)=>{
+  requests++;assert.match(u,/request-release$/);assert.equal(JSON.parse(opts.body).credential,credential);
+  return new Response(JSON.stringify({ok:true,removalPending:true}));
+ }});
+ assert.equal(await auth.importLocalBackup(clear),sensor);
+ assert.equal(auth.owns(sensor),true);assert.equal(requests,0);
+ await auth.requestRelease(sensor);assert.equal(auth.owns(sensor),false);assert.equal(requests,1);
+});

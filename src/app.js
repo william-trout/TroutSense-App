@@ -35,9 +35,9 @@ import {installOwnershipInputMask} from './ownership-input.js';
 import {sensorAuthorization,claimWithTransfer} from './sensor-auth.js';
 import {relayDiscoveryMessage} from './relay-discovery.js';
 import {relaySessionCommands,withRelayRequestTimeout} from './relay-session.js';
-import {relayRequired} from './relay-routing.js';
+import {relayLanUrl,localWifiCandidate,readingRoute,relayRequired} from './relay-routing.js';
 import {createRelayTransport,relayCommands} from './relay-control.js';
-import {hotspotPassword,verifyHotspotTicket,buildHotspotPackage,buildLocalSensorPackage,factoryHotspotPassword,factoryTicket,parseFactoryDiscovery,factorySession,factoryWifiPackage,verifyFactoryWifi,factoryClaimPackage} from './relay-hotspot.js';
+import {hotspotPassword,verifyHotspotTicket,buildHotspotPackage,buildLocalSensorPackage,factoryHotspotPassword,factoryTicket,parseFactoryDiscovery,factorySession,factoryWifiPackage,verifyFactoryWifi,factoryClaimPackage,openSensorBackup} from './relay-hotspot.js';
 import {hex,unhex,imageState,newer,validateManifest,verifyImage,MODEL} from './smp.js';
 import {requestFirmwareRestart,reconnectFirmware,verifyAndConfirmFirmware,firmwareDecision} from './firmware-update.js';
 import {createDemo,DEMO_INTERVAL,DEMO_MINUTES_PER_STEP} from './demo.js';
@@ -634,13 +634,17 @@ function openNetworkRelay(){
 }
 $('addRelayHotspot').onclick=openNetworkRelay;
 const localRegistration=relayRegistration({url:deployment.cloudUrl});
-const localRelayDialog=$('localRelayDialog'),localRelayFields=['localRelaySetupId','localRelayCode','localRelayPasswordValue','localSensorMac','localRelayTicket','localRelayBundle'];
+const localRelayDialog=$('localRelayDialog'),localRelayFields=['localRelaySetupId','localRelayCode','localRelayPasswordValue','localSensorMac','localRelayTicket','localRelayBundle','localSensorBackup'];
 function closeLocalRelay(){for(const id of localRelayFields)$(id).value='';$('localRelayStatus').textContent='';localRelayDialog.close();}
 function renderLocalRegistrations(){
  const root=$('localRegisteredRelays');root.replaceChildren();
+ for(const mac of load('localSensorBackups',[]).filter(x=>relaySensorAuth.owns(x))){
+  const card=el('article',null,'tank');card.append(el('strong','Sensor '+mac),el('p','Ownership saved on this phone'));
+  card.append(button('Remove Sensor',async()=>{if(!confirm('Request ownership removal even if the sensor is unavailable?'))return;try{await relaySensorAuth.requestRelease(mac);save('localSensorBackups',load('localSensorBackups',[]).filter(x=>x!==mac));renderLocalRegistrations();$('localRelayStatus').textContent='Removal pending. The next registration will reset the sensor.';}catch(e){$('localRelayStatus').textContent=e.message;}}));root.append(card);
+ }
  for(const row of relays.filter(r=>r.localRegistered&&localRegistration.registered(r.id))){
   const card=el('article',null,'tank');card.append(el('strong',row.name??'My Relay'),el('p',row.id+' · '+(row.registrationStatus??'registered')));
-  card.append(button('Check registration',async()=>{try{const result=await localRegistration.status(row.id);row.registrationStatus=result.status;save('relays',relays);renderLocalRegistrations();}catch(e){$('localRelayStatus').textContent=e.message;}}),
+  card.append(button('Open Local Readings',()=>window.location.assign(relayLanUrl(row.id))),button('Check registration',async()=>{try{const result=await localRegistration.status(row.id);row.registrationStatus=result.status;save('relays',relays);renderLocalRegistrations();}catch(e){$('localRelayStatus').textContent=e.message;}}),
    button('Remove Relay',async()=>{if(!confirm('Request removal of this relay even if it is unavailable? The next owner will need to reset it and register again.'))return;try{const result=await localRegistration.remove(row.id);relays=relays.filter(r=>r.id!==row.id);save('relays',relays);renderLocalRegistrations();renderRelays();$('localRelayStatus').textContent='Removal pending. The next owner may reset and register the relay.';}catch(e){$('localRelayStatus').textContent=e.message;}}));
   root.append(card);
  }
@@ -656,7 +660,13 @@ $('localRelayClose').onclick=closeLocalRelay;
 localRelayDialog.addEventListener('cancel',e=>{e.preventDefault();closeLocalRelay();});
 $('localRelayPassword').onclick=async()=>{try{$('localRelayPasswordValue').value=await hotspotPassword($('localRelayCode').value);$('localRelayStatus').textContent='Connect to the protected relay Wi-Fi.';}catch(e){$('localRelayStatus').textContent=e.message;}};
 $('localRelayGenerate').onclick=async()=>{try{const credential=await relaySensorAuth.exportLocalCredential($('localSensorMac').value);$('localRelayBundle').value=await buildLocalSensorPackage($('localRelayTicket').value,$('localRelayCode').value,credential);$('localRelayStatus').textContent='Encrypted package ready.';}catch(e){$('localRelayStatus').textContent=e.message;}};
-$('localRelayCopy').onclick=async()=>{try{await navigator.clipboard.writeText($('localRelayBundle').value);$('localRelayStatus').textContent='Copied.';}catch{$('localRelayBundle').focus();$('localRelayBundle').select();$('localRelayStatus').textContent='Select and copy the package.';}};
+$('localSensorBackupImport').onclick=async()=>{try{
+ const {relayId,backup}=await openSensorBackup($('localSensorBackup').value,$('localRelayCode').value);
+ if(!localRegistration.registered(relayId))throw Error('Register this relay on this phone before importing a sensor ownership backup.');
+ const mac=await relaySensorAuth.importLocalBackup(backup);save('localSensorBackups',[...new Set([...load('localSensorBackups',[]),mac])]);
+ $('localSensorBackup').value='';renderLocalRegistrations();$('localRelayStatus').textContent='Sensor ownership saved on this phone. You can remove it later even when the relay is unavailable.';
+ }catch(e){$('localRelayStatus').textContent=e.message;}};
+ $('localRelayCopy').onclick=async()=>{try{await navigator.clipboard.writeText($('localRelayBundle').value);$('localRelayStatus').textContent='Copied.';}catch{$('localRelayBundle').focus();$('localRelayBundle').select();$('localRelayStatus').textContent='Select and copy the package.';}};
 for(const id of ['localRelayCode','localSensorMac','localRelayTicket'])$(id).addEventListener('input',()=>{$('localRelayBundle').value='';if(id==='localRelayCode')$('localRelayPasswordValue').value='';});
 $('networkRelayLegacy').onclick=()=>{$('networkRelayDialog').close();openHotspot();};
 $('networkRelayClose').onclick=()=>{if(!networkRelayBusy)$('networkRelayDialog').close();};
@@ -1970,7 +1980,7 @@ async function startMonitoring({manual=false,restart=false,discovery=false}={}){
 }
 function autoMonitor(){if(demoMode&&demoBrowserInterrupted)return;if(!wantsMonitoring()||!canMonitor()||scanStarting||autoAttempted||ble.isScanning())return;autoAttempted=true;void startMonitoring();}
 function foregroundMonitoring(){if(document.hidden)return;restoreLiveBtPresentation();restoreFirmwareDialog();if(realCloud&&remoteViewer){
- if(initialCoveragePending){if(!initialCoverageCheck)initialCoverageCheck=Promise.allSettled([refreshRemoteCloud(),restoreCloudAccount()]).finally(()=>{initialCoveragePending=false;initialCoverageCheck=null;restoreFirmwareDialog();restoreRelayDiagnosticDialog();void restoreSavedDialog();void syncNativeMonitor();autoAttempted=false;autoMonitor();updateScanButton();});}
+ if(initialCoveragePending){if(!initialCoverageCheck)initialCoverageCheck=Promise.allSettled([refreshRemoteCloud(),restoreCloudAccount()]).finally(()=>{initialCoveragePending=false;initialCoverageCheck=null;if(!demoCloud?.signedIn&&!cloudMonitor?.available)localWifiFallback(false);restoreFirmwareDialog();restoreRelayDiagnosticDialog();void restoreSavedDialog();void syncNativeMonitor();autoAttempted=false;autoMonitor();updateScanButton();});}
  else {void refreshRemoteCloud().then(()=>{restoreFirmwareDialog();restoreRelayDiagnosticDialog();void restoreSavedDialog();});if(!demoCloud?.signedIn)void restoreCloudAccount().then(()=>{restoreFirmwareDialog();restoreRelayDiagnosticDialog();void restoreSavedDialog();});}
  }else void restoreSavedDialog();syncFirmwareChecks(true);void notifyRelayUpdates();void refreshNativeReadings(true);if(scanStarting)return;void syncNativeMonitor();foregroundAt=Date.now();foregroundRetry=false;autoAttempted=false;autoMonitor();updateScanButton();}
 $('scan').onclick=()=>startMonitoring({manual:true,discovery:!demoMode&&relayCoversAllTanks()});
@@ -2832,6 +2842,7 @@ async function refreshCloudRelayRegistry(owner=demoCloud?.active){
  if(!Array.isArray(registry)||owner!==demoCloud.active||!demoCloud.signedIn)return null;
  const previous=cloudView?.owner===owner?cloudView:{owner,revision:null,tanks:[],readings:{},states:{}};
  cloudView={...previous,owner,relaySource:'account',relays:registry};
+ rememberLocalWifi(owner,registry);
  // A confirmed Cloud release must not leave a ghost local card on this or another phone.
  if(realAccountMode){
   const ids=new Set(registry.map(r=>r.relayId));
@@ -2851,17 +2862,43 @@ $('refreshRelayRegistry').onclick=()=>run(async()=>{
  try{const registry=await refreshCloudRelayRegistry(owner);if(owner===demoCloud.active){$('myRelaysPanel').open=true;if(registry)status('Relay list refreshed.');}}
  finally{b.disabled=false;}
 });
-async function refreshMonitoringOnly(allowSignedIn=false){
+const fallbackKey='troutsense.local-wifi-relays.v1',fallbackAttemptKey='troutsense.local-wifi-attempted';
+ let cloudFailures=0;
+ function rememberLocalWifi(owner,registry){
+  if(!owner||!Array.isArray(registry))return;
+  const candidates=registry.filter(r=>!r.releasePending&&r.health?.localWifiReady===true&&validFirmwareVersion(r.health?.firmwareVersion)&&!newer('0.1.37',r.health.firmwareVersion)&&relayLanUrl(r.relayId)).map(r=>({relayId:r.relayId,lanReady:true}));
+  try{localStorage.setItem(fallbackKey,JSON.stringify({owner,candidates}));}catch{}
+ }
+ function localWifiFallback(accountEstablished,{explicitFailure=false}={}){
+  if(demoMode||document.hidden||document.querySelector('dialog[open]')||bluetoothBusy())return false;
+  let cache=null;try{cache=JSON.parse(localStorage.getItem(fallbackKey)||'null');}catch{}
+  const owner=demoCloud?.active??cloudView?.owner;
+  // Never reuse another signed-in account's relay list.
+  const known=accountEstablished&&cache&&(!owner||cache.owner===owner)?cache.candidates:[];
+  const target=localWifiCandidate(relays,known??[]);
+  if(readingRoute({accountEstablished,cloudReachable:accountEstablished&&!explicitFailure,relayRegistered:!!target,ios:phoneIsIOS()})!=='relay-wifi')return false;
+  const url=relayLanUrl(target?.id??target?.relayId);if(!url)return false;
+  try{if(sessionStorage.getItem(fallbackAttemptKey)===url)return false;sessionStorage.setItem(fallbackAttemptKey,url);}catch{return false;}
+  status('Opening readings directly from the relay over Wi-Fi…');window.location.assign(url);return true;
+ }
+ function cloudReadingSuccess(){cloudFailures=0;try{sessionStorage.removeItem(fallbackAttemptKey);}catch{}}
+ function cloudReadingFailure(error){
+  if(error?.status&&error.status<500)return false; // invalid/revoked credentials are not a connectivity outage
+  if(++cloudFailures<2)return false;
+  return localWifiFallback(true,{explicitFailure:true});
+ }
+ async function refreshMonitoringOnly(allowSignedIn=false){
  try{
   const snap=await cloudMonitor.snapshot();if(!snap||(demoCloud?.signedIn&&(!allowSignedIn||snap.accountId!==demoCloud.active)))return;
   const keepAccountRelays=demoCloud?.signedIn&&cloudView?.owner===snap.accountId&&cloudView?.relaySource==='account';
   const registry=keepAccountRelays?cloudView.relays:snap.relays;
   cloudView={owner:snap.accountId,relaySource:keepAccountRelays?'account':'monitor',revision:snap.configuration.revision,tanks:snap.configuration.tanks,readings:Object.fromEntries(Object.entries(snap.readings).map(([id,r])=>[id,{...r,source:cloudReadingSource(r)}])),states:snap.alertStates??{},relays:registry};
   if(registry.length&&realAccountMode)persistRelayPresence(true);
+  rememberLocalWifi(snap.accountId,registry);cloudReadingSuccess();
   if(relayMode())void realBle.stop();void syncNativeMonitor();void flushPhoneReadings();renderTanks();renderRelays();if(healthRelayId)renderRelayHealth();return true;
  }catch(error){
   if(error.status===401){if(!demoCloud?.signedIn||cloudView?.owner!==demoCloud.active){const prior=cloudView?.tanks??[];for(const t of prior)if(!aliases[t.id])dropCloudOnlyTanks(tankCloudOwners[t.id]);cloudView=null;renderTanks();renderRelays();}status('Cloud monitoring access revoked. Connect to Cloud to authorize this phone again.');}
-  else status('Cloud readings could not be refreshed: '+error.message);
+  else if(!cloudReadingFailure(error))status('Cloud readings could not be refreshed: '+error.message);
  }
 }
 async function refreshRemoteCloud(){
@@ -2900,11 +2937,11 @@ async function refreshRemoteCloud(){
    // A matching registered relay that has reported to Cloud already has a working credential.
    let relayChanged=false;for(const local of relays){const remote=cloudView.relays.find(r=>r.relayId===local.id);if(remote?.lastSeen&&!local.cloudCredentialReady){local.cloudRegistered=true;local.cloudCredentialReady=true;relayChanged=true;}}if(relayChanged)save('relays',relays);
    if(realAccountMode)void realBle.syncSensorOwnership((config.tanks??[]).map(t=>t.sensorMac)).catch(e=>console.debug('Sensor account authorization sync pending',e.message));
-   void syncNativeMonitor();void flushPhoneReadings();void reportDeviceVersions(config.tanks??[]);void notifyRelayUpdates();renderTanks();renderRelays();if(healthRelayId)renderRelayHealth();if(demoMode)updateResumeRelayControls();
+   cloudReadingSuccess();rememberLocalWifi(owner,cloudView.relays);void syncNativeMonitor();void flushPhoneReadings();void reportDeviceVersions(config.tanks??[]);void notifyRelayUpdates();renderTanks();renderRelays();if(healthRelayId)renderRelayHealth();if(demoMode)updateResumeRelayControls();
    if(syncError)status('Cloud readings updated. Local settings sync pending: '+syncError.message);
    else if(relayError)status('Cloud readings updated. Relay list refresh pending: '+relayError.message);
    try{await demoCloud.refreshEvents();if(healthRelayId)renderRelayHealth();}catch(error){console.debug('Cloud notification history unavailable',error.message);}return true;
-  }catch(error){if(realAccountMode&&error.status===401&&error.code==='AUTH_REQUIRED'&&demoCloud.active===owner){demoCloud.signOut();accountConfigSync=null;transientRelayCode=null;clearCloudCredentials();if(cloudMonitor.available){await refreshMonitoringOnly();status('Cloud account session expired. Monitoring continues; sign in only to manage settings.');}else{dropCloudOnlyTanks(owner);cloudView=null;renderTanks();renderRelays();status('Cloud account session expired. Connect once to authorize independent monitoring.');}renderCloud();return;}if(realAccountMode&&cloudMonitor.available)await refreshMonitoringOnly(true);status((realAccountMode&&(tankSyncQueues[owner]?.length||relayReleaseQueues[owner]?.length)?'Saved locally. Cloud sync pending: ':'Cloud account refresh issue: ')+error.message);}
+  }catch(error){if(realAccountMode&&error.status===401&&error.code==='AUTH_REQUIRED'&&demoCloud.active===owner){demoCloud.signOut();accountConfigSync=null;transientRelayCode=null;clearCloudCredentials();if(cloudMonitor.available){await refreshMonitoringOnly();status('Cloud account session expired. Monitoring continues; sign in only to manage settings.');}else{dropCloudOnlyTanks(owner);cloudView=null;renderTanks();renderRelays();status('Cloud account session expired. Connect once to authorize independent monitoring.');}renderCloud();return;}if(realAccountMode&&cloudMonitor.available){if(await refreshMonitoringOnly(true))return true;}else if(cloudReadingFailure(error))return;status((realAccountMode&&(tankSyncQueues[owner]?.length||relayReleaseQueues[owner]?.length)?'Saved locally. Cloud sync pending: ':'Cloud account refresh issue: ')+error.message);}
  })().finally(()=>{remoteRefresh=null;});
  return remoteRefresh;
 }
@@ -3496,10 +3533,11 @@ async function restoreCloudAccount(){
  if(!rememberedSession||demoCloud.signedIn||cloudAccountBusy)return;
  cloudAccountBusy=true;renderAccountPanels();
  try{if(await demoCloud.restoreSession(deployment.cloudUrl)){remoteViewer=true;clearCloudCredentials();renderCloud();await refreshAfterPending(()=>remoteRefresh,refreshRemoteCloud);try{if(installationEnabled)await reconcileCloudPushOwner(demoCloud);}catch{}}}
- catch(error){status('Cloud session could not be restored. '+error.message);}
+ catch(error){if(!cloudReadingFailure(error))status('Cloud session could not be restored. '+error.message);}
  finally{if(!installationEnabled)try{await Promise.all([disableCloudPush(demoCloud),setInstallationPushPaused(true)]);}catch(error){status('Cloud Push opt-out needs attention: '+error.message);}cloudAccountBusy=false;renderAccountPanels();updateScanButton();}
 }
 window.addEventListener('online',foregroundMonitoring);
+window.addEventListener('offline',()=>{if(realAccountMode&&(demoCloud?.signedIn||cloudMonitor?.available))localWifiFallback(true,{explicitFailure:true});});
 for(const id of ['diagDialog','fwDialog'])$(id).addEventListener('close',foregroundMonitoring);
 
 

@@ -55,6 +55,21 @@ async function encryptedRelayPackage(ticket,code,clear,iv){
  }finally{key.fill(0);encryptionKey?.fill(0);}
 }
 
+// Backup transport is encrypted to the relay ownership code, not its
+// short-lived portal nonce. It is never placed in a URL or sent to Cloud.
+export async function openSensorBackup(value,code){
+ const m=String(value??'').trim().match(/^TSR1\.([A-F0-9]{12})\.([a-f0-9]{24})\.([a-f0-9]{32})\.([a-f0-9]{2,1024})$/);
+ if(!m||m[4].length%2)throw Error('Paste the complete encrypted sensor ownership backup.');
+ const [,id,iv,tag,cipher]=m,key=await deriveHotspotKey(code);let encryptionKey;
+ try{
+  encryptionKey=await mac(key,'TroutSense sensor backup v1');
+  const aes=await crypto.subtle.importKey('raw',encryptionKey,'AES-GCM',false,['decrypt']);
+  const ct=fromHex(cipher),sealed=new Uint8Array(ct.length+16);sealed.set(ct);sealed.set(fromHex(tag),ct.length);
+  const clear=await crypto.subtle.decrypt({name:'AES-GCM',iv:fromHex(iv),additionalData:enc.encode(id+'|sensor-backup'),tagLength:128},aes,sealed);
+  return {relayId:id,backup:new TextDecoder('utf-8',{fatal:true}).decode(clear)};
+ }catch{throw Error('The relay ownership code does not match the backup, or it was damaged.');}
+ finally{key.fill(0);encryptionKey?.fill(0);}
+}
 export function factoryRelayId(value){
  const id=String(value??'').trim().replace(/^TroutSense-Setup-/i,'').replaceAll(':','').replaceAll('-','').toUpperCase();
  if(!/^[A-F0-9]{12}$/.test(id)||/^02/.test(id)||id==='000000000000')throw Error('Enter the full relay ID from its TroutSense-Setup Wi-Fi network.');
