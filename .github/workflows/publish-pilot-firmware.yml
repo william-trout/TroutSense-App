@@ -1,0 +1,39 @@
+name: Publish verified pilot firmware
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-pilot-firmware.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Retrieve and verify exact CI binaries
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 https://nightly.link/william-trout/TroutSense-Relay/actions/artifacts/18256416676.zip -o /tmp/relay.zip
+          curl --fail --location --retry 3 https://nightly.link/william-trout/TroutSense-xm126/actions/artifacts/18272611946.zip -o /tmp/sensor.zip
+          mkdir -p public/firmware/relay
+          unzip -p /tmp/relay.zip firmware.bin > public/firmware/relay/0.1.37.bin
+          unzip -p /tmp/sensor.zip app/zephyr/xm126_bthome_tank.signed.bin > public/firmware/xm126_bthome_tank.signed.bin
+          unzip -p /tmp/sensor.zip app/zephyr/manifest.json > public/firmware/manifest.json
+          python3 - <<'PY'
+          import pathlib, hashlib, json
+          root=pathlib.Path('public/firmware')
+          for path,size,digest in [('relay/0.1.37.bin',1767712,'566c645f90609ed8b9bb5be672c9b1e1afdfb181edd068df5f78972c3b092594'),('xm126_bthome_tank.signed.bin',333431,'c4b074881edeba8fd2a232e2e9ed32970b6401676c55d657c54b545017b99865')]:
+              data=(root/path).read_bytes()
+              assert len(data)==size and hashlib.sha256(data).hexdigest()==digest
+          m=json.loads((root/'manifest.json').read_text())
+          assert m['version']=='0.1.26' and m['size']==333431 and m['sha256']=='c4b074881edeba8fd2a232e2e9ed32970b6401676c55d657c54b545017b99865' and m['url']=='xm126_bthome_tank.signed.bin'
+          PY
+      - name: Commit both verified firmware files together
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add public/firmware/relay/0.1.37.bin public/firmware/xm126_bthome_tank.signed.bin public/firmware/manifest.json
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m 'Publish verified sensor 0.1.26 and relay 0.1.37 OTA binaries'
+          git push origin HEAD:main
