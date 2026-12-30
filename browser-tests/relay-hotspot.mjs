@@ -14,6 +14,7 @@ let relay=null,browser,configTanks=null,revision=0,job=null,jobCount=0,buttonSta
 const sensorCode='MNPR-STVW';
 const sensorMac='AA:BB:CC:DD:EE:FF',sensor=createECDH('prime256v1');sensor.generateKeys();
 const diagnosticSample=n=>{const b=Buffer.alloc(330);b[4]=2;b.writeUInt32LE(n,0);b.writeUInt32LE(n,296);return {data:b.toString('hex'),observedAt:Date.now()};};
+const settingsResponse=payload=>{assert.equal(payload.mode,'apply-range');assert.equal(payload.emptyMm,254);const b=Buffer.alloc(42);b[0]=2;const d=b.subarray(6,34);d.writeUInt16LE(30,0);d.writeUInt16LE(Math.ceil(payload.emptyMm+50.8),2);d.writeUInt16LE(1,4);d.set([1,1,3,1,0],6);d.writeInt16LE(3500,12);d.writeUInt16LE(1000,14);d.writeUInt16LE(100,16);d.writeUInt16LE(50,20);d.writeUInt16LE(1,26);return b.toString('hex');};
 const sensorNonce='12'.repeat(16),sensorStatus=active=>'01'+sensorNonce+sensor.getPublicKey('hex')+(active?sensorNonce:'00'.repeat(16))+'00000000';
 try{
  for(let i=0;i<60;i++){try{if((await fetch(base)).ok)break;}catch{}await new Promise(r=>setTimeout(r,250));}
@@ -43,7 +44,7 @@ try{
   else if(path==='/configuration'&&m==='GET'){if(configUnavailable){await route.fulfill({status:503,headers,json:{error:{message:'Tank configuration temporarily unavailable'}}});return;}data={revision,tanks:configTanks};}
   else if(path==='/configuration'&&m==='PUT'){configTanks=req.postDataJSON().tanks;revision++;data={ok:true,revision};}
   else if(path==='/relays/'+id+'/configuration'&&m==='PUT'){if(failAssignment){failAssignment=false;await route.fulfill({status:503,headers,json:{error:{message:'Temporary assignment error'}}});return;}relay.tankIds=req.postDataJSON().tanks.map(t=>t.id);data={ok:true};}
-  else if(path==='/relays/'+id+'/sensor-exchange'&&m==='POST'){const body=req.postDataJSON();assert.equal(body.sensorMac,sensorMac);if(body.action==='control-diagnostic'){diagnosticStarts++;job={id:'diagnostic-batch',action:body.action,session:body.session,sensorMac:sensorMac.replaceAll(':',''),state:'pending',result:{samples:[diagnosticSample(1)],code:'MEASURE'}};}else job={id:'job-'+(++jobCount),state:'done',result:{ok:true,...(body.action==='close'?{}:{data:sensorStatus(body.action==='exchange')})}};if(body.action==='exchange')assert.equal(body.chunks.length,8);data={jobId:job.id};}
+  else if(path==='/relays/'+id+'/sensor-exchange'&&m==='POST'){const body=req.postDataJSON();assert.equal(body.sensorMac,sensorMac);if(body.action==='control-diagnostic'){diagnosticStarts++;job={id:'diagnostic-batch',action:body.action,session:body.session,sensorMac:sensorMac.replaceAll(':',''),state:'pending',result:{samples:[diagnosticSample(1)],code:'MEASURE'}};}else job={id:'job-'+(++jobCount),state:'done',result:{ok:true,...(body.action==='close'?{}:{data:body.action==='control-settings'?settingsResponse(body.payload):sensorStatus(body.action==='exchange')})}};if(body.action==='exchange')assert.equal(body.chunks.length,8);data={jobId:job.id};}
   else if(path==='/relays/'+id+'/sensor-exchange'&&m==='GET')data={job};
   else if(path==='/sensor-ownership/check'&&m==='POST'){if(req.postDataJSON().ownershipCode!==sensorCode.replace('-','')){await route.fulfill({status:403,headers,json:{error:{code:'INVALID_SENSOR_OWNERSHIP',message:'Invalid sensor ownership code'}}});return;}data={ok:true};}
   else if(path==='/sensor-ownership/claim'&&m==='POST'){assert.equal(req.postDataJSON().sensorMac.replaceAll(':',''),sensorMac.replaceAll(':',''));assert.equal(req.postDataJSON().ownershipCode,sensorCode.replace('-',''));sensorClaimed=true;data={signature:'ab'.repeat(64)};}
@@ -82,7 +83,7 @@ try{
  await page.waitForFunction(()=>document.getElementById('networkRelayStatus').textContent.includes('Cloud reset still pending'));
  assert.doesNotMatch(await page.locator('#networkRelayStatus').innerText(),/Relay online/);
  relay.releasePending=false;
- relay.health={firmwareVersion:'0.1.22',wifiConnected:true,observedAt:Date.now(),lastCloudContact:Date.now()};relay.lastSeen=Date.now();
+ relay.health={firmwareVersion:'0.1.35',wifiConnected:true,observedAt:Date.now(),lastCloudContact:Date.now()};relay.lastSeen=Date.now();
  await page.waitForFunction(()=>document.getElementById('networkRelayStatus').textContent.includes('Relay online'));
  assert.equal(await page.locator('#networkRelayDialog').getByText(/press.*BOOT/i).count(),0);
  await page.locator('#networkRelayClose').click();
@@ -125,6 +126,7 @@ try{
  assert.equal(configTanks[0].sensorMac,sensorMac);
  assert.deepEqual(relay.tankIds,[configTanks[0].id]);
  assert.equal(requests.filter(x=>x==='POST /sensor-ownership/claim').length,1);
+ await page.waitForFunction(()=>!document.getElementById('bluetoothSessionDialog').open);
  await page.locator('#nearbyDevicesPanel').evaluate(e=>e.open=true);
  await page.locator('#relayDiscoverSensors').click();
  await page.waitForFunction(()=>document.getElementById('relayDiscoveryResults').textContent.includes('Already Defined As Test Fresh'));
