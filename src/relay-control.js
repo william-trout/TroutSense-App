@@ -230,12 +230,12 @@ export function createRelayTransport({cloud,selectRelay,resolveMac,confirmRecove
  }
  // A diagnostic batch is one self-contained relay job. GET returns the
  // accumulated results, including after the browser is suspended or reloaded.
- async function diagnosticCapture(id,{count=10,includeCurve=false,resume=false,startIfMissing=true,onBatch=()=>{},cancelled=()=>false,onStatus=()=>{}}={}){
+ async function diagnosticCapture(id,{count=10,includeCurve=false,allCurves=false,readNowId=null,appVersion=null,resume=false,startIfMissing=true,onBatch=()=>{},cancelled=()=>false,onStatus=()=>{}}={}){
   const mac=resolveMac(id);if(!mac)throw Error('Select a registered sensor.');
   const relayId=selectRelay(mac),owner=cloud.active;
   const check=()=>{if(!cloud.signedIn||cloud.active!==owner)throw Error('Sign in to the relay account.');};
   const requestState=()=>withRelayRequestTimeout(signal=>cloud.sensorExchangeState(relayId,{signal}));
-  const matching=job=>job?.action==='control-diagnostic'&&job.sensorMac===mac.replace(/:/g,'').toUpperCase();
+  const matching=job=>job?.action==='control-diagnostic'&&job.sensorMac===mac.replace(/:/g,'').toUpperCase()&&(!allCurves||job.readNowId===readNowId);
   check();let {job}=await requestState(),session,jobId;
   check();
   if(matching(job)&&(job.state==='pending'||resume)){session=job.session;jobId=job.id;}
@@ -243,7 +243,7 @@ export function createRelayTransport({cloud,selectRelay,resolveMac,confirmRecove
    if(resume&&!startIfMissing)return {count:0,notFound:true};
    if(cancelled())return {count:0,stopped:true};
    session=uniqueSession();
-   const payload={count,curve:includeCurve};
+   const payload={count,curve:includeCurve,...(allCurves?{allCurves:true,readNowId,appVersion}:{})};
    onStatus('Starting relay diagnostic capture…');
    // If the POST response is lost, retry the same session ID (idempotent).
    let error;for(let attempt=0;attempt<3&&!jobId;attempt++){
@@ -266,7 +266,7 @@ export function createRelayTransport({cloud,selectRelay,resolveMac,confirmRecove
    check();
    if(job?.id!==jobId||!matching(job))throw Error('Diagnostic job was replaced. Previously received readings are retained.');
    const samples=job.result?.samples??[];
-   for(;n<samples.length;n++){const b=decodeRelayCapture(samples[n].data);b.ts=samples[n].observedAt;onBatch(b,n+1);}
+   for(;n<samples.length;n++){const b=decodeRelayCapture(samples[n].data);b.ts=samples[n].observedAt;b.relayObservedAt=b.ts;if(allCurves){b.cloudCaptureId=samples[n].captureId;b.cloudCurveCount=samples[n].curveCount;b.cloudCompleteCurves=samples[n].completeCurves;}await onBatch(b,n+1);}
    if(job.state==='done'){
     if(job.result?.code==='CANCELLED')return {count:n,stopped:true};
     if(!job.result?.ok)throw Error((job.result?.code??'CAPTURE_FAILED')+' · '+(job.result?.message??'Capture failed')+'. Partial data retained.');
@@ -292,7 +292,8 @@ export function createRelayTransport({cloud,selectRelay,resolveMac,confirmRecove
   },
   watchFirmwareTransfer:(id,options={})=>{const mac=resolveMac(id);if(!mac)throw Error('Select a registered sensor.');return watchRelayFirmwareTransfer({cloud,relayId:selectRelay(mac),mac,...options});},
   diagnosticCapture,
-  capture:async(id,{count=10,includeCurve=false,allCurves=false,includeTelemetry=false,publish=false,onBatch=()=>{},cancelled=()=>false,onStatus=()=>{}}={})=>{
+  capture:async(id,{count=10,includeCurve=false,allCurves=false,includeTelemetry=false,publish=false,readNowId=null,appVersion=null,onBatch=()=>{},cancelled=()=>false,onStatus=()=>{}}={})=>{
+   if(allCurves&&count===20&&publish)return diagnosticCapture(id,{count,includeCurve:true,allCurves,readNowId,appVersion,onBatch,cancelled,onStatus});
    let observedAt,frameCurves;const completed=r=>{observedAt=r.observedAt;frameCurves=r.frameCurves;};
    const batch=data=>{
     const b=decodeRelayCapture(data);if(Number.isFinite(observedAt)&&observedAt>0){b.ts=observedAt;b.relayObservedAt=observedAt;}
@@ -308,8 +309,21 @@ export function createRelayTransport({cloud,selectRelay,resolveMac,confirmRecove
     }
     return b;
    };
-   if(count===1&&combined(id)){const data=await standalone(id,'control-sample',{curve:includeCurve,telemetry:includeTelemetry,publish,...(allCurves&&includeCurve&&publish&&supportsAllCurves(selectRelay(resolveMac(id)),id)?{allCurves:true}:{}),...(!includeCurve&&publish&&supportsFastRead(selectRelay(resolveMac(id)),id)?{fast:true}:{})},onStatus,cancelled,completed);if(cancelled())return {count:0,stopped:true,timedOut:false};onBatch(batch(data),1);return {count:1,stopped:false,timedOut:false};}
-   return session(id,async(io)=>{let n=0;for(;n<count&&!cancelled();n++){observedAt=undefined;const data=await io.command('control-capture',{curve:includeCurve,telemetry:includeTelemetry,publish},undefined,completed);if(cancelled())break;onBatch(batch(data),n+1);}return {count:n,stopped:cancelled(),timedOut:false};},onStatus,cancelled);},
+   // Each existing standalone job transfers six curves, then closes its BLE
+   // connection. Streaming one complete batch at a time avoids oversized Cloud
+   // job rows and preserves every completed batch even if later jobs fail.
+   if((count===1||allCurves&&publish)&&combined(id)){
+    let n=0,lastSeq=null;
+    for(;n<count&&!cancelled();){
+     observedAt=undefined;frameCurves=undefined;
+     const data=await standalone(id,'control-sample',{curve:includeCurve,telemetry:includeTelemetry,publish,...(allCurves&&includeCurve&&publish&&supportsAllCurves(selectRelay(resolveMac(id)),id)?{allCurves:true}:{}),...(!includeCurve&&publish&&supportsFastRead(selectRelay(resolveMac(id)),id)?{fast:true}:{})},(m,t)=>onStatus(count>1?'Batch '+(n+1)+' of '+count+': '+m:m,t),cancelled,completed);
+     if(cancelled())break;const b=batch(data);
+     if(b.seq===lastSeq)throw Error('Relay returned a duplicate radar sequence. Completed batches retained.');
+     lastSeq=b.seq;await onBatch(b,++n);
+    }
+    return {count:n,stopped:cancelled(),timedOut:false};
+   }
+   return session(id,async(io)=>{let n=0;for(;n<count&&!cancelled();n++){observedAt=undefined;const data=await io.command('control-capture',{curve:includeCurve,telemetry:includeTelemetry,publish},undefined,completed);if(cancelled())break;await onBatch(batch(data),n+1);}return {count:n,stopped:cancelled(),timedOut:false};},onStatus,cancelled);},
   readPowerSettings:(id,report)=>combined(id)?settings(id,'read-power',{},report).then(r=>r.settings):session(id,(_,power)=>power.readPower(),report),
   writePowerSettings:(id,p,report)=>combined(id)?settings(id,'write-power',savedPowerPayload(p),report).then(r=>{if(!r.settings||!samePower(powerForSensor(p,r.settings),r.settings))throw Error('Missing or unverified power settings');return r.settings;}):session(id,(_,power)=>power.writePower(p),report),
   readDetector:id=>combined(id)?settings(id,'read-detector').then(r=>{if(!r.radar)throw Error('Missing detector settings');return r.radar;}):session(id,io=>io.readCfg()),

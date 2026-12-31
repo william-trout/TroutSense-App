@@ -11,7 +11,7 @@ export function operationEstimate({operation='',device='sensor',throughRelay=fal
  // controller connection and (for the relay) cloud authorization/polling.
  const sparse=!relay&&connectionSeconds!==null&&connectionSeconds<=4;
  if(sparse&&operation==='capture'&&count===1&&!curve)return throughRelay?[10,8,4]:[7,5,2];
- if(operation==='capture'&&allCurves&&curve)return [sparse?(throughRelay?10:7):(throughRelay?35:25),throughRelay?75:40,throughRelay?5:3];
+ if(operation==='capture'&&allCurves&&curve)return [sparse?(throughRelay?10:7):(throughRelay?35:25),count*(throughRelay?18:12),throughRelay?5:3];
  if(sparse&&operation==='capture')return [throughRelay?10:7,Math.max(12,count*(curve?(throughRelay?8:6):(throughRelay?5:4))),throughRelay?5:3];
  if(sparse&&['readDetector','readPowerSettings','geometry'].includes(operation))return throughRelay?[10,10,4]:[7,6,2];
  if(sparse&&operation==='writePowerSettings')return throughRelay?[10,14,4]:[7,8,2];

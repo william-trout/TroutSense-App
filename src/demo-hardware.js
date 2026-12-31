@@ -77,7 +77,7 @@ export class DemoHardware{
     batch.curves=Array.from({length:6},(_,frame)=>({...batch.curve,frame,format:2,points:batch.curve.points.map(p=>({...p,magnitude:p.magnitude+frame}))}));
     batch.curve=batch.curves.at(-1);
    }
-   onBatch(batch,++n);
+   await onBatch(batch,++n);
   }
   return {count:n,stopped:cancelled(),timedOut:false};
  }

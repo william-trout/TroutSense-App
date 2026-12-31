@@ -1,3 +1,4 @@
+import {decodeSeriesStatus} from './protocol.js';
 import {AUTH_SERVICE,AUTH_STATUS,AUTH_CONTROL,sensorAuthorization,claimWithTransfer} from './sensor-auth.js';
 import {tankRangeConfig} from './detector.js';
 import {powerTransport,legacyPower,powerForSensor} from './power-settings.js';
@@ -199,9 +200,39 @@ async function readCurve(io,snapshot,cancelled=()=>false,frame=null){
  if(points.length!==total)throw Error('Incomplete curve');
  return {seq,flags,points,matchesSnapshot:true,...(frame===null?{}:{frame,format:2})};
 }
+async function captureSeries(io,{count,onBatch,cancelled,onStatus}){
+ let n=0,started=false;
+ try{
+  try{decodeSeriesStatus(await io.read(GATT.series));}catch{throw Error('Update sensor firmware to 0.1.29 or later for twenty-batch Read Now.');}
+  await io.write(GATT.measure,new DataView(Uint8Array.of(2,20).buffer));started=true;
+  while(n<count&&!cancelled()){
+   const deadline=Date.now()+90000;let st,snapshot;
+   while(Date.now()<deadline&&!cancelled()){
+    st=decodeSeriesStatus(await io.read(GATT.series));
+    if(st.state===3)throw Error('Sensor stopped the diagnostic series.');
+    if(st.state===1&&st.completed===n+1&&st.seq){const x=decodeSnapshot(await io.read(GATT.snapshot));if(x.seq===st.seq){snapshot=x;break;}}
+    await sleep(150);
+   }
+   if(cancelled())break;if(!snapshot)throw Error('Timed out waiting for batch '+(n+1)+'.');
+   const ts=Date.now()-st.ageMs,batch={...snapshot,...await readCfg(io),ts};
+   try{Object.assign(batch,decodeReadNowTelemetry(await io.read(GATT.telemetry),snapshot.seq));}catch(e){if(cancelled()||e.name==='AbortError')throw e;}
+   batch.curves=[];
+   for(let frame=0;frame<snapshot.frames.length&&!cancelled();frame++){
+    onStatus('Batch '+(n+1)+' of '+count+' · radar curve '+(frame+1)+' of '+snapshot.frames.length,{phase:'action'});
+    try{batch.curves.push(await readCurve(io,snapshot,cancelled,frame));}catch(e){batch.curveError=e.message;break;}
+   }
+   if(cancelled())break;
+   const ack=new DataView(new ArrayBuffer(5));ack.setUint8(0,3);ack.setUint32(1,snapshot.seq,true);
+   await io.write(GATT.measure,ack); // releases the old bank; next batch may already be acquired
+   await onBatch(batch,++n);
+  }
+  return {count:n,stopped:cancelled(),timedOut:n<count&&!cancelled()};
+ }finally{if(started&&n<count&&!cancelled())try{await io.write(GATT.measure,new DataView(Uint8Array.of(4).buffer));}catch{}}
+}
 export async function capture(id,{count=10,includeCurve=false,allCurves=false,includeTelemetry=false,onBatch=()=>{},cancelled=()=>false,onStatus=()=>{}}={}){
  return diagSession(id,async io=>{
- const deadline=Date.now()+180000;let last=null,n=0,requestedAt=0,supported,tries=0;
+ if(allCurves&&count===20)return captureSeries(io,{count,onBatch,cancelled,onStatus});
+ const deadline=Date.now()+(allCurves&&count>1?Math.max(180000,count*90000):180000);let last=null,n=0,requestedAt=0,supported,tries=0;
   onStatus('Connected. Requesting fresh radar measurement…',{phase:'measurement',deadline});
  while(n<count&&!cancelled()&&Date.now()<deadline){
  let snapshot;try{snapshot=decodeSnapshot(await io.read(GATT.snapshot));}catch(e){if(!/not ready or inconsistent/i.test(e.message))throw e;}
@@ -223,7 +254,7 @@ export async function capture(id,{count=10,includeCurve=false,allCurves=false,in
   }
   if(!batch.curve&&!cancelled()){try{batch.curve=await readCurve(io,snapshot,cancelled);}catch(e){batch.curveError=e.message;}}
  }
- if(cancelled())break;onBatch(batch,++n);tries=0;requestedAt=0;}
+ if(cancelled())break;await onBatch(batch,++n);tries=0;requestedAt=0;}
  if(supported&&n<count&&!cancelled()&&(!requestedAt||Date.now()-requestedAt>=15000)&&tries<4){
   await io.requestMeasurement();requestedAt=Date.now();tries++;
  }

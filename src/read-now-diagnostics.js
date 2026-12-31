@@ -7,7 +7,7 @@ const percent=(empty,full,mm)=>Number.isFinite(mm)&&Number.isFinite(empty)&&Numb
 
 // Store only the received snapshot. A curve from the next radar sequence must
 // never be attached to the reading under investigation.
-export function readNowDiagnostic(tank,sensorId,batch,{transport='bluetooth',simulated=false,previous=null,sensorFirmwareVersion=null,relayFirmwareVersion=null,appVersion=null}={}){
+export function readNowDiagnostic(tank,sensorId,batch,{transport='bluetooth',simulated=false,previous=null,sensorFirmwareVersion=null,relayFirmwareVersion=null,appVersion=null,readNowId=null,batchIndex=null,batchTotal=20}={}){
  if(!batch||!Array.isArray(batch.frames)||!Number.isFinite(batch.seq)||!Number.isFinite(batch.ts))throw Error('No diagnostic snapshot received.');
  const b=clone(batch);
  if(b.curve&&(b.curve.seq!==b.seq||b.curve.matchesSnapshot!==true)){
@@ -26,7 +26,7 @@ export function readNowDiagnostic(tank,sensorId,batch,{transport='bluetooth',sim
  }
  if(!b.curve&&!b.curves?.length&&!b.curveError)b.curveError='Matching radar amplitude was not returned.';
  const geometry={fullMm:tank.fullMm,emptyMm:tank.emptyMm,fullIn:mmToIn(tank.fullMm),emptyIn:mmToIn(tank.emptyMm)};
- return {format:'xm126-diagnostic-capture',version:1,source:'read-now',captureId:crypto.randomUUID(),sensorFirmwareVersion,relayFirmwareVersion,appVersion,tank:tank.name,tankId:tank.id,sensorId,transport,simulated,
+ return {format:'xm126-diagnostic-capture',version:1,source:'read-now',captureId:crypto.randomUUID(),...(readNowId?{readNowId,batchIndex,batchTotal}:{}),sensorFirmwareVersion,relayFirmwareVersion,appVersion,tank:tank.name,tankId:tank.id,sensorId,transport,simulated,
   capturedAt:new Date(b.ts).toISOString(),requestedReadings:1,capturedReadings:1,tankGeometry:geometry,
   reportedFillHeightPct:percent(tank.emptyMm,tank.fullMm,b.filteredMm),
   previousReading:previous&&Number.isFinite(previous.observedAt)&&previous.observedAt<b.ts?{observedAt:previous.observedAt,distanceMm:previous.distanceMm??null,fillHeightPct:percent(tank.emptyMm,tank.fullMm,previous.distanceMm)}:null,
@@ -48,3 +48,11 @@ export function retainReadNowDiagnostic(records,key,record,max=16){
  const entries=Object.entries(records??{}).filter(([k])=>k!==key);
  return Object.fromEntries([...entries.slice(-(max-1)),[key,record]]);
 }
+
+export const READ_NOW_BATCHES=20;
+export function asReadNowSeries(record){
+ if(!record)return null;if(Array.isArray(record.records))return record;
+ return {id:record.readNowId??record.captureId??null,requested:record.batchTotal??1,records:[record]};
+}
+export function diagnosticCurveCount(record){if(Number.isInteger(record.cloudCurveCount))return record.cloudCurveCount;const b=record.batches[0],curves=b.curves??[];return curves.filter(c=>c.points.length).length+(b.curve?.points?.length&&!curves.some(c=>c.frame===b.frames.length-1)?1:0);}
+export function readNowSeriesExport(series){return {format:'xm126-read-now-series',version:1,readNowId:series.id,requestedReadings:series.requested,capturedReadings:series.records.length,records:series.records};}

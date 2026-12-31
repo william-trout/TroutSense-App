@@ -60,6 +60,8 @@ export class DemoCloud {
  sensorExchange(id,body,{signal}={}){return this.#request('POST','/relays/'+id+'/sensor-exchange',body,{signal});}
  sensorExchangeState(id,{signal}={}){return this.#request('GET','/relays/'+id+'/sensor-exchange',null,{signal});}
  saveDiagnostic(record){return this.#request('POST','/diagnostics',record);}
+ diagnosticRecord(id){return this.#request('GET','/diagnostics/'+encodeURIComponent(id));}
+ labelDiagnostic(id,reference){return this.#request('PUT','/diagnostics/'+encodeURIComponent(id),{estimatedFillHeightPct:reference.estimatedFillHeightPct,notes:reference.notes});}
  sensorOwnership(action,body){return this.#request('POST','/sensor-ownership/'+action,body);}
  get emailVerification(){return this.#emailVerification;}
  get account(){return this.#account;}
