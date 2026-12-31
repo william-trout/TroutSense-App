@@ -1,3 +1,4 @@
+import {readNowDiagnostic,labelReadNowDiagnostic,diagnosticStorageKey,retainReadNowDiagnostic} from './read-now-diagnostics.js';
 import {relayRegistration} from './relay-registration.js';
 import {CloudMonitor} from './cloud-monitor.js';
 import {setupAppUpdates} from './app-updates.js';
@@ -530,6 +531,39 @@ const button=(name,fn)=>{const b=el('button',name);b.type='button';b.onclick=()=
 const run=async fn=>{try{await fn();}catch(e){status(e.message??String(e));}};
 const dialogStatus=()=>{for(const e of document.querySelectorAll('.dialog-status'))e.textContent='';};
 let manualReadBusy=false;
+// Keep the most recent Read Now snapshot per tank and account on this installation.
+const readNowStorage='readNowDiagnosticsV1:'+deployment.environment;
+let readNowRecords=load(readNowStorage,{}),readNowResult=null,readNowStorageFailed=false;
+function readNowKey(t,mac=tankMacs[t.id]||t.sensorMac){return diagnosticStorageKey(demoCloud?.signedIn?demoCloud.active:null,t.id,mac);}
+function retainReadNow(key,record){
+ readNowRecords=retainReadNowDiagnostic(readNowRecords,key,record);
+ try{save(readNowStorage,readNowRecords);readNowStorageFailed=false;}catch{readNowStorageFailed=true;}
+}
+function showReadNowResult(key,record){
+ if(!record)return;
+ readNowResult={key,record};const b=record.batches[0],p=record.reportedFillHeightPct;
+ $('readNowResultTank').textContent=record.tank+' · '+new Date(record.capturedAt).toLocaleString();
+ $('readNowResultLevel').textContent=p===null?'No valid level':p.toFixed(1)+'% Fill Height';
+ $('readNowResultDistance').textContent=b.filteredIn==null?'No valid distance':b.filteredIn.toFixed(2)+' in to surface';
+ $('readNowResultDetails').textContent=b.frames.length+' radar frames retained · '+(b.curve?'Matching amplitude curve included':'Amplitude curve unavailable')+(record.simulated?' · Simulated':'')+'.';
+ $('readNowEstimatedLevel').value=record.reference?.estimatedFillHeightPct??'';
+ $('readNowDiagnosticNotes').value=record.reference?.notes??'';
+ $('readNowDiagnosticStatus').textContent=readNowStorageFailed?'Local storage unavailable. Download this reading before closing the app.':'';
+ if(!$('readNowResultDialog').open)$('readNowResultDialog').showModal();
+}
+$('readNowResultClose').onclick=()=>$('readNowResultDialog').close();
+$('readNowSaveDiagnostic').onclick=()=>{
+ if(!readNowResult)return;
+ try{
+  const input=$('readNowEstimatedLevel');
+  if(input.validity.badInput||!input.checkValidity())throw Error('Enter an estimated fill height from 0 to 100%.');
+  const {key,record}=readNowResult,labeled=labelReadNowDiagnostic(record,input.value,$('readNowDiagnosticNotes').value);
+  retainReadNow(key,labeled);readNowResult={key,record:labeled};
+  const url=URL.createObjectURL(new Blob([JSON.stringify(labeled,null,2)],{type:'application/json'})),a=document.createElement('a');
+  a.href=url;a.download='xm126-read-now-'+record.capturedAt.replace(/[:.]/g,'-')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  $('readNowDiagnosticStatus').textContent='Diagnostic JSON download requested.';
+ }catch(error){$('readNowDiagnosticStatus').textContent=error.message??String(error);}
+};
 const captureTransportBusy=()=>manualReadBusy||diagBusy||bluetoothBusy();
 const requireCaptureTransportIdle=()=>{if(captureTransportBusy())throw Error('Bluetooth is finishing a previous operation. Try again shortly.');};
 let editingSensor='',diagTank=null,diagSensor='',diagSim=false,diagBusy=false,powerBusy=false,powerMac='',powerExpanded=true,powerDesired=DEFAULT_POWER,powerCurrentRadar=null;
@@ -1493,7 +1527,7 @@ function renderTanks(){updateDashboardPanels();const root=$('tanks'),list=dashbo
   if(remaining>0)info.append(el('div','Next Alert Eligible In: '+Math.ceil(remaining/60000)+' min','tank-detail alert-cooldown'));
  }else info.append(el('div','Alerts Off','tank-detail'));card.append(layout);
  if(r)card.append(el('small',[(r.distanceMm!=null?(r.distanceMm/25.4).toFixed(2)+' in to surface':'Invalid distance'),r.voltageV!=null?r.voltageV.toFixed(3)+' V'+(r.onDemand&&!r.telemetryFresh?' (last reported)':''):'',r.rssi!=null&&!r.onDemand?r.rssi+' dBm':'',r.source??'Local'].filter(Boolean).join(' · '),'tank-meta'));
- {const cloudAssigned=(cloudView?.relays??[]).filter(r=>r.tankIds.includes(t.id)),assigned=cloudAssigned.length?cloudAssigned:relays.filter(r=>r.tankIds.includes(t.id));if(assigned.length)card.append(el('small','Relay Assignment: '+assigned.map(r=>r.name??'My Relay').join(', ')+(cloudAssigned.length?(fresh(cloudView.readings[t.id],demoMode?demo.now:Date.now(),freshnessMinutes(t.radarMinutes))?' · Cloud':' · Cloud: Awaiting Fresh Reading'):demoMode?assigned.some(r=>r.provisioned&&demoCloud.registered(r.id))?(demo.relayOnline?' · Online (Simulated)':' · Offline (Simulated)'):' · Provisioning Incomplete':!realAccountMode?' · Cloud Unavailable':!demoCloud?.signedIn?(cloudMonitor?.available?' · Awaiting Cloud Refresh':' · Connect to Cloud Once'):assigned.some(r=>demoCloud.owned(r.id))?' · Awaiting Cloud Refresh':' · Check Cloud Registration'),'tank-meta'));else if(demoMode)card.append(el('small','No Relay Assigned','tank-meta'));}{const id=aliases[t.id],sensor=tankSensorLabel(remote?t.sensorMac:tankMacs[t.id],id,sensorNames,displaySensorName(id));if(sensor)card.append(el('small','Bluetooth: '+sensor,'tank-meta'));}const actions=el('div',null,'actions tank-actions');actions.append(button('Setup',()=>openEditor(t)),button('Alerts',()=>openAlerts(t)));if(t.sensorMac||tankMacs[t.id]){const read=button('Read Now',()=>readTankNow(t));read.className='text-action';read.disabled=captureTransportBusy();actions.append(read);}if(r){const last=el('div',null,'last-reading');last.append(el('small','Last Reading'),el('small',demoMode&&!liveDemo?'Demo +'+Math.round((r.observedAt-demo.start)/60000)+' min':new Date(r.observedAt).toLocaleDateString()+' '+new Date(r.observedAt).toLocaleTimeString()));actions.append(last);}card.append(actions);root.append(card);}}
+ {const cloudAssigned=(cloudView?.relays??[]).filter(r=>r.tankIds.includes(t.id)),assigned=cloudAssigned.length?cloudAssigned:relays.filter(r=>r.tankIds.includes(t.id));if(assigned.length)card.append(el('small','Relay Assignment: '+assigned.map(r=>r.name??'My Relay').join(', ')+(cloudAssigned.length?(fresh(cloudView.readings[t.id],demoMode?demo.now:Date.now(),freshnessMinutes(t.radarMinutes))?' · Cloud':' · Cloud: Awaiting Fresh Reading'):demoMode?assigned.some(r=>r.provisioned&&demoCloud.registered(r.id))?(demo.relayOnline?' · Online (Simulated)':' · Offline (Simulated)'):' · Provisioning Incomplete':!realAccountMode?' · Cloud Unavailable':!demoCloud?.signedIn?(cloudMonitor?.available?' · Awaiting Cloud Refresh':' · Connect to Cloud Once'):assigned.some(r=>demoCloud.owned(r.id))?' · Awaiting Cloud Refresh':' · Check Cloud Registration'),'tank-meta'));else if(demoMode)card.append(el('small','No Relay Assigned','tank-meta'));}{const id=aliases[t.id],sensor=tankSensorLabel(remote?t.sensorMac:tankMacs[t.id],id,sensorNames,displaySensorName(id));if(sensor)card.append(el('small','Bluetooth: '+sensor,'tank-meta'));}const actions=el('div',null,'actions tank-actions');actions.append(button('Setup',()=>openEditor(t)),button('Alerts',()=>openAlerts(t)));if(t.sensorMac||tankMacs[t.id]){const read=button('Read Now',()=>readTankNow(t));read.className='text-action';read.disabled=captureTransportBusy();actions.append(read);const key=readNowKey(t),record=readNowRecords[key];if(record){const diagnostic=button('Saved Diagnostic Data',()=>{if(readNowKey(t)===key)showReadNowResult(key,readNowRecords[key]);});diagnostic.className='text-action';diagnostic.disabled=captureTransportBusy();actions.append(diagnostic);}}if(r){const last=el('div',null,'last-reading');last.append(el('small','Last Reading'),el('small',demoMode&&!liveDemo?'Demo +'+Math.round((r.observedAt-demo.start)/60000)+' min':new Date(r.observedAt).toLocaleDateString()+' '+new Date(r.observedAt).toLocaleTimeString()));actions.append(last);}card.append(actions);root.append(card);}}
 // Cloud refresh is independent of the direct sensor request. A relay can
 // provide its last uploaded reading, but cannot initiate a fresh radar burst.
 async function refreshReadNowCloud(){
@@ -1529,12 +1563,15 @@ async function readTankNow(t){
    if(sensorMac(selected.name)!==mac)throw Error('Select the assigned sensor. Nothing was changed.');
    id=selected.id;onDevice({...selected,paired:true,reading:null});
   }
-  let batch=null;
-  await ble.capture(id,{count:1,includeTelemetry:true,publish:relayMode(),onStatus:report,onBatch:b=>{batch=b;},onAfter:async result=>{
+  let batch=null,diagnostic=null;const diagnosticKey=readNowKey(t,mac);
+  await ble.capture(id,{count:1,includeTelemetry:true,includeCurve:true,publish:relayMode(),onStatus:report,onBatch:b=>{batch=b;},onAfter:async result=>{
    bluetoothScope()?.report('Finishing: saving the fresh reading and refreshing tank status…',{phase:'post'});
   if(!batch||result.timedOut)throw Error('No fresh radar response before timeout. Move closer to the sensor and try again.');
   const current=tanks.find(x=>x.id===t.id)??cloudView?.tanks.find(x=>x.id===t.id);
-  if(!current||(tankMacs[current.id]||current.sensorMac)!==mac)throw Error('Tank assignment changed. Reopen the tank.');
+  if(!current||(tankMacs[current.id]||current.sensorMac)!==mac||readNowKey(current,mac)!==diagnosticKey)throw Error('Tank assignment or account changed. Reopen the tank.');
+  const priorReading=newestReading(readings[t.id],cloudView?.readings[t.id],realAccountMode);
+  diagnostic=readNowDiagnostic(current,mac,batch,{transport:throughRelay?'relay':'bluetooth',simulated:demoMode,previous:priorReading});
+  retainReadNow(diagnosticKey,diagnostic);
   if(throughRelay){
    // The authenticated relay result is returned only after Cloud publication.
    // Update from its authoritative observedAt, then release the UI. Do not
@@ -1564,6 +1601,7 @@ async function readTankNow(t){
   }
   status('Fresh radar reading received for '+t.name+'. Regular reporting schedule unchanged.'+(uploadMessage||(refreshCloud?(cloudUpdated?' Cloud readings refreshed.':' Cloud readings could not be refreshed.') :'')));
   }});
+  if(diagnostic&&readNowKey(t,mac)===diagnosticKey)showReadNowResult(diagnosticKey,diagnostic);
 
  }catch(error){
   if(error.name==='AbortError'){status('Read Now Bluetooth request cancelled.');}

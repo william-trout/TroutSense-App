@@ -204,3 +204,20 @@ test('fast Read Now is enabled only through a compatible relay and fixed-adverti
  const transport=createRelayTransport({cloud,selectRelay:()=> 'relay',resolveMac:x=>x,supportsCombined:()=>true,supportsFastRead:()=>true});
  await transport.capture('AA:BB:CC:DD:EE:FF',{count:1,publish:true});assert.equal(calls[0].payload.fast,true);
 });
+
+test('Read Now with diagnostics uses one published relay sample and preserves its matching curve',async()=>{
+ const actions=[],raw=new Uint8Array(360),v=new DataView(raw.buffer);
+ raw[4]=2;raw[5]=1;v.setUint32(0,42,true);v.setUint32(296,42,true);v.setUint16(6,105,true);
+ raw[8]=1;raw[9]=0;v.setUint16(12,1050,true);v.setInt16(14,-1200,true);
+ raw[328]=1;v.setUint32(329,42,true);raw[333]=3;raw[334]=76;v.setUint16(335,2900,true);v.setInt16(337,2345,true);
+ raw[339]=1;v.setUint16(340,18,true);v.setUint32(342,42,true);v.setUint16(346,1,true);v.setUint16(350,1,true);raw[353]=1;
+ v.setInt16(354,105,true);v.setUint16(356,500,true);raw[359]=1;
+ const cloud={active:'owner',signedIn:true,async sensorExchange(id,b){actions.push(b);return {jobId:'sample'};},async sensorExchangeState(){return {job:{id:'sample',state:'done',result:{ok:true,data:hex(raw),observedAt:12345}}};}};
+ const transport=createRelayTransport({cloud,selectRelay:()=> 'relay',resolveMac:x=>x,supportsCombined:()=>true,supportsFastRead:()=>true});
+ let result;await transport.capture('AA:BB:CC:DD:EE:FF',{count:1,publish:true,includeCurve:true,includeTelemetry:true,onBatch:b=>{result=b;}});
+ assert.deepEqual(actions.map(a=>a.action),['control-sample']);
+ assert.deepEqual(actions[0].payload,{curve:true,telemetry:true,publish:true});
+ assert.equal(result.seq,42);assert.equal(result.curve.seq,42);assert.equal(result.curve.matchesSnapshot,true);
+ assert.equal(result.curve.points[0].magnitude,500);assert.equal(result.frames[0].peaks[0].mm,105);
+ assert.equal(result.relayObservedAt,12345);
+});

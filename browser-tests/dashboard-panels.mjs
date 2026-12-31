@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 const base='http://127.0.0.1:4188/';
 const server=spawn(process.execPath,['node_modules/vite/bin/vite.js','preview','--host','127.0.0.1','--port','4188','--strictPort'],{stdio:'inherit'});
 let browser;
@@ -70,6 +71,20 @@ try{
  const firstTank=page.locator('#tanks article').first();
  await firstTank.getByRole('button',{name:'Read Now',exact:true}).click();
  await page.locator('#bluetoothSessionDialog').waitFor({state:'hidden'});
+ const result=page.locator('#readNowResultDialog');await result.waitFor({state:'visible'});
+ assert.match(await result.innerText(),/6 radar frames retained · Matching amplitude curve included/);
+ await page.locator('#readNowEstimatedLevel').fill('35.5');
+ await page.locator('#readNowDiagnosticNotes').fill('Draining; expected level.');
+ const [download]=await Promise.all([page.waitForEvent('download'),page.locator('#readNowSaveDiagnostic').click()]);
+ const diagnostic=JSON.parse(await readFile(await download.path(),'utf8'));
+ assert.equal(diagnostic.source,'read-now');assert.equal(diagnostic.reference.estimatedFillHeightPct,35.5);
+ assert.equal(diagnostic.reference.notes,'Draining; expected level.');
+ assert.equal(diagnostic.batches.length,1);assert.equal(diagnostic.batches[0].frames.length,6);
+ assert.equal(diagnostic.batches[0].curve.seq,diagnostic.batches[0].seq);
+ await page.locator('#readNowResultClose').click();
+ await firstTank.getByRole('button',{name:'Saved Diagnostic Data',exact:true}).click();
+ assert.equal(await page.locator('#readNowEstimatedLevel').inputValue(),'35.5');
+ await page.locator('#readNowResultClose').click();
  assert.match(await firstTank.innerText(),/Bluetooth \(Simulated Read Now\)/);
  // Read Now now returns fresh battery, temperature and voltage from the same burst.
  assert.match(await firstTank.innerText(),/Battery: \d+%/);

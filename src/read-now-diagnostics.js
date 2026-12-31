@@ -1,0 +1,40 @@
+import {decodeDetector} from './detector.js';
+
+const mmToIn=mm=>Number.isFinite(mm)?mm/25.4:null;
+const clone=value=>JSON.parse(JSON.stringify(value));
+const decodedSettings=value=>{try{return decodeDetector(value);}catch{return null;}};
+const percent=(empty,full,mm)=>Number.isFinite(mm)&&Number.isFinite(empty)&&Number.isFinite(full)&&empty>full?Math.max(0,Math.min(100,100*(empty-mm)/(empty-full))):null;
+
+// Store only the received snapshot. A curve from the next radar sequence must
+// never be attached to the reading under investigation.
+export function readNowDiagnostic(tank,sensorId,batch,{transport='bluetooth',simulated=false,previous=null}={}){
+ if(!batch||!Array.isArray(batch.frames)||!Number.isFinite(batch.seq)||!Number.isFinite(batch.ts))throw Error('No diagnostic snapshot received.');
+ const b=clone(batch);
+ if(b.curve&&(b.curve.seq!==b.seq||b.curve.matchesSnapshot!==true)){
+  b.curveError='Radar amplitude was from a different sequence; excluded.';
+  delete b.curve;
+ }
+ if(!b.curve&&!b.curveError)b.curveError='Matching radar amplitude was not returned.';
+ const geometry={fullMm:tank.fullMm,emptyMm:tank.emptyMm,fullIn:mmToIn(tank.fullMm),emptyIn:mmToIn(tank.emptyMm)};
+ return {format:'xm126-diagnostic-capture',version:1,source:'read-now',tank:tank.name,tankId:tank.id,sensorId,transport,simulated,
+  capturedAt:new Date(b.ts).toISOString(),requestedReadings:1,capturedReadings:1,tankGeometry:geometry,
+  reportedFillHeightPct:percent(tank.emptyMm,tank.fullMm,b.filteredMm),
+  previousReading:previous&&Number.isFinite(previous.observedAt)&&previous.observedAt<b.ts?{observedAt:previous.observedAt,distanceMm:previous.distanceMm,fillHeightPct:percent(tank.emptyMm,tank.fullMm,previous.distanceMm)}:null,
+  reference:null,batches:[{...b,id:sensorId,name:tank.name,filteredIn:mmToIn(b.filteredMm),
+   detectorSettings:decodedSettings(b.config),frames:b.frames.map(f=>({...f,peaks:f.peaks.map(p=>({...p,inches:mmToIn(p.mm)}))}))}]};
+}
+
+// The entered value is ground-truth metadata, not a sensor correction.
+export function labelReadNowDiagnostic(record,value,notes=''){
+ const raw=String(value??'').trim(),fillHeightPct=raw===''?null:Number(raw);
+ if(fillHeightPct!==null&&(!Number.isFinite(fillHeightPct)||fillHeightPct<0||fillHeightPct>100))throw Error('Enter an estimated fill height from 0 to 100%.');
+ const {fullMm,emptyMm}=record.tankGeometry,span=emptyMm-fullMm;
+ const distance=fillHeightPct===null?null:emptyMm-span*fillHeightPct/100;
+ return {...record,reference:{estimatedFillHeightPct:fillHeightPct,estimatedSurfaceDistanceMm:distance,estimatedSurfaceDistanceIn:mmToIn(distance),notes:String(notes??'').trim().slice(0,500),labelType:'user-estimate'}};
+}
+
+export function diagnosticStorageKey(owner,tankId,mac){return JSON.stringify([owner??null,tankId,String(mac??'').toUpperCase()]);}
+export function retainReadNowDiagnostic(records,key,record,max=16){
+ const entries=Object.entries(records??{}).filter(([k])=>k!==key);
+ return Object.fromEntries([...entries.slice(-(max-1)),[key,record]]);
+}
