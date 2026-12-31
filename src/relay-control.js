@@ -141,6 +141,21 @@ export function decodeRelayCapture(h){
  if(flags&2)batch.curveError='Relay could not read the complete radar curve.';
  return batch;
 }
+// Relay uploads each extended curve as a separately acknowledged frame.
+export function decodeRelayFrameCurve(value,seq,frame){
+ const b=unhex(value);if(b.length<15||b.length>14500||!b[0]||b[0]>26)throw Error('Invalid relay frame curve');
+ let off=1,points=[],total,flags;
+ for(let page=0;page<b[0];page++){
+  if(off+2>b.length)throw Error('Truncated relay frame curve');
+  const n=b[off]+256*b[off+1];off+=2;if(off+n>b.length)throw Error('Truncated relay frame curve');
+  const p=decodeCurvePage(b.subarray(off,off+n));off+=n;
+  if(!page){total=p.total;flags=p.flags;}
+  if(p.format!==2||p.frame!==frame||p.seq!==seq||p.total!==total||p.flags!==flags||p.first!==points.length)throw Error('Mismatched relay frame curve');
+  points.push(...p.points);
+ }
+ if(off!==b.length||points.length!==total)throw Error('Incomplete relay frame curve');
+ return {seq,frame,format:2,flags,points,matchesSnapshot:true};
+}
 async function applyDetectorIO(io,s,before,onStatus=()=>{}){
  const bytes=configBytes(s);if(before.state===1||before.state===2)throw Error('Sensor is already applying settings');
  if(before.activeConfig===s.toLowerCase()&&before.state===0)return before;
@@ -180,7 +195,7 @@ export function decodeSettingsTask(data){
  return {settings,radar,geometry,authorized:true};
 }
 const savedPowerPayload=p=>p?{power:hex(encodePower(p)),advertising:!!p.advertising}:{};
-export function createRelayTransport({cloud,selectRelay,resolveMac,confirmRecovery,supportsCombined=()=>false,supportsFastRead=()=>false}){
+export function createRelayTransport({cloud,selectRelay,resolveMac,confirmRecovery,supportsCombined=()=>false,supportsFastRead=()=>false,supportsAllCurves=()=>false}){
  function combined(id){const mac=resolveMac(id);return !!mac&&supportsCombined(selectRelay(mac));}
  async function standalone(id,action,payload,report=()=>{},cancelled=()=>false,onResult){
   const mac=resolveMac(id);if(!mac)throw Error('Select a registered sensor.');
@@ -277,10 +292,23 @@ export function createRelayTransport({cloud,selectRelay,resolveMac,confirmRecove
   },
   watchFirmwareTransfer:(id,options={})=>{const mac=resolveMac(id);if(!mac)throw Error('Select a registered sensor.');return watchRelayFirmwareTransfer({cloud,relayId:selectRelay(mac),mac,...options});},
   diagnosticCapture,
-  capture:async(id,{count=10,includeCurve=false,includeTelemetry=false,publish=false,onBatch=()=>{},cancelled=()=>false,onStatus=()=>{}}={})=>{
-   let observedAt;const completed=r=>{observedAt=r.observedAt;};
-   const batch=data=>{const b=decodeRelayCapture(data);if(Number.isFinite(observedAt)&&observedAt>0){b.ts=observedAt;b.relayObservedAt=observedAt;}return b;};
-   if(count===1&&combined(id)){const data=await standalone(id,'control-sample',{curve:includeCurve,telemetry:includeTelemetry,publish,...(!includeCurve&&publish&&supportsFastRead(selectRelay(resolveMac(id)),id)?{fast:true}:{})},onStatus,cancelled,completed);if(cancelled())return {count:0,stopped:true,timedOut:false};onBatch(batch(data),1);return {count:1,stopped:false,timedOut:false};}
+  capture:async(id,{count=10,includeCurve=false,allCurves=false,includeTelemetry=false,publish=false,onBatch=()=>{},cancelled=()=>false,onStatus=()=>{}}={})=>{
+   let observedAt,frameCurves;const completed=r=>{observedAt=r.observedAt;frameCurves=r.frameCurves;};
+   const batch=data=>{
+    const b=decodeRelayCapture(data);if(Number.isFinite(observedAt)&&observedAt>0){b.ts=observedAt;b.relayObservedAt=observedAt;}
+    if(allCurves){
+     b.curves=[];
+     for(const c of Array.isArray(frameCurves)?frameCurves:[]){
+      if(c.seq!==b.seq||!Number.isInteger(c.frame)||c.frame<0||c.frame>=b.frames.length||b.curves.some(x=>x.frame===c.frame))continue;
+      try{b.curves.push(decodeRelayFrameCurve(c.data,b.seq,c.frame));}catch{/* keep valid frames only */}
+     }
+     b.curves.sort((a,c)=>a.frame-c.frame);
+     const last=b.curves.find(c=>c.frame===b.frames.length-1);if(last)b.curve=last;
+     if(b.curves.length<b.frames.length)b.curveError='Some frame curves unavailable. Update sensor and relay firmware for all six curves.';
+    }
+    return b;
+   };
+   if(count===1&&combined(id)){const data=await standalone(id,'control-sample',{curve:includeCurve,telemetry:includeTelemetry,publish,...(allCurves&&includeCurve&&publish&&supportsAllCurves(selectRelay(resolveMac(id)),id)?{allCurves:true}:{}),...(!includeCurve&&publish&&supportsFastRead(selectRelay(resolveMac(id)),id)?{fast:true}:{})},onStatus,cancelled,completed);if(cancelled())return {count:0,stopped:true,timedOut:false};onBatch(batch(data),1);return {count:1,stopped:false,timedOut:false};}
    return session(id,async(io)=>{let n=0;for(;n<count&&!cancelled();n++){observedAt=undefined;const data=await io.command('control-capture',{curve:includeCurve,telemetry:includeTelemetry,publish},undefined,completed);if(cancelled())break;onBatch(batch(data),n+1);}return {count:n,stopped:cancelled(),timedOut:false};},onStatus,cancelled);},
   readPowerSettings:(id,report)=>combined(id)?settings(id,'read-power',{},report).then(r=>r.settings):session(id,(_,power)=>power.readPower(),report),
   writePowerSettings:(id,p,report)=>combined(id)?settings(id,'write-power',savedPowerPayload(p),report).then(r=>{if(!r.settings||!samePower(powerForSensor(p,r.settings),r.settings))throw Error('Missing or unverified power settings');return r.settings;}):session(id,(_,power)=>power.writePower(p),report),

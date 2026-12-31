@@ -8,11 +8,11 @@ export const bluetoothBusy=()=>!!active;
 export const bluetoothScope=()=>active;
 export function configureBluetoothSessions(show,idle){present=show;onIdle=idle;}
 export function abortError(){return Object.assign(Error('Bluetooth operation cancelled.'),{name:'AbortError'});}
-export async function bluetoothAction(title,device,task,{expectedSeconds=null,operation='',throughRelay=false,count=1,curve=false,firmwareMode='check'}={}){
+export async function bluetoothAction(title,device,task,{expectedSeconds=null,operation='',throughRelay=false,count=1,curve=false,allCurves=false,firmwareMode='check'}={}){
  if(active)throw Error('Bluetooth is finishing a previous operation. Try again shortly.');
  const controller=new AbortController(),signal=controller.signal;
  let cancelLocked=false;
- const startedAt=Date.now(),estimate=operationEstimate({operation,device,throughRelay,connectionSeconds:expectedSeconds,count,curve,firmwareMode}),progress=createOperationProgress(estimate,{startedAt});
+ const startedAt=Date.now(),estimate=operationEstimate({operation,device,throughRelay,connectionSeconds:expectedSeconds,count,curve,allCurves,firmwareMode}),progress=createOperationProgress(estimate,{startedAt});
  const scope={signal,title,device,operation,throughRelay,progress,estimate,expectedSeconds,startedAt,connected:false,cancelLocked:false,relayJob:null,failed:false,
   trackRelayJob(job){scope.relayJob=job;scope.persistRecovery?.();},check(){if(signal.aborted)throw abortError();},
   report(message,timing){if(!signal.aborted&&typeof message==='string'){if(timing?.phase==='action'||timing?.phase==='measurement')progress.phase(1);scope.update?.(message,timing);}},

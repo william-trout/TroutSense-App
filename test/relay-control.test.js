@@ -221,3 +221,14 @@ test('Read Now with diagnostics uses one published relay sample and preserves it
  assert.equal(result.curve.points[0].magnitude,500);assert.equal(result.frames[0].peaks[0].mm,105);
  assert.equal(result.relayObservedAt,12345);
 });
+test('extended relay Read Now retains six distinct sequence-bound frame curves',async()=>{
+ const raw=new Uint8Array(330),v=new DataView(raw.buffer);raw[4]=2;raw[5]=6;v.setUint32(0,42,true);v.setUint32(296,42,true);v.setUint16(6,105,true);
+ for(let i=0;i<6;i++)raw[9+44*i]=255;
+ const frameCurves=Array.from({length:6},(_,frame)=>{const b=new Uint8Array(21),d=new DataView(b.buffer);b[0]=1;d.setUint16(1,18,true);d.setUint32(3,42,true);d.setUint16(7,1,true);d.setUint16(11,1,true);b[13]=frame<<4;b[14]=2;d.setInt16(15,105,true);d.setUint16(17,500+frame,true);b[20]=1;return {seq:42,frame,data:hex(b)};});
+ const calls=[],cloud={active:'owner',signedIn:true,async sensorExchange(id,b){calls.push(b);return {jobId:'sample'};},async sensorExchangeState(){return {job:{id:'sample',state:'done',result:{ok:true,data:hex(raw),frameCurves,observedAt:12345}}};}};
+ const transport=createRelayTransport({cloud,selectRelay:()=> 'relay',resolveMac:x=>x,supportsCombined:()=>true,supportsAllCurves:()=>true});
+ let result;await transport.capture('AA:BB:CC:DD:EE:FF',{count:1,publish:true,includeCurve:true,allCurves:true,onBatch:b=>result=b});
+ assert.equal(calls[0].payload.allCurves,true);assert.deepEqual(result.curves.map(c=>c.points[0].magnitude),[500,501,502,503,504,505]);assert.equal(result.curve.frame,5);
+ frameCurves[2].seq=43;await transport.capture('AA:BB:CC:DD:EE:FF',{count:1,publish:true,includeCurve:true,allCurves:true,onBatch:b=>result=b});
+ assert.deepEqual(result.curves.map(c=>c.frame),[0,1,3,4,5]);assert.match(result.curveError,/unavailable/);
+});

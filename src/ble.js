@@ -182,8 +182,24 @@ export async function restoreSensor(id,mac,power,emptyMm,onStatus=()=>{},detecto
  },onStatus);
 }
 async function readCfg(io){const d=view(await io.read(GATT.config));if(d.byteLength!==28)throw Error('Unsupported detector config');return {activeConfig:hex(new DataView(d.buffer,d.byteOffset,24)),state:d.getUint8(24),revision:d.getUint16(26,true)};}
-async function readCurve(io,snapshot,cancelled=()=>false){let points=[],seq,total,flags;for(let page=0;page<26;page++){if(cancelled())throw Error('Capture cancelled.');const d=new DataView(new ArrayBuffer(2));d.setUint16(0,page,true);await io.write(GATT.curve,d);if(cancelled())throw Error('Capture cancelled.');const p=decodeCurvePage(await io.read(GATT.curve));if(page===0){seq=p.seq;total=p.total;flags=p.flags;}if(p.seq!==seq||p.total!==total||p.first!==points.length)throw Error('Curve changed');points.push(...p.points);if(points.length===total)break;}if(points.length!==total)throw Error('Incomplete curve');return {seq,flags,points,matchesSnapshot:seq===snapshot.seq};}
-export async function capture(id,{count=10,includeCurve=false,includeTelemetry=false,onBatch=()=>{},cancelled=()=>false,onStatus=()=>{}}={}){
+async function readCurve(io,snapshot,cancelled=()=>false,frame=null){
+ let points=[],seq,total,flags;
+ for(let page=0;page<26;page++){
+  if(cancelled())throw Error('Capture cancelled.');
+  const d=new DataView(new ArrayBuffer(frame===null?2:3));
+  if(frame!==null)d.setUint8(0,frame);d.setUint16(frame===null?0:1,page,true);
+  await io.write(GATT.curve,d);
+  if(cancelled())throw Error('Capture cancelled.');
+  const p=decodeCurvePage(await io.read(GATT.curve));
+  if(frame!==null&&(p.format!==2||p.frame!==frame))throw Error('Sensor firmware does not provide per-frame curves.');
+  if(page===0){seq=p.seq;total=p.total;flags=p.flags;}
+  if(p.seq!==seq||p.total!==total||p.flags!==flags||p.first!==points.length||p.seq!==snapshot.seq)throw Error('Radar curve sequence changed.');
+  points.push(...p.points);if(points.length===total)break;
+ }
+ if(points.length!==total)throw Error('Incomplete curve');
+ return {seq,flags,points,matchesSnapshot:true,...(frame===null?{}:{frame,format:2})};
+}
+export async function capture(id,{count=10,includeCurve=false,allCurves=false,includeTelemetry=false,onBatch=()=>{},cancelled=()=>false,onStatus=()=>{}}={}){
  return diagSession(id,async io=>{
  const deadline=Date.now()+180000;let last=null,n=0,requestedAt=0,supported,tries=0;
   onStatus('Connected. Requesting fresh radar measurement…',{phase:'measurement',deadline});
@@ -196,7 +212,17 @@ export async function capture(id,{count=10,includeCurve=false,includeTelemetry=f
   if(supported){last=snapshot?.seq??null;onStatus('Requesting fresh radar measurements…',{phase:'measurement',deadline:Math.min(deadline,requestedAt+60000)});await sleep(700);continue;}
   throw Error('This sensor firmware does not support on-demand readings. Update sensor firmware, then retry.');
  }
- if(snapshot&&snapshot.seq!==last){last=snapshot.seq;const batch={...snapshot,...await readCfg(io),ts:Date.now()};if(cancelled())break;if(includeTelemetry){try{Object.assign(batch,decodeReadNowTelemetry(await io.read(GATT.telemetry),snapshot.seq));}catch(e){if(cancelled()||e.name==='AbortError')throw e;}}if(includeCurve){try{batch.curve=await readCurve(io,snapshot,cancelled);}catch(e){batch.curveError=e.message;}}
+ if(snapshot&&snapshot.seq!==last){last=snapshot.seq;const batch={...snapshot,...await readCfg(io),ts:Date.now()};if(cancelled())break;if(includeTelemetry){try{Object.assign(batch,decodeReadNowTelemetry(await io.read(GATT.telemetry),snapshot.seq));}catch(e){if(cancelled()||e.name==='AbortError')throw e;}}if(includeCurve){
+  if(allCurves){
+   batch.curves=[];
+   for(let frame=0;frame<snapshot.frames.length&&!cancelled();frame++){
+    onStatus('Reading radar curve '+(frame+1)+' of '+snapshot.frames.length+'…',{phase:'action'});
+    try{batch.curves.push(await readCurve(io,snapshot,cancelled,frame));}catch(e){batch.curveError=e.message;break;}
+   }
+   if(batch.curves.length===snapshot.frames.length&&batch.curves.length)batch.curve=batch.curves.at(-1);
+  }
+  if(!batch.curve&&!cancelled()){try{batch.curve=await readCurve(io,snapshot,cancelled);}catch(e){batch.curveError=e.message;}}
+ }
  if(cancelled())break;onBatch(batch,++n);tries=0;requestedAt=0;}
  if(supported&&n<count&&!cancelled()&&(!requestedAt||Date.now()-requestedAt>=15000)&&tries<4){
   await io.requestMeasurement();requestedAt=Date.now();tries++;

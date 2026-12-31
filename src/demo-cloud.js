@@ -59,6 +59,7 @@ export class DemoCloud {
  nearbySensors(id,{signal}={}){return this.#request('GET','/relays/'+id+'/nearby',null,{signal});}
  sensorExchange(id,body,{signal}={}){return this.#request('POST','/relays/'+id+'/sensor-exchange',body,{signal});}
  sensorExchangeState(id,{signal}={}){return this.#request('GET','/relays/'+id+'/sensor-exchange',null,{signal});}
+ saveDiagnostic(record){return this.#request('POST','/diagnostics',record);}
  sensorOwnership(action,body){return this.#request('POST','/sensor-ownership/'+action,body);}
  get emailVerification(){return this.#emailVerification;}
  get account(){return this.#account;}

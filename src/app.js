@@ -1,3 +1,4 @@
+import {createDiagnosticOutbox,flushDiagnosticRecords} from './diagnostic-outbox.js';
 import {readNowDiagnostic,labelReadNowDiagnostic,diagnosticStorageKey,retainReadNowDiagnostic} from './read-now-diagnostics.js';
 import {relayRegistration} from './relay-registration.js';
 import {CloudMonitor} from './cloud-monitor.js';
@@ -113,7 +114,7 @@ function sessionTransport(transport,simulated=false){
     const result=await value.apply(target,args);
     if(after){scope.finishing?.();scope.check?.();await after(result);scope.check?.();}
     return result;
-   },{expectedSeconds:key.startsWith('relay')?null:expectedSensorConnectionSeconds(args[0]),operation:key,throughRelay:!simulated&&relayMode(),count:args[1]?.count??1,curve:!!args[1]?.includeCurve,firmwareMode:key==='firmwareSession'?fwOperationMode:'check'});
+   },{expectedSeconds:key.startsWith('relay')?null:expectedSensorConnectionSeconds(args[0]),operation:key,throughRelay:!simulated&&relayMode(),count:args[1]?.count??1,curve:!!args[1]?.includeCurve,allCurves:!!args[1]?.allCurves,firmwareMode:key==='firmwareSession'?fwOperationMode:'check'});
   };
  }});
 }
@@ -163,7 +164,7 @@ function selectSensorRelay(mac){
  const chosen=$('relayDiscoveryChoice').value;if(available.some(r=>r.relayId===chosen))return chosen;
  throw Error('Select a relay under Nearby Devices or assign the tank to a relay.');
 }
-const relayBle=sessionTransport(createRelayTransport({cloud:demoCloud,selectRelay:selectSensorRelay,supportsCombined:id=>{const v=registeredDiscoveryRelays().find(r=>r.relayId===id)?.health?.firmwareVersion;return validFirmwareVersion(v)&&!newer('0.1.32',v);},supportsFastRead:(id,sensor)=>{const v=registeredDiscoveryRelays().find(r=>r.relayId===id)?.health?.firmwareVersion;const seconds=expectedSensorConnectionSeconds(sensor);return validFirmwareVersion(v)&&(!newer('0.1.34',v)&&seconds<=4||!newer('0.1.33',v)&&seconds<=0.5);},resolveMac:id=>knownMac(id,sensorNames)||(/^(?:[0-9A-F]{2}:){5}[0-9A-F]{2}$/i.test(id??'')?id:null),confirmRecovery:()=>confirm('The previous relay command finished, but its session was not closed. If no other phone is using this relay for a sensor operation, select OK to release the old session and reconnect.')}));
+const relayBle=sessionTransport(createRelayTransport({cloud:demoCloud,selectRelay:selectSensorRelay,supportsCombined:id=>{const v=registeredDiscoveryRelays().find(r=>r.relayId===id)?.health?.firmwareVersion;return validFirmwareVersion(v)&&!newer('0.1.32',v);},supportsAllCurves:id=>{const v=registeredDiscoveryRelays().find(r=>r.relayId===id)?.health?.firmwareVersion;return validFirmwareVersion(v)&&!newer('0.1.38',v);},supportsFastRead:(id,sensor)=>{const v=registeredDiscoveryRelays().find(r=>r.relayId===id)?.health?.firmwareVersion;const seconds=expectedSensorConnectionSeconds(sensor);return validFirmwareVersion(v)&&(!newer('0.1.34',v)&&seconds<=4||!newer('0.1.33',v)&&seconds<=0.5);},resolveMac:id=>knownMac(id,sensorNames)||(/^(?:[0-9A-F]{2}:){5}[0-9A-F]{2}$/i.test(id??'')?id:null),confirmRecovery:()=>confirm('The previous relay command finished, but its session was not closed. If no other phone is using this relay for a sensor operation, select OK to release the old session and reconnect.')}));
 let initialCoveragePending=realAccountMode,initialCoverageCheck=null;
 let remoteViewer=realAccountMode,cloudView=null,remoteRefresh=null,remoteTankEdit=null,remoteAlertEdit=null,remoteRelayEdit=null,remoteWriteBusy=false;
 let liveAssignmentBaseline=new Map();
@@ -534,35 +535,69 @@ let manualReadBusy=false;
 // Keep the most recent Read Now snapshot per tank and account on this installation.
 const readNowStorage='readNowDiagnosticsV1:'+deployment.environment;
 let readNowRecords=load(readNowStorage,{}),readNowResult=null,readNowStorageFailed=false;
+const diagnosticOutbox=createDiagnosticOutbox();let diagnosticFlush=null;
 function readNowKey(t,mac=tankMacs[t.id]||t.sensorMac){return diagnosticStorageKey(demoCloud?.signedIn?demoCloud.active:null,t.id,mac);}
 function retainReadNow(key,record){
  readNowRecords=retainReadNowDiagnostic(readNowRecords,key,record);
  try{save(readNowStorage,readNowRecords);readNowStorageFailed=false;}catch{readNowStorageFailed=true;}
 }
+const diagnosticScope=()=>!demoMode&&realCloud&&demoCloud?.signedIn?JSON.stringify([demoCloud.account.url,demoCloud.active]):null;
+function flushDiagnosticOutbox(){
+ const scope=diagnosticScope();if(!scope)return Promise.resolve(new Map());
+ if(diagnosticFlush)return diagnosticFlush;
+ diagnosticFlush=flushDiagnosticRecords(diagnosticOutbox,scope,()=>diagnosticScope()===scope,record=>demoCloud.saveDiagnostic(record)).finally(()=>{diagnosticFlush=null;});
+ return diagnosticFlush;
+}
 function showReadNowResult(key,record){
  if(!record)return;
  readNowResult={key,record};const b=record.batches[0],p=record.reportedFillHeightPct;
+ const matched=b.curves?.filter(c=>c.points.length).length??0;
+ const count=matched+(b.curve?.points?.length&&!b.curves?.some(c=>c.frame===b.frames.length-1)?1:0);
  $('readNowResultTank').textContent=record.tank+' · '+new Date(record.capturedAt).toLocaleString();
  $('readNowResultLevel').textContent=p===null?'No valid level':p.toFixed(1)+'% Fill Height';
  $('readNowResultDistance').textContent=b.filteredIn==null?'No valid distance':b.filteredIn.toFixed(2)+' in to surface';
- $('readNowResultDetails').textContent=b.frames.length+' radar frames retained · '+(b.curve?'Matching amplitude curve included':'Amplitude curve unavailable')+(record.simulated?' · Simulated':'')+'.';
+ $('readNowResultDetails').textContent=b.frames.length+' radar frames retained · '+count+'/'+b.frames.length+' matching amplitude curves'+(count<b.frames.length?' (partial; update sensor and relay firmware for all six)':'')+(b.curves?.some(c=>c.flags&1)?' · one or more curves truncated':'')+(record.simulated?' · Simulated':'')+'.';
  $('readNowEstimatedLevel').value=record.reference?.estimatedFillHeightPct??'';
  $('readNowDiagnosticNotes').value=record.reference?.notes??'';
- $('readNowDiagnosticStatus').textContent=readNowStorageFailed?'Local storage unavailable. Download this reading before closing the app.':'';
+ $('readNowDiagnosticStatus').textContent=readNowStorageFailed?'Local latest-reading storage unavailable. Export or save this reading before closing.':record.simulated?'Demo capture: export locally; never upload simulated data.':!diagnosticScope()?'Sign in to your Cloud account to save diagnostic data. JSON export is always available.':'Save appends this labeled reading to your Cloud account.';
+ $('readNowSaveDiagnostic').disabled=record.simulated||!diagnosticScope()||JSON.parse(key)[0]!==demoCloud.active;
  if(!$('readNowResultDialog').open)$('readNowResultDialog').showModal();
 }
 $('readNowResultClose').onclick=()=>$('readNowResultDialog').close();
-$('readNowSaveDiagnostic').onclick=()=>{
- if(!readNowResult)return;
+function labelCurrentDiagnostic(){
+ if(!readNowResult)throw Error('No diagnostic data available.');
+ const input=$('readNowEstimatedLevel');
+ if(input.validity.badInput||!input.checkValidity())throw Error('Enter an estimated fill height from 0 to 100%.');
+ const {key,record}=readNowResult;
+ const labeled=labelReadNowDiagnostic({...record,captureId:record.captureId??crypto.randomUUID()},input.value,$('readNowDiagnosticNotes').value);
+ retainReadNow(key,labeled);readNowResult={key,record:labeled};return labeled;
+}
+$('readNowExportDiagnostic').onclick=()=>{
  try{
-  const input=$('readNowEstimatedLevel');
-  if(input.validity.badInput||!input.checkValidity())throw Error('Enter an estimated fill height from 0 to 100%.');
-  const {key,record}=readNowResult,labeled=labelReadNowDiagnostic(record,input.value,$('readNowDiagnosticNotes').value);
-  retainReadNow(key,labeled);readNowResult={key,record:labeled};
+  const labeled=labelCurrentDiagnostic();
   const url=URL.createObjectURL(new Blob([JSON.stringify(labeled,null,2)],{type:'application/json'})),a=document.createElement('a');
-  a.href=url;a.download='xm126-read-now-'+record.capturedAt.replace(/[:.]/g,'-')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  a.href=url;a.download='xm126-read-now-'+labeled.capturedAt.replace(/[:.]/g,'-')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   $('readNowDiagnosticStatus').textContent='Diagnostic JSON download requested.';
  }catch(error){$('readNowDiagnosticStatus').textContent=error.message??String(error);}
+};
+$('readNowSaveDiagnostic').onclick=async()=>{
+ const scope=diagnosticScope(),btn=$('readNowSaveDiagnostic');
+ if(!scope||!readNowResult||JSON.parse(readNowResult.key)[0]!==demoCloud.active)return;
+ btn.disabled=true;
+ try{
+  if(!$('readNowEstimatedLevel').value.trim())throw Error('Enter your estimated fill height before saving to Cloud.');
+  const labeled=labelCurrentDiagnostic();
+  if(labeled.simulated)throw Error('Simulated data cannot be uploaded.');
+  const queued=await diagnosticOutbox.enqueue(scope,labeled);
+  if(queued.conflict)throw Error('This capture has already been queued with a different estimate. Export JSON to keep the revised estimate.');
+  $('readNowDiagnosticStatus').textContent='Saved locally; sending to Cloud…';
+  let result=(await flushDiagnosticOutbox()).get(labeled.captureId);
+  // If an earlier automatic flush was active when this capture was queued,
+  // retry with the current queue. The UUID prevents duplicate Cloud records.
+  if(!result&&diagnosticScope()===scope)result=(await flushDiagnosticOutbox()).get(labeled.captureId);
+  if(readNowResult?.record.captureId===labeled.captureId)$('readNowDiagnosticStatus').textContent=result?.saved?'Diagnostic saved to your Cloud account.':result?.error?.status===409?'This capture already exists in Cloud with a different estimate. The original is unchanged.':'Queued locally. Will retry when your account is connected.'+(result?.error?.message?' '+result.error.message:'');
+ }catch(error){$('readNowDiagnosticStatus').textContent=(error.message??String(error))+' Export JSON if Cloud storage cannot be confirmed.';}
+ finally{btn.disabled=!diagnosticScope()||!readNowResult||JSON.parse(readNowResult.key)[0]!==demoCloud?.active;}
 };
 const captureTransportBusy=()=>manualReadBusy||diagBusy||bluetoothBusy();
 const requireCaptureTransportIdle=()=>{if(captureTransportBusy())throw Error('Bluetooth is finishing a previous operation. Try again shortly.');};
@@ -1564,13 +1599,14 @@ async function readTankNow(t){
    id=selected.id;onDevice({...selected,paired:true,reading:null});
   }
   let batch=null,diagnostic=null;const diagnosticKey=readNowKey(t,mac);
-  await ble.capture(id,{count:1,includeTelemetry:true,includeCurve:true,publish:relayMode(),onStatus:report,onBatch:b=>{batch=b;},onAfter:async result=>{
+  const selectedReadRelay=throughRelay?selectSensorRelay(mac):null;
+  await ble.capture(id,{count:1,includeTelemetry:true,includeCurve:true,allCurves:true,publish:relayMode(),onStatus:report,onBatch:b=>{batch=b;},onAfter:async result=>{
    bluetoothScope()?.report('Finishing: saving the fresh reading and refreshing tank status…',{phase:'post'});
   if(!batch||result.timedOut)throw Error('No fresh radar response before timeout. Move closer to the sensor and try again.');
   const current=tanks.find(x=>x.id===t.id)??cloudView?.tanks.find(x=>x.id===t.id);
   if(!current||(tankMacs[current.id]||current.sensorMac)!==mac||readNowKey(current,mac)!==diagnosticKey)throw Error('Tank assignment or account changed. Reopen the tank.');
   const priorReading=newestReading(readings[t.id],cloudView?.readings[t.id],realAccountMode);
-  diagnostic=readNowDiagnostic(current,mac,batch,{transport:throughRelay?'relay':'bluetooth',simulated:demoMode,previous:priorReading});
+  diagnostic=readNowDiagnostic(current,mac,batch,{transport:throughRelay?'relay':'bluetooth',simulated:demoMode,previous:priorReading,sensorFirmwareVersion:current.firmwareVersion??sensorVersions[mac]?.version??null,appVersion:__TANK_APP_VERSION__,relayFirmwareVersion:throughRelay?registeredDiscoveryRelays().find(r=>r.relayId===selectedReadRelay)?.health?.firmwareVersion??null:null});
   retainReadNow(diagnosticKey,diagnostic);
   if(throughRelay){
    // The authenticated relay result is returned only after Cloud publication.
@@ -2983,8 +3019,8 @@ async function refreshRemoteCloud(){
  })().finally(()=>{remoteRefresh=null;});
  return remoteRefresh;
 }
-if(realCloud)setInterval(()=>{if(remoteViewer&&!cloudAccountBusy&&!relaySensorBusy)void refreshRemoteCloud();if(!relaySensorBusy)void flushPhoneReadings();},15000);
-window.addEventListener('online',()=>{void flushPhoneReadings();});
+if(realCloud)setInterval(()=>{if(remoteViewer&&!cloudAccountBusy&&!relaySensorBusy)void refreshRemoteCloud();if(!relaySensorBusy){void flushPhoneReadings();void flushDiagnosticOutbox().catch(()=>{});}},15000);
+window.addEventListener('online',()=>{void flushPhoneReadings();void flushDiagnosticOutbox().catch(()=>{});});
 function resetEmailControls(message='Checking email confirmation…'){
  ++emailStatusRequest;
  const enabled=realCloud&&!!demoCloud?.signedIn&&$('cloudAlerts').elements.enableEmail.checked;

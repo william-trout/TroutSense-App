@@ -7,19 +7,29 @@ const percent=(empty,full,mm)=>Number.isFinite(mm)&&Number.isFinite(empty)&&Numb
 
 // Store only the received snapshot. A curve from the next radar sequence must
 // never be attached to the reading under investigation.
-export function readNowDiagnostic(tank,sensorId,batch,{transport='bluetooth',simulated=false,previous=null}={}){
+export function readNowDiagnostic(tank,sensorId,batch,{transport='bluetooth',simulated=false,previous=null,sensorFirmwareVersion=null,relayFirmwareVersion=null,appVersion=null}={}){
  if(!batch||!Array.isArray(batch.frames)||!Number.isFinite(batch.seq)||!Number.isFinite(batch.ts))throw Error('No diagnostic snapshot received.');
  const b=clone(batch);
  if(b.curve&&(b.curve.seq!==b.seq||b.curve.matchesSnapshot!==true)){
   b.curveError='Radar amplitude was from a different sequence; excluded.';
   delete b.curve;
  }
- if(!b.curve&&!b.curveError)b.curveError='Matching radar amplitude was not returned.';
+ if(Array.isArray(b.curves)){
+  const seen=new Set();
+  b.curves=b.curves.filter(c=>{
+   if(c.seq!==b.seq||c.matchesSnapshot!==true||c.format!==2||!Number.isInteger(c.frame)||c.frame<0||c.frame>=b.frames.length||seen.has(c.frame)||!Array.isArray(c.points))return false;
+   seen.add(c.frame);return true;
+  });
+  // Avoid duplicating a full frame's amplitude in the JSON upload.
+  if(b.curves.some(c=>c.frame===b.frames.length-1))delete b.curve;
+  if(b.curves.length<b.frames.length&&!b.curveError)b.curveError='Some frame curves were unavailable.';
+ }
+ if(!b.curve&&!b.curves?.length&&!b.curveError)b.curveError='Matching radar amplitude was not returned.';
  const geometry={fullMm:tank.fullMm,emptyMm:tank.emptyMm,fullIn:mmToIn(tank.fullMm),emptyIn:mmToIn(tank.emptyMm)};
- return {format:'xm126-diagnostic-capture',version:1,source:'read-now',tank:tank.name,tankId:tank.id,sensorId,transport,simulated,
+ return {format:'xm126-diagnostic-capture',version:1,source:'read-now',captureId:crypto.randomUUID(),sensorFirmwareVersion,relayFirmwareVersion,appVersion,tank:tank.name,tankId:tank.id,sensorId,transport,simulated,
   capturedAt:new Date(b.ts).toISOString(),requestedReadings:1,capturedReadings:1,tankGeometry:geometry,
   reportedFillHeightPct:percent(tank.emptyMm,tank.fullMm,b.filteredMm),
-  previousReading:previous&&Number.isFinite(previous.observedAt)&&previous.observedAt<b.ts?{observedAt:previous.observedAt,distanceMm:previous.distanceMm,fillHeightPct:percent(tank.emptyMm,tank.fullMm,previous.distanceMm)}:null,
+  previousReading:previous&&Number.isFinite(previous.observedAt)&&previous.observedAt<b.ts?{observedAt:previous.observedAt,distanceMm:previous.distanceMm??null,fillHeightPct:percent(tank.emptyMm,tank.fullMm,previous.distanceMm)}:null,
   reference:null,batches:[{...b,id:sensorId,name:tank.name,filteredIn:mmToIn(b.filteredMm),
    detectorSettings:decodedSettings(b.config),frames:b.frames.map(f=>({...f,peaks:f.peaks.map(p=>({...p,inches:mmToIn(p.mm)}))}))}]};
 }

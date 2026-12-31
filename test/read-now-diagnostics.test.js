@@ -39,3 +39,13 @@ test('retains latest capture per owner, tank and sensor with bounded storage',()
  rows=retainReadNowDiagnostic(rows,a,{seq:3});assert.equal(rows[a].seq,3);assert.equal(Object.keys(rows).length,2);
  rows=retainReadNowDiagnostic(rows,c,{seq:4},2);assert.deepEqual(Object.keys(rows),[a,c]);
 });
+test('six matching frames retained independently; stale and duplicate curves excluded',()=>{
+ const curves=Array.from({length:6},(_,frame)=>({...batch.curve,frame,format:2,points:[{...batch.curve.points[0],magnitude:frame+20}]}));
+ const r=readNowDiagnostic(tank,'AABBCCDDEEFF',{...batch,curves,curve:curves[5]});
+ assert.equal(r.batches[0].curves.length,6);
+ assert.equal(r.batches[0].curve,undefined);
+ assert.deepEqual(r.batches[0].curves.map(c=>c.points[0].magnitude),[20,21,22,23,24,25]);
+ const stale=readNowDiagnostic(tank,'AABBCCDDEEFF',{...batch,curves:[{...curves[0],seq:8},curves[1],curves[1]]});
+ assert.deepEqual(stale.batches[0].curves.map(c=>c.frame),[1]);
+ assert.match(stale.batches[0].curveError,/unavailable/);
+});
