@@ -1599,13 +1599,13 @@ async function readTankNow(t){
    id=selected.id;onDevice({...selected,paired:true,reading:null});
   }
   let batch=null,diagnostic=null;const diagnosticKey=readNowKey(t,mac);
+  const priorReading=newestReading(readings[t.id],cloudView?.readings[t.id],realAccountMode);
   const selectedReadRelay=throughRelay?selectSensorRelay(mac):null;
   await ble.capture(id,{count:1,includeTelemetry:true,includeCurve:true,allCurves:true,publish:relayMode(),onStatus:report,onBatch:b=>{batch=b;},onAfter:async result=>{
    bluetoothScope()?.report('Finishing: saving the fresh reading and refreshing tank status…',{phase:'post'});
   if(!batch||result.timedOut)throw Error('No fresh radar response before timeout. Move closer to the sensor and try again.');
   const current=tanks.find(x=>x.id===t.id)??cloudView?.tanks.find(x=>x.id===t.id);
   if(!current||(tankMacs[current.id]||current.sensorMac)!==mac||readNowKey(current,mac)!==diagnosticKey)throw Error('Tank assignment or account changed. Reopen the tank.');
-  const priorReading=newestReading(readings[t.id],cloudView?.readings[t.id],realAccountMode);
   diagnostic=readNowDiagnostic(current,mac,batch,{transport:throughRelay?'relay':'bluetooth',simulated:demoMode,previous:priorReading,sensorFirmwareVersion:current.firmwareVersion??sensorVersions[mac]?.version??null,appVersion:__TANK_APP_VERSION__,relayFirmwareVersion:throughRelay?registeredDiscoveryRelays().find(r=>r.relayId===selectedReadRelay)?.health?.firmwareVersion??null:null});
   retainReadNow(diagnosticKey,diagnostic);
   if(throughRelay){

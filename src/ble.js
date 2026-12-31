@@ -212,7 +212,7 @@ export async function capture(id,{count=10,includeCurve=false,allCurves=false,in
   if(supported){last=snapshot?.seq??null;onStatus('Requesting fresh radar measurements…',{phase:'measurement',deadline:Math.min(deadline,requestedAt+60000)});await sleep(700);continue;}
   throw Error('This sensor firmware does not support on-demand readings. Update sensor firmware, then retry.');
  }
- if(snapshot&&snapshot.seq!==last){last=snapshot.seq;const batch={...snapshot,...await readCfg(io),ts:Date.now()};if(cancelled())break;if(includeTelemetry){try{Object.assign(batch,decodeReadNowTelemetry(await io.read(GATT.telemetry),snapshot.seq));}catch(e){if(cancelled()||e.name==='AbortError')throw e;}}if(includeCurve){
+ if(snapshot&&snapshot.seq!==last){last=snapshot.seq;const observedAt=Date.now(),batch={...snapshot,...await readCfg(io),ts:observedAt};if(cancelled())break;if(includeTelemetry){try{Object.assign(batch,decodeReadNowTelemetry(await io.read(GATT.telemetry),snapshot.seq));}catch(e){if(cancelled()||e.name==='AbortError')throw e;}}if(includeCurve){
   if(allCurves){
    batch.curves=[];
    for(let frame=0;frame<snapshot.frames.length&&!cancelled();frame++){
