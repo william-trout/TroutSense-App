@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readNowDiagnostic,labelReadNowDiagnostic,diagnosticStorageKey,retainReadNowDiagnostic} from '../src/read-now-diagnostics.js';
+import {readNowDiagnostic,labelReadNowDiagnostic,labelReadNowSeries,readNowSeriesReference,readNowSeriesExport,diagnosticStorageKey,retainReadNowDiagnostic} from '../src/read-now-diagnostics.js';
 import {encodeDetector,defaults} from '../src/detector.js';
 const tank={id:'tank',name:'Gray Tank',fullMm:50,emptyMm:250};
 const batch={seq:7,ts:1700000000000,filteredMm:100,config:encodeDetector(defaults),activeConfig:encodeDetector(defaults),revision:2,frames:Array.from({length:6},()=>({flags:0,peaks:[{mm:100,db:-12,selected:true},{mm:200,db:-14,selected:false}]})),curve:{seq:7,matchesSnapshot:true,flags:0,points:[{mm:100,magnitude:300,subsweep:0,profile:1}]},batteryPct:0,temperatureC:20,voltageV:2.5,telemetryFresh:true};
@@ -48,4 +48,29 @@ test('six matching frames retained independently; stale and duplicate curves exc
  const stale=readNowDiagnostic(tank,'AABBCCDDEEFF',{...batch,curves:[{...curves[0],seq:8},curves[1],curves[1]]});
  assert.deepEqual(stale.batches[0].curves.map(c=>c.frame),[1]);
  assert.match(stale.batches[0].curveError,/unavailable/);
+});
+
+test('one estimate and notes label every batch without changing any of the 120 curves',()=>{
+ const records=Array.from({length:20},(_,i)=>{
+  const seq=i+1,curves=Array.from({length:6},(_,frame)=>({...batch.curve,seq,frame,format:2,points:[{...batch.curve.points[0],magnitude:seq*10+frame}]}));
+  return readNowDiagnostic(tank,'AABBCCDDEEFF',{...batch,seq,ts:batch.ts+i,filteredMm:100+i,curves,curve:curves[5]},{readNowId:'series',batchIndex:i+1,batchTotal:20});
+ });
+ const series={id:'series',requested:20,records};
+ const labeled=labelReadNowSeries(series,'35.5','  stable tank  ');
+ assert.equal(readNowSeriesReference(labeled).estimatedFillHeightPct,35.5);
+ assert.equal(readNowSeriesExport(labeled).records.length,20);
+ assert.equal(labeled.records.reduce((n,r)=>n+r.batches[0].curves.length,0),120);
+ for(let i=0;i<records.length;i++){
+  const {reference,...actual}=labeled.records[i],{reference:original,...expected}=records[i];
+  assert.deepEqual(actual,expected);assert.equal(original,null);
+  assert.equal(reference.estimatedFillHeightPct,35.5);assert.equal(reference.estimatedSurfaceDistanceMm,179);assert.equal(reference.notes,'stable tank');
+ }
+ const updated=labelReadNowSeries(labeled,'0','empty');
+ assert(updated.records.every(r=>r.reference.estimatedFillHeightPct===0&&r.reference.notes==='empty'));
+ const cleared=labelReadNowSeries(updated,'','');
+ assert(cleared.records.every(r=>r.reference.estimatedFillHeightPct===null&&r.reference.notes===''));
+ assert.throws(()=>labelReadNowSeries(series,'101'),/0 to 100/);
+ const partial={...series,records:[labelReadNowDiagnostic(records[0],'70','legacy'),records[1]]};
+ assert.equal(readNowSeriesReference(partial).estimatedFillHeightPct,70);
+ assert(labelReadNowSeries(partial,'70','legacy').records.every(r=>r.reference.estimatedFillHeightPct===70));
 });

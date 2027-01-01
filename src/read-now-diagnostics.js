@@ -56,3 +56,13 @@ export function asReadNowSeries(record){
 }
 export function diagnosticCurveCount(record){if(Number.isInteger(record.cloudCurveCount))return record.cloudCurveCount;const b=record.batches[0],curves=b.curves??[];return curves.filter(c=>c.points.length).length+(b.curve?.points?.length&&!curves.some(c=>c.frame===b.frames.length-1)?1:0);}
 export function readNowSeriesExport(series){return {format:'xm126-read-now-series',version:1,readNowId:series.id,requestedReadings:series.requested,capturedReadings:series.records.length,records:series.records};}
+
+// A consecutive Read Now burst has one independently estimated liquid level.
+// Keep every capture's raw measurement unchanged, including partial series.
+export function labelReadNowSeries(series,value,notes=''){
+ return {...series,records:series.records.map(record=>labelReadNowDiagnostic(record,value,notes))};
+}
+export function readNowSeriesReference(series){
+ // Also recover the estimate from a previously saved, individually labeled batch.
+ return series.records.findLast(record=>record.reference!=null)?.reference??null;
+}

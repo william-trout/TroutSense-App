@@ -33,6 +33,7 @@ export function createDiagnosticOutbox(factory=globalThis.indexedDB){
   latest(){return tx('readonly',(s,done)=>{const q=s.getAll();q.onsuccess=()=>done(q.result);},'latest');},
   saveLatest(key,series){return tx('readwrite',s=>s.put({key,series}),'latest');},
   queueLabel(scope,id,reference){return tx('readwrite',s=>s.put({key:key(scope,id),scope,id,reference,revision:crypto.randomUUID()}),'labels');},
+  queueLabels(scope,records){return tx('readwrite',s=>{for(const {captureId:id,reference} of records)s.put({key:key(scope,id),scope,id,reference,revision:crypto.randomUUID()});},'labels');},
   labels(scope){return tx('readonly',(s,done)=>{const q=s.index('scope').getAll(scope);q.onsuccess=()=>done(q.result);},'labels');},
   removeLabel(entry){return tx('readwrite',s=>{const q=s.get(entry.key);q.onsuccess=()=>{if(q.result?.revision===entry.revision)s.delete(entry.key);};},'labels');},
 

@@ -1,5 +1,5 @@
 import {createDiagnosticOutbox,flushDiagnosticRecords,flushDiagnosticLabels} from './diagnostic-outbox.js';
-import {readNowDiagnostic,labelReadNowDiagnostic,diagnosticStorageKey,retainReadNowDiagnostic,READ_NOW_BATCHES,asReadNowSeries,diagnosticCurveCount,readNowSeriesExport} from './read-now-diagnostics.js';
+import {readNowDiagnostic,labelReadNowSeries,readNowSeriesReference,diagnosticStorageKey,retainReadNowDiagnostic,READ_NOW_BATCHES,asReadNowSeries,diagnosticCurveCount,readNowSeriesExport} from './read-now-diagnostics.js';
 import {relayRegistration} from './relay-registration.js';
 import {CloudMonitor} from './cloud-monitor.js';
 import {setupAppUpdates} from './app-updates.js';
@@ -562,27 +562,46 @@ function showReadNowResult(key,value,index=null){
  const curves=series.records.reduce((n,r)=>n+diagnosticCurveCount(r),0);
  $('readNowResultDetails').textContent=series.records.length+' of '+series.requested+' batches · '+curves+'/'+(series.requested*6)+' amplitude curves'+(series.records.length<series.requested?' · Interrupted or incomplete':'')+(record.simulated?' · Simulated':'')+'.';
  const select=$('readNowBatch');select.replaceChildren(...series.records.map((r,j)=>new Option('Batch '+(r.batchIndex??j+1)+' · '+(r.reportedFillHeightPct===null?'No valid level':r.reportedFillHeightPct.toFixed(1)+'%'),String(j))));select.value=String(i);
- $('readNowEstimatedLevel').value=record.reference?.estimatedFillHeightPct??'';
- $('readNowDiagnosticNotes').value=record.reference?.notes??'';
- $('readNowDiagnosticStatus').textContent=record.simulated?'Simulated data is not uploaded.':!diagnosticScope()?'No signed-in Cloud account: data retained on this device.':series.records.every(r=>r.cloudStored)?'Automatically saved to your Cloud account. Estimated level and notes are optional.':'Diagnostic data is automatically queued for your Cloud account. Estimated level and notes are optional.';
+ // The estimate and notes belong to the series, not the batch dropdown.
+ // Leave in-progress input alone when switching between batches.
+ if(index===null||!$('readNowResultDialog').open){
+  const reference=readNowSeriesReference(series);
+  $('readNowEstimatedLevel').value=reference?.estimatedFillHeightPct??'';
+  $('readNowDiagnosticNotes').value=reference?.notes??'';
+ }
+ $('readNowDiagnosticStatus').textContent=record.simulated?'Simulated data is not uploaded.':!diagnosticScope()?'No signed-in Cloud account: data retained on this device.':series.records.every(r=>r.cloudStored)?'Automatically saved to your Cloud account. Estimated level and notes apply to all batches and are optional.':'Diagnostic data is automatically queued for your Cloud account. Estimated level and notes apply to all batches and are optional.';
  if(readNowStorageFailed)$('readNowDiagnosticStatus').textContent+=' Local history storage unavailable; export if needed.';
  if(!$('readNowResultDialog').open)$('readNowResultDialog').showModal();
 }
 $('readNowBatch').onchange=()=>{if(readNowResult)showReadNowResult(readNowResult.key,readNowResult.series,Number($('readNowBatch').value));};
-$('readNowResultClose').onclick=()=>$('readNowResultDialog').close();
+$('readNowResultClose').onclick=async()=>{try{await labelCurrentDiagnostic();$('readNowResultDialog').close();}catch(e){$('readNowDiagnosticStatus').textContent=e.message??String(e);}};
 async function labelCurrentDiagnostic(){
  const result=readNowResult;if(!result)return;
  const input=$('readNowEstimatedLevel');
  if(input.validity.badInput||!input.checkValidity())throw Error('Enter an estimated fill height from 0 to 100%.');
- const labeled=labelReadNowDiagnostic(result.record,input.value,$('readNowDiagnosticNotes').value);
- if(JSON.stringify(labeled.reference)===JSON.stringify(result.record.reference))return;
- const series={...result.series,records:result.series.records.map((r,i)=>i===result.index?labeled:r)};
- readNowResult={...result,record:labeled,series};await retainReadNow(result.key,series);
- const scope=diagnosticScope();if(scope&&!labeled.simulated&&JSON.parse(result.key)[0]===demoCloud.active&&labeled.captureId){
-  await diagnosticOutbox.queueLabel(scope,labeled.captureId,labeled.reference);
-  $('readNowDiagnosticStatus').textContent='Estimate queued automatically.';
+ const notes=$('readNowDiagnosticNotes').value;
+ if(!input.value.trim()&&!notes.trim()&&!readNowSeriesReference(result.series))return;
+ const scope=diagnosticScope();
+ const series=labelReadNowSeries(result.series,input.value,notes);
+ const changed=series.records.some((record,i)=>JSON.stringify(record.reference)!==JSON.stringify(result.series.records[i].reference));
+ if(!changed)return;
+ // Labels are shared across the burst, independently of the selected batch.
+ const records=series.records.filter(record=>!record.simulated&&record.captureId);
+ const upload=scope&&records.length&&JSON.parse(result.key)[0]===demoCloud.active;
+ // Update the dialog synchronously so switching batches or editing notes
+ // immediately cannot resurrect a stale estimate.
+ readNowResult={...result,record:series.records[result.index],series};
+ const retained=retainReadNow(result.key,series);
+ if(upload){
+  // Queue all labels in one transaction, preserving the immutable capture JSON.
+  await diagnosticOutbox.queueLabels(scope,records);
+  await retained;
+  if(readNowResult?.series===series)$('readNowDiagnosticStatus').textContent='Estimate and notes queued for all '+records.length+' batches.';
   void flushDiagnosticOutbox().catch(()=>{});
- }else $('readNowDiagnosticStatus').textContent='Estimate retained locally.';
+ }else{
+  await retained;
+  if(readNowResult?.series===series)$('readNowDiagnosticStatus').textContent='Estimate and notes retained locally for all '+series.records.length+' batches.';
+ }
 }
 for(const id of ['readNowEstimatedLevel','readNowDiagnosticNotes'])$(id).onchange=()=>labelCurrentDiagnostic().catch(e=>{$('readNowDiagnosticStatus').textContent=e.message??String(e);});
 $('readNowExportDiagnostic').onclick=async()=>{

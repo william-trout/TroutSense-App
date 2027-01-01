@@ -75,16 +75,21 @@ try{
  assert.match(await result.innerText(),/20 of 20 batches · 120\/120 amplitude curves/);
  await page.locator('#readNowEstimatedLevel').fill('35.5');
  await page.locator('#readNowDiagnosticNotes').fill('Draining; expected level.');
+ await page.locator('#readNowBatch').selectOption('0');
+ assert.equal(await page.locator('#readNowEstimatedLevel').inputValue(),'35.5');
+ assert.equal(await page.locator('#readNowDiagnosticNotes').inputValue(),'Draining; expected level.');
  const [download]=await Promise.all([page.waitForEvent('download'),page.locator('#readNowExportDiagnostic').click()]);
  const diagnostic=JSON.parse(await readFile(await download.path(),'utf8'));
  assert.equal(diagnostic.format,'xm126-read-now-series');assert.equal(diagnostic.records.length,20);assert.equal(diagnostic.requestedReadings,20);
- const last=diagnostic.records.at(-1);assert.equal(last.source,'read-now');assert.equal(last.reference.estimatedFillHeightPct,35.5);
- assert.equal(last.reference.notes,'Draining; expected level.');
+ for(const record of diagnostic.records){assert.equal(record.source,'read-now');assert.equal(record.reference.estimatedFillHeightPct,35.5);assert.equal(record.reference.notes,'Draining; expected level.');}
  for(const record of diagnostic.records){assert.equal(record.batches.length,1);const batch=record.batches[0];assert.equal(batch.frames.length,6);assert.equal(batch.curves.length,6);assert.deepEqual(batch.curves.map(c=>c.frame),[0,1,2,3,4,5]);assert(batch.curves.every(c=>c.seq===batch.seq));}
  assert.equal(await page.locator('#readNowSaveDiagnostic').count(),0);
  await page.locator('#readNowResultClose').click();
  await firstTank.getByRole('button',{name:'Saved Diagnostic Data',exact:true}).click();
  assert.equal(await page.locator('#readNowEstimatedLevel').inputValue(),'35.5');
+ await page.locator('#readNowBatch').selectOption('9');
+ assert.equal(await page.locator('#readNowEstimatedLevel').inputValue(),'35.5');
+ assert.equal(await page.locator('#readNowDiagnosticNotes').inputValue(),'Draining; expected level.');
  await page.locator('#readNowResultClose').click();
  assert.match(await firstTank.innerText(),/Bluetooth \(Simulated Read Now\)/);
  // Read Now now returns fresh battery, temperature and voltage from the same burst.
